@@ -34,6 +34,7 @@ class MatchReport:
     model_names: dict[UUID, str | None] = field(default_factory=dict)  # user_id -> the model they used
     truncated: frozenset[str] = frozenset()  # sides whose argument hit the length limit
     rating_ladder_slug: str | None = None
+    rated_surrender: bool = False  # explicit surrender, including when restored from the result journal
 
     @property
     def scorecard(self) -> Scorecard | None:
@@ -163,7 +164,12 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
                 if awarded is not None:
                     user.points += CHALLENGE_POINTS
 
-        if result["status"] == "completed" and report.rating_ladder_slug and len(users) == 2:
+        winner = result.get("winner")
+        rated_surrender = (
+            report.rated_surrender and result["status"] == "forfeited"
+            and result["end_reason"] == "resigned" and winner in report.sides.values()
+        )
+        if (result["status"] == "completed" or rated_surrender) and report.rating_ladder_slug and len(users) == 2:
             ladder = await session.scalar(select(Ladder).where(Ladder.slug == report.rating_ladder_slug))
             if ladder is None:
                 return changes  # A removed ladder cannot receive ratings; keep history and rewards.
@@ -174,10 +180,12 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
                 starting[user_id] = rating.elo if rating is not None else DEFAULT_ELO
             first, second = report.sides
             for user_id, opponent in ((first, second), (second, first)):
-                outcome = "draw" if result.get("winner") is None else (
-                    "win" if report.sides[user_id] == result["winner"] else "loss"
+                outcome = "draw" if winner is None else (
+                    "win" if report.sides[user_id] == winner else "loss"
                 )
-                rating = await service.calculate_and_update_elo(user_id, ladder.id, starting[opponent], outcome)
+                rating = await service.calculate_and_update_elo(
+                    user_id, ladder.id, starting[opponent], outcome, ensure_decisive_change=rated_surrender,
+                )
                 participant = await session.get(MatchParticipant, (report.match_id, report.sides[user_id]))
                 participant.elo_before, participant.elo_after = starting[user_id], rating.elo
                 changes[user_id] = (starting[user_id], rating.elo)

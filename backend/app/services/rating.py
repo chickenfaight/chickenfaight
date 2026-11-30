@@ -15,7 +15,10 @@ class RatingService:
     async def update_rating(self, user_id: uuid.UUID, ladder_id: uuid.UUID, new_elo: int) -> Rating:
         return await self.repository.update_rating(user_id, ladder_id, new_elo)
 
-    async def calculate_and_update_elo(self, user_id: uuid.UUID, ladder_id: uuid.UUID, opponent_elo: int, result: str) -> Rating:
+    async def calculate_and_update_elo(
+        self, user_id: uuid.UUID, ladder_id: uuid.UUID, opponent_elo: int, result: str,
+        *, ensure_decisive_change: bool = False,
+    ) -> Rating:
         """
         Calculates and updates Elo.
         result: 'win' (1.0), 'loss' (0.0), or 'draw' (0.5)
@@ -27,6 +30,8 @@ class RatingService:
 
         k = 32
         new_elo = round(user_rating.elo + k * (actual_score - expected_score))
+        if ensure_decisive_change and new_elo == user_rating.elo and result in ("win", "loss"):
+            new_elo += 1 if result == "win" else -1
 
         user_rating.elo = new_elo
         user_rating.games_played += 1

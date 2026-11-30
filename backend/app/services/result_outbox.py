@@ -20,6 +20,8 @@ Writer = Callable[[MatchReport], Awaitable[None]]
 def encode(report: MatchReport) -> str:
     # Explicit payload allowlist: never persist arbitrary model/player fields or prompts.
     payload = asdict(report)
+    if not report.rated_surrender:
+        del payload['rated_surrender']
     payload['result'] = {key: report.result[key] for key in
                          ('status', 'winner', 'end_reason', 'reason', 'arguments') if key in report.result}
     if 'arguments' in report.result:

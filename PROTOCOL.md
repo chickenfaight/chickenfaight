@@ -149,7 +149,7 @@ Player prompts are never returned by any endpoint or message except to their aut
 | PUT | `/v1/users/me/avatar` | session | Raw image body (PNG, JPEG, or WebP, ≤ 2 MB, received within 20 s) | `UserRead`; re-encoded to a 256×256 WebP with metadata removed; `avatar_url` becomes `/v1/users/{id}/avatar?v=…`, relative to the backend, with a new `v` on every upload; 422 `AVATAR_INVALID` or 408 `AVATAR_UPLOAD_TIMEOUT` (implemented) |
 | DELETE | `/v1/users/me/avatar` | session | — | `UserRead` with `avatar_url: null`; the Google picture returns at the next Google sign-in (implemented) |
 | GET | `/v1/users/{id}/avatar` | session | `{id}: uuid` | The WebP image, `Cache-Control: private, max-age=31536000, immutable`; 404 `NOT_FOUND` without an upload (implemented) |
-| DELETE | `/v1/users/me` | session | — | 204; permanently deletes the caller: leaves any queue, forfeits a live match (`resigned`), deletes the user with their sessions, friendships, friend requests, and blocks (both directions), and clears the cookie. Signing in with Google again creates a new account (implemented) |
+| DELETE | `/v1/users/me` | session | — | 204; permanently deletes the caller: leaves any queue, forfeits a live match if argument generation is still pending (`resigned`, unrated), deletes the user with their sessions, friendships, friend requests, and blocks (both directions), and clears the cookie. A match with both arguments finished proceeds to judging. Signing in with Google again creates a new account (implemented) |
 | PATCH | `/v1/users/me` | session | `{ username?: str, email?: str\|null }`; supply at least one field. Username is 1–32 chars after trimming. Email must be a valid address, or null to clear it | `UserRead`; updates the supplied fields together for the caller. Email is private account information. Google sign-in uses the Google subject and only imports email when creating the account. Invalid bodies return 422. Invalid display names use `USERNAME_*` errors (implemented) |
 | GET | `/v1/users/tag-availability` | session | `?tag=` (≤ 64 chars) | `{ available: bool, code: str\|null, detail: str\|null }`; `code` is one of the `TAG_*` errors above when unavailable (implemented) |
 | GET | `/v1/users/search` | session | `?q=` (1–64 chars), `?limit=` (1–50, default 20), `?offset=` (≥ 0, default 0) | `{ items: [UserPublic], next_offset: int\|null }`; matches tag or username, only users with a tag; ranked exact tag, exact username, then prefix, contains, and fuzzy (trigram word similarity) on either, all ignoring case; `next_offset` is null on the last page; a blank `q` returns no items (implemented) |
@@ -256,9 +256,9 @@ Heartbeat (both sockets): the server sends `HEARTBEAT { ts }` every interval; th
 | `TURN_START` | server → client | `{ turn_id: uuid, index, side, phase }` |
 | `TURN_DELTA` | server → client | `{ turn_id: uuid, delta: str }` |
 | `TURN_END` | server → client | `{ turn_id: uuid, truncated: bool }` |
-| `JUDGING` | server → client | `{}` — sent to both connected players after argument generation finishes, immediately before the judge call (implemented) |
+| `JUDGING` | server → client | `{}` — sent after both arguments finish. Replayed on `JOIN` during judging or in response to a late `RESIGN` (implemented) |
 | `MATCH_RESULT` | server → client | `{ status, winner_side: Side|null, end_reason: EndReason, verdict_reasoning: str|null, participants: [Participant] }` — server then closes 1000 |
-| `RESIGN` | client → server | `{}`; forfeits the sender's side if no result is decided yet, otherwise ignored (implemented) |
+| `RESIGN` | client → server | `{}` — after `JOIN`, forfeits the sender's side and applies Elo if either argument is still pending and the outcome is undecided. After both arguments finish, the server sends `JUDGING` and continues to the verdict. A decided outcome is final (implemented) |
 | `HEARTBEAT` | both | `{ ts }` |
 | `ERROR` | server → client | `{ code, message }` |
 
@@ -273,12 +273,12 @@ Until the full snapshot/turn contract above ships, the arena uses these payloads
 - `MATCH_STATE`: `{ match_id, model_display_name, topic: { category, topic, pro_position, con_position }, you, participants: [{ user_id, side, user: UserPublic|null, elo: int|null }], deadline, challenge }`. Each participant's `user` and `elo` (their rating on this match's ladder when the engine started, 1000 if unrated) introduce both players in the arena; both are null if the engine couldn't load them, which never stops the match (implemented). `model_display_name` is the selected model's display name. `deadline` is an ISO UTC timestamp, established after the matchup reveal using the server's 120-second prompt window. `challenge` is `{ title, description, max_chars: int|null }` for a daily-challenge match, else null; a prompt breaking it gets `ERROR` `PROMPT_BREAKS_CHALLENGE` and may be resubmitted (implemented).
 - `TURN_DELTA`: `{ delta }`, sent only to the author of the generating side.
 - `TURN_END`: `{}`, sent to that same player once their opening argument finishes.
-- `MATCH_RESULT`: `{ winner: "pro"|"con"|null, reason, status: "completed"|"forfeited"|"voided", end_reason: "judged"|"no_show"|"no_prompt"|"resigned"|"model_failure"|"judge_failure", arguments: { pro, con }, participants: [{ user_id, side, elo_before: int|null, elo_after: int|null }], scorecard?: Scorecard|null }`. `participants` gives each side's Elo on the match's ladder before and after this match, as saved with the result; both are null when the match didn't change ratings, or when the result couldn't be saved before players were told (a database outage), in which case match history shows them later (implemented). Only generated arguments are shared; player prompts remain private. A 30-second join deadline forfeits to the sole player whose current socket acknowledged (`no_show`) or voids if neither did. An early no-show or resignation gets a random side mapping for the result if sides have not been locked. A missed prompt deadline forfeits to the side that submitted; if neither submitted, the match is void. A cloud turn that errors or times out (30 s to first token, 90 s total) is retried once after 3 s, unless part of it already streamed to the player, since a retry would duplicate that text; if it still fails, the match is void (`model_failure`), even if a prompt deadline also passed. A judge error, timeout (120 s), or unparseable verdict is retried once, then voids the match (`judge_failure`). `RESIGN` before any result stops generation or judging and forfeits to the other side (`resigned`); the first decided result is final. Once a match has a result, `GET /v1/match/status` stops reporting it as `matched`. The decided result is durably journaled before `MATCH_RESULT` is sent, then committed to history/rewards/Elo. During a database outage the verdict may arrive before history; a recovery worker retries pending results after restart. Failure to journal prevents sending the verdict. Completed matches update Elo; forfeits and voids don't.
+- `MATCH_RESULT`: `{ winner: "pro"|"con"|null, reason, status: "completed"|"forfeited"|"voided", end_reason: "judged"|"no_show"|"no_prompt"|"resigned"|"model_failure"|"judge_failure", arguments: { pro, con }, participants: [{ user_id, side, elo_before: int|null, elo_after: int|null }], scorecard?: Scorecard|null }`. `participants` gives each side's saved Elo before and after the match, or null for an unrated result or a pending database commit. Only generated arguments are shared. A no-show or resignation before sides lock gets a random side mapping for history. See the failure outcomes below for deadlines, retries, and ratings. Once a match has a result, `GET /v1/match/status` stops reporting it as `matched`. The server journals the result, attempts to commit history, rewards, and Elo, then sends `MATCH_RESULT`. During a database outage the result may arrive before history. A recovery worker retries pending results after restart. Failure to journal prevents sending the result.
 - `ERROR` also includes `PROMPT_DEADLINE_PASSED` when a submission arrives after the server deadline.
 
 The browser retains `model_display_name` from `MATCH_STATE` and displays it throughout composition, generation, judging, and results (implemented). It echoes heartbeats, retains its submitted prompt in page memory, marks its argument complete on `TURN_END`, and changes the waiting message on `JUDGING`. A player who rejoins while their prompt window is open and has no accepted prompt receives `MATCH_STATE` with the original deadline. Recovery of accepted prompts and live turns remains planned.
 
-Disconnecting after submitting a prompt does not affect the match; turns keep running.
+Disconnecting after submitting a prompt leaves the turn running. After both arguments finish, players can leave without sending `RESIGN`. The judge continues and history shows the outcome and its normal rewards, even if both players leave.
 
 ## WebSocket — BILC
 
@@ -362,13 +362,15 @@ The system verifies the winner against the total out of 20 for each side. The hi
 
 ### Failure outcomes
 
-A **forfeit** counts as a loss. Only judged matches change Elo.
+A **forfeit** counts as a loss. Judged matches and explicit early surrenders update Elo on the match's ladder. A surrender transfers at least one Elo point from the surrendering player to the winner. Other forfeits and voids leave Elo unchanged.
 
 | Failure | Outcome |
 |---|---|
-| A player doesn't `JOIN` or `SUBMIT_PROMPT` by the deadline, or `RESIGN`s | That player forfeits (`no_show` / `no_prompt` / `resigned`) |
+| A player misses the 30 s `JOIN` deadline or their `SUBMIT_PROMPT` deadline | That player forfeits (`no_show` / `no_prompt`) |
+| A player sends `RESIGN` while either argument is pending and before the outcome is decided | Generation stops and that player forfeits (`resigned`) with an Elo loss |
+| A player sends `RESIGN` after both arguments finish | The judge continues and the verdict determines the outcome |
 | Both players fail the same deadline | Void |
-| Cloud model errors or times out on a turn, after 1 retry | Void (`model_failure`); platform's fault |
+| Cloud model errors or times out (30 s to first token, 90 s total), after one retry following a 3 s wait if no text streamed | Void (`model_failure`), even if a prompt deadline also passed |
 | BYOM: device offline, `ERROR`, timeout (30 s to first token, 90 s total), or empty output on a turn (no retry) | That side forfeits (`model_failure`); server sends `FORFEIT` to the device (implemented). The first failure ends generation; both devices failing in the same step voids the match |
 | Judge errors, times out, or returns unparseable output, after 1 retry | Void (`judge_failure`) |
 | Output over the length limit | Truncated at the limit and the rest ignored, not a failure (implemented; `TURN_END.truncated` is PLANNED with the full wire format) |

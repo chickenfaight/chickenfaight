@@ -260,8 +260,7 @@ class Matchmaker:
         return {"status": "none"}
 
     def remove_user(self, user_id: UUID) -> None:
-        """Take a user out of matchmaking entirely (account deletion): leave any queue, and
-        forfeit a live match so the opponent gets the win."""
+        """Leave any queue, or forfeit an undecided match before both arguments finish."""
         if (match_id := self.active_match(user_id)) is not None:
             self.engines[match_id].resign(user_id)
         else:

@@ -85,7 +85,7 @@ class MatchParticipant(Base):
     # The model this player used, as named when the match was played. Stored per player because each
     # brings their own in BYOM, and as text so history survives renames and removals. Null if unknown.
     model_name: Mapped[str | None] = mapped_column(String(255))
-    # On this match's ladder; null when Elo didn't change (forfeits and voids) or for older matches.
+    # On this match's ladder; null when ratings were not recorded or for older matches.
     elo_before: Mapped[int | None] = mapped_column(Integer)
     elo_after: Mapped[int | None] = mapped_column(Integer)
 

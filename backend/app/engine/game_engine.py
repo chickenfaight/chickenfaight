@@ -65,6 +65,7 @@ class GameEngine:
     MATCH_INTRO_SECONDS = 3
     PROMPT_WINDOW_SECONDS = 120
     SETUP_SEND_TIMEOUT = 3
+    NOTIFICATION_SEND_TIMEOUT = 3
     MAX_TOKENS = 200
     # What the model is told: it can't count tokens, and running over MAX_TOKENS cuts it off mid-sentence.
     MAX_WORDS = 120
@@ -132,6 +133,7 @@ class GameEngine:
             "pro": "",
             "con": ""
         }
+        self.completed_turns: set[Side] = set()
         self.introducing = False
         self.prompt_deadline: datetime | None = None
         self.verdict: Verdict
@@ -140,6 +142,7 @@ class GameEngine:
         # The `MATCH_RESULT` payload, set once when the outcome is decided; later outcomes are ignored.
         self.result: dict | None = None
         self.resigned = asyncio.Event()
+        self.rated_surrender = False
         self.cloud_client: OpenAIModelClient | None = None
 
 
@@ -159,7 +162,7 @@ class GameEngine:
                 await self.load_players(session)
             self.model_names = {player: self.model_name(player) for player in self.players}
 
-            # A resignation ends the match at any point before a result, so race it against play.
+            # An accepted resignation ends the match early, so race it against play.
             play = asyncio.create_task(self.play())
             resigned = asyncio.create_task(self.resigned.wait())
             try:
@@ -306,11 +309,8 @@ class GameEngine:
             })
             return
 
-        for socket in list(self.connections.values()):
-            try:
-                await socket.send_json({"type": "JUDGING", "payload": {}})
-            except (WebSocketDisconnect, OSError, RuntimeError):
-                pass
+        async with self.setup_lock:
+            await self.broadcast_notification({"type": "JUDGING", "payload": {}})
 
         for attempt in range(1, self.MODEL_ATTEMPTS + 1):
             try:
@@ -440,7 +440,7 @@ class GameEngine:
                     topic_id=getattr(self.topic, "id", None), challenge_day=self.challenge_day,
                     sides=dict(self.sides), result=self.result, ended_at=datetime.now(timezone.utc),
                     model_names=dict(self.model_names), truncated=frozenset(self.truncated),
-                    rating_ladder_slug=self.ladder_slug,
+                    rating_ladder_slug=self.ladder_slug, rated_surrender=self.rated_surrender,
                 )
             async def write(report):
                 # The outbox also flushes other matches' pending results through this writer.
@@ -451,9 +451,14 @@ class GameEngine:
 
             self.reported = await result_outbox.pending_results.record(self.report, write)
 
-    def resign(self, player: UUID) -> None:
-        """Forfeit `player`'s side, from `RESIGN` or account deletion. Ignored once a result is
-        decided, so it cannot overturn a verdict."""
+    @property
+    def generation_complete(self) -> bool:
+        return len(self.completed_turns) == len(self.players)
+
+    def resign(self, player: UUID, *, rated: bool = False) -> None:
+        """Forfeit before both arguments finish. Only a browser RESIGN carries an Elo change."""
+        if self.generation_complete or self.result is not None:
+            return
         self.assign_sides()
         side = self.sides[player]
         if self.decide({
@@ -462,6 +467,7 @@ class GameEngine:
             "status": "forfeited",
             "end_reason": "resigned",
         }):
+            self.rated_surrender = rated
             self.resigned.set()
 
     def decide(self, result: dict) -> bool:
@@ -483,10 +489,15 @@ class GameEngine:
         await self.report_game()
         message = {"type": "MATCH_RESULT", "payload": {**self.result, "participants": self.result_participants()}}
         async with self.setup_lock:
-            for socket in list(self.connections.values()):
-                with suppress(WebSocketDisconnect, OSError, RuntimeError):
-                    await socket.send_json(message)
+            await self.broadcast_notification(message)
 
+    async def broadcast_notification(self, message: dict) -> None:
+        await asyncio.gather(*(self.send_notification(socket, message) for socket in self.connections.values()))
+
+    async def send_notification(self, socket: WebSocket, message: dict) -> None:
+        with suppress(TimeoutError, WebSocketDisconnect, OSError, RuntimeError):
+            async with asyncio.timeout(self.NOTIFICATION_SEND_TIMEOUT):
+                await socket.send_json(message)
 
     def result_participants(self) -> list[dict]:
         """Each side's Elo before and after; null when the match didn't change ratings, or before
@@ -563,12 +574,11 @@ class GameEngine:
         else:
             await self.generate_cloud_argument(player)
 
+        # The cutoff is generation completion, even if sending TURN_END stalls.
+        self.completed_turns.add(side)
         socket = self.connections.get(player)
         if socket is not None:
-            try:
-                await socket.send_json({"type": "TURN_END", "payload": {}})
-            except (WebSocketDisconnect, OSError, RuntimeError):
-                pass
+            await self.send_notification(socket, {"type": "TURN_END", "payload": {}})
 
     async def generate_cloud_argument(self, player: UUID) -> None:
         side = self.sides[player]
@@ -621,7 +631,9 @@ class GameEngine:
             if len(self.joined) == len(self.players):
                 self.both_joined.set()
 
-            if (
+            if self.generation_complete:
+                await self.send_notification(socket, {"type": "JUDGING", "payload": {}})
+            elif (
                 not self.sides and self.side_selection_ends_at is not None
                 and asyncio.get_running_loop().time() < self.side_selection_ends_at
             ):
@@ -683,7 +695,13 @@ class GameEngine:
             if self.result is not None:
                 continue
             if kind == "RESIGN":
-                self.resign(player)
+                if self.generation_complete:
+                    # The browser may have confirmed while its JUDGING update was still in flight.
+                    async with self.setup_lock:
+                        if self.result is None and self.connections.get(player) is socket:
+                            await self.send_notification(socket, {"type": "JUDGING", "payload": {}})
+                else:
+                    self.resign(player, rated=True)
                 continue
             if kind == "CHOOSE_SIDE":
                 await self.receive_side_choice(player, socket, payload)
@@ -763,8 +781,9 @@ class GameEngine:
         if previous is not None and previous is not websocket:
             self.joined.discard(user_id)
             self.both_joined.clear()
-            with suppress(WebSocketDisconnect, OSError, RuntimeError):
-                await previous.close(code=4409, reason="Replaced by another connection")
+            with suppress(TimeoutError, WebSocketDisconnect, OSError, RuntimeError):
+                async with asyncio.timeout(self.NOTIFICATION_SEND_TIMEOUT):
+                    await previous.close(code=4409, reason="Replaced by another connection")
         activity = ConnectionActivity()
 
         reader = asyncio.create_task(self.receive_messages(user_id, websocket, activity))
@@ -785,5 +804,6 @@ class GameEngine:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            with suppress(WebSocketDisconnect, OSError, RuntimeError):
-                await websocket.close()
+            with suppress(TimeoutError, WebSocketDisconnect, OSError, RuntimeError):
+                async with asyncio.timeout(self.NOTIFICATION_SEND_TIMEOUT):
+                    await websocket.close()

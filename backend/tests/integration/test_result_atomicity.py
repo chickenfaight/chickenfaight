@@ -32,10 +32,10 @@ async def test_rating_failure_rolls_back_entire_result_and_can_retry(db_session,
     original = RatingService.calculate_and_update_elo
     calls = 0
 
-    async def failing(self, *args):
+    async def failing(self, *args, **kwargs):
         nonlocal calls
         calls += 1
-        rating = await original(self, *args)
+        rating = await original(self, *args, **kwargs)
         if calls == fail_at:
             raise RuntimeError("injected write failure")
         return rating
