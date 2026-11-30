@@ -19,10 +19,11 @@ type State = {
   argument: string;
   result: ArenaResult | null;
   error: string;
+  connected: boolean;
   disconnected: boolean;
 };
-type Action = MatchMessage | { type: "CHOICE_SENT" } | { type: "SUBMITTED"; prompt: string } | { type: "DISCONNECTED"; message: string };
-const initialState: State = { phase: "connecting", topic: null, model_display_name: null, side: null, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], prompt: null, argument: "", result: null, error: "", disconnected: false };
+type Action = MatchMessage | { type: "CONNECTED" | "CHOICE_SENT" } | { type: "SUBMITTED"; prompt: string } | { type: "DISCONNECTED"; message: string };
+const initialState: State = { phase: "connecting", topic: null, model_display_name: null, side: null, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], prompt: null, argument: "", result: null, error: "", connected: false, disconnected: false };
 
 // Errors meaning the prompt wasn't accepted, so the player can edit and resubmit.
 const REJECTED_PROMPT = ["PROMPT_TOO_LONG", "BAD_MESSAGE", "PROMPT_BREAKS_CHALLENGE", "PROMPT_WINDOW_NOT_OPEN"];
@@ -31,6 +32,7 @@ const REJECTED_CHOICE = ["BAD_MESSAGE", "SIDE_SELECTION_NOT_OPEN"];
 function reducer(state: State, action: Action): State {
   if (state.phase === "completed") return state;
   switch (action.type) {
+    case "CONNECTED": return { ...state, connected: true };
     case "SIDE_SELECTION_OPEN": {
       if (state.phase !== "connecting") return state;
       const { model_display_name, topic, deadline } = action.payload;
@@ -46,10 +48,10 @@ function reducer(state: State, action: Action): State {
     }
     case "SUBMITTED": return { ...state, prompt: action.prompt, phase: "generating", error: "" };
     case "TURN_DELTA": return { ...state, argument: state.argument + action.payload.delta };
-    case "TURN_END": return { ...state, phase: "waiting" };
+    case "TURN_END": return state.phase === "judging" ? state : { ...state, phase: "waiting" };
     case "JUDGING": return { ...state, phase: "judging" };
     case "MATCH_RESULT": return { ...state, result: action.payload, phase: "completed", error: "" };
-    case "DISCONNECTED": return { ...state, error: action.message, disconnected: true };
+    case "DISCONNECTED": return { ...state, error: action.message, connected: false, disconnected: true };
     case "ERROR": {
       if (state.phase === "choosing" && REJECTED_CHOICE.includes(action.payload.code)) {
         return { ...state, error: action.payload.message, pickPending: false };
@@ -62,10 +64,10 @@ function reducer(state: State, action: Action): State {
   }
 }
 
-// How long `resign()` waits for the server's MATCH_RESULT before resolving anyway.
 const RESIGN_TIMEOUT_MS = 3000;
 
-type MatchValue = { state: State; chooseSide: (side: Side) => void; submitPrompt: (prompt: string) => boolean; resign: () => Promise<void> };
+type ResignOutcome = "result" | "judging" | "unconfirmed" | "disposed";
+type MatchValue = { state: State; chooseSide: (side: Side) => void; submitPrompt: (prompt: string) => boolean; resign: () => Promise<ResignOutcome> };
 const MatchContext = createContext<MatchValue | null>(null);
 
 export function MatchProvider({ matchId, children }: { matchId: string; children: ReactNode }) {
@@ -73,8 +75,7 @@ export function MatchProvider({ matchId, children }: { matchId: string; children
   const socket = useRef<WebSocket | null>(null);
   const pickSent = useRef(false);
   const submitted = useRef(false);
-  // Resolves a pending `resign()` once the match ends or the socket closes.
-  const settleResign = useRef<(() => void) | null>(null);
+  const settleResign = useRef<((outcome: ResignOutcome) => void) | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -93,6 +94,7 @@ export function MatchProvider({ matchId, children }: { matchId: string; children
       ws.onopen = () => {
         if (disposed) return;
         ws.send(JSON.stringify({ type: "JOIN", payload: { protocol_version: 1 } }));
+        dispatch({ type: "CONNECTED" });
         watchHeartbeat();
       };
       ws.onmessage = event => {
@@ -101,7 +103,12 @@ export function MatchProvider({ matchId, children }: { matchId: string; children
         try {
           const message = parseMatchMessage(event.data);
           if (message.type === "HEARTBEAT") { ws.send(JSON.stringify(message)); return; }
-          if (message.type === "MATCH_RESULT") { completed = true; settleResign.current?.(); }
+          if (message.type === "MATCH_RESULT") {
+            completed = true;
+            settleResign.current?.("result");
+          }
+          // Both arguments finished before the server accepted a surrender.
+          if (message.type === "JUDGING") settleResign.current?.("judging");
           if (message.type === "ERROR" && REJECTED_PROMPT.includes(message.payload.code)) submitted.current = false;
           if (message.type === "ERROR" && REJECTED_CHOICE.includes(message.payload.code)) pickSent.current = false;
           dispatch(message);
@@ -112,14 +119,22 @@ export function MatchProvider({ matchId, children }: { matchId: string; children
       };
       ws.onclose = () => {
         clearTimeout(heartbeatTimer);
-        settleResign.current?.();
-        if (!disposed && !completed) dispatch({ type: "DISCONNECTED", message: "This debate is unavailable or the connection was lost. Return to the lobby to try again." });
+        if (disposed || completed) return;
+        settleResign.current?.("unconfirmed");
+        dispatch({ type: "DISCONNECTED", message: "This debate is unavailable or the connection was lost. Return to the lobby to try again." });
       };
       ws.onerror = () => {
         if (!disposed && !completed) dispatch({ type: "DISCONNECTED", message: "Couldn’t connect to this debate. Check that you’re signed in and assigned to this arena." });
       };
     }, 0);
-    return () => { disposed = true; clearTimeout(timer); clearTimeout(heartbeatTimer); socket.current?.close(); socket.current = null; };
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      clearTimeout(heartbeatTimer);
+      settleResign.current?.("disposed");
+      socket.current?.close();
+      socket.current = null;
+    };
   }, [matchId]);
 
   const chooseSide = useCallback((side: Side) => {
@@ -137,15 +152,21 @@ export function MatchProvider({ matchId, children }: { matchId: string; children
     dispatch({ type: "SUBMITTED", prompt });
     return true;
   }, [state.phase, state.disconnected, state.promptClosed]);
-  // Forfeits the match. Resolves once the server confirms the result (so the lobby stops
-  // reporting this match), or after a timeout if the connection is gone.
-  const resign = useCallback(() => new Promise<void>((resolve) => {
+  const resign = useCallback(() => new Promise<ResignOutcome>((resolve) => {
     const ws = socket.current;
-    if (ws?.readyState !== WebSocket.OPEN) { resolve(); return; }
-    const timer = setTimeout(done, RESIGN_TIMEOUT_MS);
-    function done() { clearTimeout(timer); settleResign.current = null; resolve(); }
+    if (ws?.readyState !== WebSocket.OPEN || settleResign.current) { resolve("unconfirmed"); return; }
+    const timer = setTimeout(() => done("unconfirmed"), RESIGN_TIMEOUT_MS);
+    function done(outcome: ResignOutcome) {
+      clearTimeout(timer);
+      settleResign.current = null;
+      resolve(outcome);
+    }
     settleResign.current = done;
-    ws.send(JSON.stringify({ type: "RESIGN", payload: {} }));
+    try {
+      ws.send(JSON.stringify({ type: "RESIGN", payload: {} }));
+    } catch {
+      done("unconfirmed");
+    }
   }), []);
   const value = useMemo(() => ({ state, chooseSide, submitPrompt, resign }), [state, chooseSide, submitPrompt, resign]);
   return <MatchContext.Provider value={value}>{children}</MatchContext.Provider>;

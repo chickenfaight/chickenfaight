@@ -77,7 +77,8 @@ function EloLine({ result, side }: { result: ArenaResult; side: Side | null }) {
     </p>;
   }
   const note = result.status === "voided" ? "Voided debates don’t change ratings."
-    : result.status === "forfeited" ? "Ratings don’t change on a forfeit."
+    : result.end_reason === "resigned" ? "Check debate history for any Elo change."
+    : result.status === "forfeited" ? "Your Elo stays the same for this result."
     : "Your new rating will show in your debate history.";
   return <p className="mt-5 text-sm text-ink-muted">{note}</p>;
 }
@@ -87,7 +88,8 @@ export default function MatchArena() {
   const { user } = useSession();
   const router = useRouter();
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  const [leaveState, setLeaveState] = useState<"idle" | "leaving" | "unconfirmed">("idle");
+  const leaving = leaveState === "leaving";
   const [draft, setDraft] = useState("");
   const [tab, setTab] = useState<"you" | "opponent">("you");
   const chooserTitle = useRef<HTMLHeadingElement>(null);
@@ -101,6 +103,7 @@ export default function MatchArena() {
   const choosing = phase === "choosing";
   const introducing = phase === "introducing";
   const composing = phase === "prompting";
+  const judging = phase === "judging";
   const completed = phase === "completed";
   const playerSide = state.side;
   const opponentSide = playerSide === null ? null : otherSide(playerSide);
@@ -155,10 +158,21 @@ export default function MatchArena() {
   const ReasonHeading = topic ? "h3" : "h2";
   const live = !completed && !disconnected;
   const generating = phase === "generating" && !disconnected;
+  const leaveTitle = judging ? "Leave before the verdict?" : disconnected ? "Connection lost" : "Leave and forfeit?";
+  const leaveDescription = judging ? "The judge will finish the debate. Your verdict and any rewards will appear in debate history."
+    : disconnected ? "Return to the lobby and check debate history for the outcome."
+    : "This counts as a loss. You’ll lose Elo and your opponent will win.";
+
   async function leave() {
-    setLeaving(true);
-    await resign();
-    router.push("/");
+    if (leaving) return;
+    setLeaveState("leaving");
+    if (judging || disconnected) {
+      router.push("/");
+      return;
+    }
+    const outcome = await resign();
+    if (outcome === "result" || outcome === "judging") router.push("/");
+    if (outcome === "unconfirmed") setLeaveState("unconfirmed");
   }
 
   const status = disconnected ? topic ? "Connection lost" : "Debate unavailable"
@@ -172,16 +186,22 @@ export default function MatchArena() {
         <div className="justify-self-start"><Wordmark /></div>
         <p role="status" className={`order-3 col-span-2 text-sm font-semibold sm:order-none sm:col-span-1 ${disconnected ? "text-danger" : "text-ink-muted"}`}>{status}</p>
         <div className="justify-self-end">
-          {live ? <Button variant="ghost" aria-haspopup="dialog" onClick={() => setConfirmLeave(true)}>Leave debate…</Button>
+          {live ? <Button variant="ghost" aria-haspopup="dialog" aria-disabled={!state.connected}
+            onClick={() => { if (state.connected) setConfirmLeave(true); }}>Leave debate…</Button>
             : <Link href="/" className={buttonClass("ghost", "md")}>Back to lobby</Link>}
         </div>
       </div>
     </header>
-    <Modal open={live && confirmLeave} busy={leaving} onClose={() => setConfirmLeave(false)} title="Leave and forfeit?" width="sm"
-      description="If you leave now, you forfeit and your opponent wins.">
-      <form method="dialog" className="mt-6 flex flex-wrap justify-end gap-2 sm:gap-3">
-        <Button type="submit" autoFocus disabled={leaving}>Stay</Button>
-        <Button variant="primary" disabled={leaving} onClick={() => void leave()}>{leaving ? "Leaving…" : "Forfeit and leave"}</Button>
+    <Modal open={!completed && confirmLeave} busy={leaving} onClose={() => setConfirmLeave(false)} title={leaveTitle} width="sm"
+      description={<span aria-live="polite">{leaveDescription}</span>}>
+      {leaveState === "unconfirmed" && !judging && <p role="alert" className="mt-3 text-sm text-danger">
+        {disconnected ? "We couldn’t confirm your forfeit." : "We couldn’t confirm your forfeit. Try again or stay to see the result."}
+      </p>}
+      <form method="dialog" onSubmit={event => { if (leaving) event.preventDefault(); }} className="mt-6 flex flex-wrap justify-end gap-2 sm:gap-3">
+        <Button type="submit" autoFocus aria-disabled={leaving}>Stay</Button>
+        <Button variant={judging || disconnected ? "primary" : "danger"} aria-disabled={leaving} onClick={() => void leave()}>
+          {leaving ? "Leaving…" : disconnected ? "Back to lobby" : judging ? "Leave debate" : "Forfeit and leave"}
+        </Button>
       </form>
     </Modal>
 
