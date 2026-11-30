@@ -44,7 +44,10 @@ async def test_judge_sends_only_fixed_rules_and_json_transcripts(openrouter):
     assert len(kwargs["messages"]) == 2
     assert json.loads(kwargs["messages"][1]["content"]) == {
         "topic": topic.topic, "pro_position": "P", "con_position": "C", "pro": adversarial, "con": "Con transcript"}
-    assert kwargs["extra_body"] == ({"provider": {"require_parameters": True}} if openrouter else None)
+    assert kwargs["extra_body"] == ({
+        "provider": {"require_parameters": True},
+        "reasoning": {"enabled": False, "exclude": True},
+    } if openrouter else None)
 
 
 async def test_judge_sdk_sends_and_parses_the_scorecard_schema():

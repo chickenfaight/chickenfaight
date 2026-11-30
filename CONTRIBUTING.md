@@ -25,7 +25,7 @@ uv run fastapi dev app/main.py
 
 Google OAuth: create an OAuth 2.0 Web client in Google Cloud Console with redirect URI `http://localhost:8000/auth/google/callback`. Generate `SESSION_SECRET` and `BILC_JWT_SECRET` (a different value) each with `openssl rand -hex 32`. Startup fails without them.
 
-The judge must be a free OpenRouter model that supports structured outputs, and OpenRouter's free list changes. If every match is voided with "the judge failed" and the log shows a 404 such as "This model is unavailable for free", set `INFERENCE_JUDGE_MODEL` in `.env` (e.g. `nvidia/nemotron-3.5-super-vl:free`) and restart. To find candidates, look for `:free` models whose `supported_parameters` include `structured_outputs` at https://openrouter.ai/api/v1/models.
+The judge must be a free OpenRouter model that supports structured outputs with reasoning disabled. OpenRouter's free list changes. If every match is voided with "the judge failed" and the log shows a 404 such as "This model is unavailable for free", set `INFERENCE_JUDGE_MODEL` in `.env` (e.g. `nvidia/nemotron-3.5-super-vl:free`) and restart. To find candidates, look for `:free` models whose `supported_parameters` include `structured_outputs` at https://openrouter.ai/api/v1/models.
 
 `BILC_MIN_SUPPORTED_VERSION` (optional, default `0.1.0`) refuses older BILC clients. Locally built BILC reports version `dev`, which is accepted only with `APP_ENV=development`.
 
