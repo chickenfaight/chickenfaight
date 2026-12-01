@@ -13,7 +13,7 @@ import { useSession } from "./providers/session-provider";
 // "Are you sure?" before deleting; can't be dismissed while the request is running.
 function DeleteDialog({ open, deleting, error, onConfirm, onClose }: { open: boolean; deleting: boolean; error: string; onConfirm: () => void; onClose: () => void }) {
   return <Modal open={open} busy={deleting} onClose={onClose} title="Are you sure?" width="sm">
-    <p className="mt-3 text-sm leading-relaxed text-ink-muted">This permanently deletes your account, your tag, and your friends list, and signs you out everywhere. If you&apos;re in a debate, you forfeit it. This can&apos;t be undone.</p>
+    <p className="mt-3 text-sm leading-relaxed text-ink-muted">This permanently deletes your account, your tag, and your friends list, and signs you out everywhere. If either argument in your debate is still pending, you forfeit. This can&apos;t be undone.</p>
     <p role="alert" className="mt-3 min-h-4 text-xs text-danger">{error}</p>
     <form method="dialog" className="mt-4 flex justify-end gap-3">
       <Button type="submit" autoFocus disabled={deleting}>Keep my account</Button>

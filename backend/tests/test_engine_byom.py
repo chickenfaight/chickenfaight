@@ -217,15 +217,34 @@ async def test_when_both_devices_fail_the_outcome_matches_the_forfeits(match):
         assert result["status"] == "forfeited" and forfeited == {"pro", "con"} - {result["winner"]}
 
 
-async def test_match_ending_mid_turn_stops_the_device(match):
+@pytest.mark.parametrize("stall_match_end", [False, True])
+async def test_surrender_mid_turn_cleans_up_devices(match, stall_match_end):
     await match.start({"pro": [None], "con": [None]})
-    run = asyncio.create_task(match.run())
-    await asyncio.sleep(0.1)  # both turns are in flight
-    match.engine.resign(match.user("con"))
-    await asyncio.wait_for(run, 5)
-    assert match.engine.result["status"] == "forfeited"
+    device = match.device("con")
+    send_json = device.send_json
+
+    async def stall(message):
+        if message["type"] == "MATCH_END":
+            await asyncio.Event().wait()
+        await send_json(message)
+
+    if stall_match_end:
+        match.connections.MATCH_END_SEND_TIMEOUT = 0.02
+        device.send_json = stall
+    connections = {side: match.connections.connections[match.device(side).device_id] for side in ("pro", "con")}
+    async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+        tasks.create_task(match.run())
+        await asyncio.gather(*(device.replier for device in match.devices.values()))
+        assert all(connection.turns for connection in connections.values())
+        await match.browsers[match.user("con")].messages.put({"type": "RESIGN", "payload": {}})
+    assert match.engine.result["status"] == "forfeited" and match.engine.rated_surrender
+    match.judge.assert_not_awaited()
     for side in ("pro", "con"):
+        assert not connections[side].turns
+        if stall_match_end and side == "con":
+            assert device.close_code == 1011
+            assert match.connections.status(device.device_id) == "offline"
+            continue
         end = match.received(side)[-1]
         assert end == {"type": "MATCH_END", "payload": {"match_id": str(match.engine.match_id), "status": "forfeited"}}
         assert match.connections.status(match.device(side).device_id) == "idle"
-        assert not match.connections.connections[match.device(side).device_id].turns

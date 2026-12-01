@@ -87,7 +87,7 @@ async def get_avatar(user_id: UUID, _user: CurrentUserDependency, session: Sessi
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_account(request: Request, user: CurrentUserDependency, session: SessionDependency) -> Response:
-    """Permanently delete the caller's account: leave matchmaking (forfeiting a live match), delete
+    """Permanently delete the caller's account: leave matchmaking (forfeiting before judging), delete
     the user and everything tied to it, and clear the session cookie."""
     request.app.state.matchmaker.remove_user(user.id)
     await UserService(session).delete_account(user)

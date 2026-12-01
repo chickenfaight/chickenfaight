@@ -1,9 +1,10 @@
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import func, select
-from app.models import Match, Rating
+from app.models import Ladder, Match, Rating
 from app.services.match_history import MatchHistoryService
 from app.services.result_outbox import ResultOutbox
 from app.services.rewards import record_match
@@ -40,3 +41,45 @@ async def test_removed_catalog_does_not_poison_recovery(db_session, rated_report
     assert saved.model_id is None and saved.topic_id is None
     await db_session.refresh(first)
     assert first.points == 70
+
+
+@pytest.mark.parametrize("kind, opponent_elo, transfer", [("cloud", 1000, 16), ("byom", 2000, 1)])
+async def test_pending_surrender_recovers_rating_once(db_session, rated_report, tmp_path, kind, opponent_elo, transfer):
+    value, opponent, surrendering = rated_report
+    cloud = await db_session.scalar(select(Ladder).where(Ladder.slug == value.rating_ladder_slug))
+    byom = Ladder(slug="byom-arena", display_name="BYOM", kind="byom")
+    db_session.add(byom)
+    await db_session.flush()
+    ladder, other = (cloud, byom) if kind == "cloud" else (byom, cloud)
+    db_session.add_all([
+        Rating(user_id=opponent.id, ladder_id=ladder.id, elo=opponent_elo),
+        Rating(user_id=surrendering.id, ladder_id=other.id, elo=1234),
+    ])
+    await db_session.commit()
+    value = replace(
+        value, model_id=value.model_id if kind == "cloud" else None,
+        rating_ladder_slug=ladder.slug, rated_surrender=True,
+        result={**value.result, "status": "forfeited", "end_reason": "resigned"},
+    )
+    expected = {opponent.id: (opponent_elo, opponent_elo + transfer), surrendering.id: (1000, 1000 - transfer)}
+
+    async def write(report):
+        assert await record_match(db_session, report) == expected
+
+    box = ResultOutbox(tmp_path)
+    assert not await box.record(value, AsyncMock(side_effect=OSError("database offline")))
+    await ResultOutbox(tmp_path)._flush(write)
+    assert await record_match(db_session, value) == expected
+
+    history = await MatchHistoryService(db_session).get_match(surrendering, value.match_id)
+    assert (history.status, history.end_reason, history.outcome) == ("forfeited", "resigned", "loss")
+    assert [(p.elo_before, p.elo_after) for p in history.participants] == list(expected.values())
+    winner_rating = await db_session.get(Rating, (opponent.id, ladder.id))
+    loser_rating = await db_session.get(Rating, (surrendering.id, ladder.id))
+    untouched = await db_session.get(Rating, (surrendering.id, other.id))
+    assert (winner_rating.games_played, winner_rating.wins, winner_rating.losses) == (1, 1, 0)
+    assert (loser_rating.games_played, loser_rating.wins, loser_rating.losses) == (1, 0, 1)
+    assert (untouched.elo, untouched.games_played) == (1234, 0)
+    await db_session.refresh(opponent)
+    await db_session.refresh(surrendering)
+    assert (opponent.points, surrendering.points) == (70, 0)

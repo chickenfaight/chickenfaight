@@ -70,8 +70,12 @@ async def test_match_history_records_each_players_elo_change_and_model(db_sessio
 
 
 @pytest.mark.records_matches
-@pytest.mark.parametrize(("status", "winner"), [("forfeited", "pro"), ("voided", None)])
-async def test_matches_that_dont_change_elo_leave_it_blank(db_session, make_user, make_model, status, winner):
+@pytest.mark.parametrize(("status", "winner", "end_reason"), [
+    ("forfeited", "pro", "resigned"), ("forfeited", "pro", "no_show"),
+    ("forfeited", "pro", "no_prompt"), ("forfeited", "pro", "model_failure"),
+    ("voided", None, "judge_failure"),
+])
+async def test_unrated_outcomes_leave_elo_blank(db_session, make_user, make_model, status, winner, end_reason):
     first, second = await make_user("first"), await make_user("second")
     model = await make_model()
     db_session.add(Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud"))
@@ -79,7 +83,7 @@ async def test_matches_that_dont_change_elo_leave_it_blank(db_session, make_user
     with patch("app.engine.game_engine.OpenAIModelClient"):
         engine = GameEngine(uuid4(), (first.id, second.id), model.id)
     engine.assign_sides(first.id)
-    engine.result = {"status": status, "winner": winner, "end_reason": "resigned", "arguments": {}}
+    engine.result = {"status": status, "winner": winner, "end_reason": end_reason, "arguments": {}}
     await report(engine, db_session)
     rows = await participants(db_session, engine)
     assert all(row.elo_before is None and row.elo_after is None for row in rows.values())
@@ -101,7 +105,8 @@ def payload(sent, kind):
 
 
 @pytest.mark.records_matches
-async def test_result_message_reports_each_players_elo_before_and_after(db_session, make_user, make_model):
+@pytest.mark.parametrize("surrender", [False, True])
+async def test_result_message_reports_each_players_elo_before_and_after(db_session, make_user, make_model, surrender):
     first, second = await make_user("first"), await make_user("second")
     model = await make_model()
     db_session.add(Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud"))
@@ -111,9 +116,14 @@ async def test_result_message_reports_each_players_elo_before_and_after(db_sessi
     engine.assign_sides(first.id)
     sent = sockets(engine)
     with patch("app.engine.game_engine.SessionFactory", side_effect=lambda: nullcontext(db_session)):
-        await engine.broadcast_result({"winner": engine.sides[first.id], "reason": "Better.", "status": "completed", "end_reason": "judged"})
+        if surrender:
+            engine.resign(second.id, rated=True)
+            await engine.send_result()
+        else:
+            await engine.broadcast_result({"winner": engine.sides[first.id], "reason": "Better.", "status": "completed", "end_reason": "judged"})
     for player in engine.players:
         result = payload(sent[player], "MATCH_RESULT")
+        assert result["end_reason"] == ("resigned" if surrender else "judged")
         elo = {entry["user_id"]: (entry["side"], entry["elo_before"], entry["elo_after"]) for entry in result["participants"]}
         assert elo == {str(first.id): (engine.sides[first.id], 1000, 1016), str(second.id): (engine.sides[second.id], 1000, 984)}
 

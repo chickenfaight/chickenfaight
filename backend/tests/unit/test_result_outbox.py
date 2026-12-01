@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import subprocess
 from dataclasses import replace
@@ -39,6 +40,14 @@ def test_legacy_report_still_decodes_without_scores():
     restored = decode(encode(report()))
     assert restored.scorecard is None
     assert "scorecard" not in restored.result
+
+
+def test_legacy_resignation_is_unrated():
+    value = report()
+    value.result.update(status="forfeited", end_reason="resigned")
+    raw = encode(value)
+    assert "rated_surrender" not in json.loads(raw)
+    assert not decode(raw).rated_surrender
 
 
 async def test_outage_retains_ordered_backlog(tmp_path):

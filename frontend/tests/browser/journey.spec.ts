@@ -118,6 +118,54 @@ test("two browsers complete a real match and immediately see saved results", asy
   }
 });
 
+for (const duringJudging of [false, true]) {
+  test(duringJudging ? "leaving during judging preserves the saved verdict and rewards" : "early surrender saves an Elo loss and frees the lobby", async ({ browser, page, context }) => {
+    await account(context);
+    const otherContext = await browser.newContext();
+    try {
+      await account(otherContext);
+      const other = await otherContext.newPage();
+      let resignations = 0;
+      await page.routeWebSocket("**/v1/game/**", client => {
+        const server = client.connectToServer();
+        client.onMessage(message => {
+          if (JSON.parse(String(message)).type === "RESIGN") resignations++;
+          server.send(message);
+        });
+        if (duringJudging) {
+          // Keep this browser on the judging screen even if the real judge has already returned.
+          server.onMessage(message => {
+            if (JSON.parse(String(message)).type !== "MATCH_RESULT") client.send(message);
+          });
+          server.onClose(() => {});
+        }
+      });
+      await join(page);
+      await join(other);
+      await chooseSide(page, "Pro");
+      if (duringJudging) {
+        await Promise.all([submit(page), submit(other)]);
+        await expect(page.getByRole("banner").getByRole("status")).toHaveText("Waiting for the verdict…");
+      }
+      await page.getByRole("button", { name: "Leave debate…" }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText(duringJudging ? /debate history/i : /lose Elo/i);
+      await dialog.getByRole("button", { name: duringJudging ? "Leave debate" : "Forfeit and leave", exact: true }).click();
+      await expect(page).toHaveURL("/");
+      await expect(page.getByRole("button", { name: "Find match", exact: true })).toBeEnabled();
+      expect(resignations).toBe(duringJudging ? 0 : 1);
+
+      await page.goto("/matches");
+      const match = page.getByRole("link").filter({ hasText: "Should transit be free?" });
+      await expect(match).toContainText(duringJudging ? "1016 Elo" : "984 Elo");
+      const stats = await (await context.request.get(`${backend}/v1/users/me/arena-stats`)).json();
+      expect(stats).toMatchObject({ points: duringJudging ? 20 : 0, recent_form: [duringJudging ? "W" : "L"] });
+    } finally {
+      await otherContext.close();
+    }
+  });
+}
+
 test("queue cancellation and rejoin recover without duplicate registration", async ({ page, context }) => {
   await account(context);
   await join(page);

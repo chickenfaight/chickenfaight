@@ -104,7 +104,10 @@ class OpenAIModelClient(ModelClient):
             ],
             response_format=JudgeResponse,
             # Route only to providers that enforce the response schema.
-            extra_body={"provider": {"require_parameters": True}} if settings.inference_is_openrouter else None,
+            extra_body={
+                "provider": {"require_parameters": True},
+                "reasoning": {"enabled": False, "exclude": True},
+            } if settings.inference_is_openrouter else None,
         )
 
         if not completion.choices or completion.choices[0].message.parsed is None:

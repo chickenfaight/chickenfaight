@@ -187,6 +187,7 @@ test("a server-confirmed deadline keeps the draft available to copy", async ({ p
 
 test("leaving resigns once and navigates after the result", async ({ page, context }) => {
   await account(context);
+  await page.setViewportSize({ width: 320, height: 780 });
   let resignations = 0;
   await page.routeWebSocket("**/v1/game/**", ws => {
     ws.send(JSON.stringify(initial));
@@ -201,7 +202,10 @@ test("leaving resigns once and navigates after the result", async ({ page, conte
   await expect(page.locator("textarea")).toBeVisible();
   const leave = page.getByRole("button", { name: "Leave debate…" });
   await leave.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Leave and forfeit?" })).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Leave and forfeit?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAccessibleDescription(/counts as a loss.*lose Elo.*opponent will win/);
+  await expect(dialog.getByRole("button", { name: "Forfeit and leave" })).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Escape");
   // The native dialog restores focus before React handles its close event.
   await expect(page.locator("dialog form")).toHaveCount(0);
@@ -210,6 +214,78 @@ test("leaving resigns once and navigates after the result", async ({ page, conte
   await page.getByRole("button", { name: "Forfeit and leave", exact: true }).click();
   await expect(page).toHaveURL("/");
   expect(resignations).toBe(1);
+});
+
+test("a leave dialog changes when judging starts and the lobby waits for the result", async ({ page, context }) => {
+  await account(context);
+  let ended = false;
+  let socket: WebSocketRoute;
+  const received: string[] = [];
+  await page.route("**/v1/match/status", route => route.fulfill({ json: ended
+    ? { status: "none" }
+    : { status: "matched", match_id: matchId } }));
+  await page.routeWebSocket("**/v1/game/**", ws => {
+    socket = ws;
+    ws.onMessage(message => received.push(JSON.parse(String(message)).type));
+    ws.send(JSON.stringify(initial));
+  });
+  await page.goto(`/match/${matchId}`);
+  await submit(page);
+  socket!.send(JSON.stringify({ type: "TURN_END", payload: {} }));
+  await expect(page.getByRole("banner").getByRole("status")).toHaveText("Waiting for your opponent…");
+  await page.getByRole("button", { name: "Leave debate…" }).click();
+  await expect(page.getByRole("dialog", { name: "Leave and forfeit?" })).toBeVisible();
+  socket!.send(JSON.stringify({ type: "JUDGING", payload: {} }));
+  socket!.send(JSON.stringify({ type: "TURN_END", payload: {} }));
+  const dialog = page.getByRole("dialog", { name: "Leave before the verdict?" });
+  await expect(dialog).toHaveAccessibleDescription(/verdict and any rewards will appear in debate history/);
+  await expect(dialog.getByRole("button", { name: "Stay" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Leave debate", exact: true }).click();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByText("Waiting for your previous debate to end…", { exact: true })).toBeVisible();
+  expect(received).not.toContain("RESIGN");
+  ended = true;
+  await expect(page.getByRole("button", { name: "Find match", exact: true })).toBeEnabled();
+});
+
+test("judging that starts during a resignation request still lets the player leave", async ({ page, context }) => {
+  await account(context);
+  await page.routeWebSocket("**/v1/game/**", ws => {
+    ws.onMessage(message => {
+      if (JSON.parse(String(message)).type === "RESIGN") ws.send(JSON.stringify({ type: "JUDGING", payload: {} }));
+    });
+    ws.send(JSON.stringify(initial));
+  });
+  await page.goto(`/match/${matchId}`);
+  await page.getByRole("button", { name: "Leave debate…" }).click();
+  await page.getByRole("button", { name: "Forfeit and leave" }).click();
+  await expect(page).toHaveURL("/");
+});
+
+test("a missed surrender confirmation offers retry or a way back after disconnect", async ({ page, context }) => {
+  await account(context);
+  await page.clock.install();
+  let resignations = 0;
+  await page.routeWebSocket("**/v1/game/**", ws => {
+    ws.onMessage(message => {
+      if (JSON.parse(String(message)).type === "RESIGN" && ++resignations === 2) void ws.close();
+    });
+    ws.send(JSON.stringify(initial));
+  });
+  await page.goto(`/match/${matchId}`);
+  await page.getByRole("button", { name: "Leave debate…" }).click();
+  const forfeit = page.getByRole("button", { name: "Forfeit and leave" });
+  await forfeit.click();
+  await expect.poll(() => resignations).toBe(1);
+  await page.clock.fastForward(3001);
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(/couldn’t confirm your forfeit.*try again/i);
+  await expect(page).toHaveURL(`/match/${matchId}`);
+  await forfeit.click();
+  const disconnected = page.getByRole("dialog", { name: "Connection lost" });
+  await expect(disconnected.getByRole("alert")).toHaveText(/couldn’t confirm your forfeit/i);
+  await expect(page).toHaveURL(`/match/${matchId}`);
+  await disconnected.getByRole("button", { name: "Back to lobby" }).click();
+  await expect(page).toHaveURL("/");
 });
 
 test("unmount closes the socket and heartbeat silence becomes an error", async ({ page, context }) => {

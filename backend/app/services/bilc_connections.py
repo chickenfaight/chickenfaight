@@ -168,6 +168,7 @@ class BilcConnections:
     HEARTBEAT_INTERVAL = 15
     HEARTBEAT_TIMEOUT = 45
     TURN_TIMEOUT = 90  # sent as the TURN_REQUEST deadline; the engine enforces it
+    MATCH_END_SEND_TIMEOUT = 3
 
     def __init__(
         self,
@@ -226,10 +227,26 @@ class BilcConnections:
         await self.send(device_id, "MATCH_ASSIGN", self.assign_payload(assignment))
 
     async def end_match(self, device_id: UUID, match_id: UUID, status: str) -> None:
-        """Tell the device the match is over (it cancels anything in flight) and make it idle."""
-        if device_id in self.assignments and self.assignments[device_id].match_id == match_id:
-            await self.send(device_id, "MATCH_END", {"match_id": str(match_id), "status": status})
-        self.release(device_id, match_id)
+        """Cancel the device's work and release its reservation even if delivery stalls."""
+        assignment = self.assignments.get(device_id)
+        if assignment is None or assignment.match_id != match_id:
+            return
+        # Keep the reservation until delivery finishes, but stop replaying the ending match.
+        assignment.side = None
+        connection = self.connections.get(device_id)
+        try:
+            if connection is not None:
+                async with asyncio.timeout(self.MATCH_END_SEND_TIMEOUT):
+                    await self.send(device_id, "MATCH_END", {"match_id": str(match_id), "status": status})
+        except TimeoutError:
+            # A device that missed MATCH_END needs a new socket before it can play again.
+            if self.connections.get(device_id) is connection:
+                del self.connections[device_id]
+            with suppress(TimeoutError):
+                async with asyncio.timeout(self.MATCH_END_SEND_TIMEOUT):
+                    await connection.close(1011, "Match end notification timed out")
+        finally:
+            self.release(device_id, match_id)
 
     async def forfeit(self, device_id: UUID, match_id: UUID, reason: str) -> None:
         await self.send(device_id, "FORFEIT", {"match_id": str(match_id), "reason": reason})
