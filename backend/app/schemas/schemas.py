@@ -42,12 +42,29 @@ class UserPublic(BaseModel):
     avatar_url: str | None
 
 
+LeagueTier = Literal["bronze", "silver", "gold", "platinum", "diamond", "champion"]
+
+
 class Rating(BaseModel):
     ladder: str
     elo: int
     games_played: int
     wins: int
     losses: int
+    # Leagues (US9): null while placing; `placement_left` counts the rated matches still to play.
+    league: LeagueTier | None = None
+    peak_league: LeagueTier | None = None
+    league_at_risk: bool = False
+    placement_left: int = 0
+
+    @classmethod
+    def of(cls, rating, ladder_slug: str) -> Self:
+        from app.services.leagues import PLACEMENT_MATCHES
+        return cls(
+            ladder=ladder_slug, elo=rating.elo, games_played=rating.games_played,
+            wins=rating.wins, losses=rating.losses, league=rating.league, peak_league=rating.peak_league,
+            league_at_risk=rating.league_at_risk, placement_left=max(0, PLACEMENT_MATCHES - rating.games_played),
+        )
 
 
 class FriendshipStatus(BaseModel):
@@ -71,6 +88,9 @@ class UserProfile(UserPublic):
     streak: int = 0
     rank: int | None = None  # by points among tagged players
     score_averages: ScoreAverages | None = None
+    # Equipped cosmetics: the title's name, and the avatar frame's ID (the frontend draws it).
+    title: str | None = None
+    frame: str | None = None
 
 
 class UserSearchPage(BaseModel):
@@ -168,7 +188,9 @@ class TipsTip(BaseModel):
 class QueueRequest(BaseModel):
     model_id: UUID | None
     daily: bool = False  # join today's daily-challenge queue for this model
-    bilc_id: UUID | None = None  # required for, and only for, the BYOM arena
+    # The BYOM arena needs exactly one: a BILC device or a saved endpoint (BYOK); other arenas neither.
+    bilc_id: UUID | None = None
+    endpoint_id: UUID | None = None
 
 
 type QueueMode = Literal["quick", "model", "daily", "byom"]
@@ -212,3 +234,83 @@ class ChallengeToday(BaseModel):
     reward_points: int
     completed: bool
     resets_at: datetime
+
+
+class CosmeticRead(BaseModel):
+    id: str
+    kind: Literal["title", "frame"]
+    name: str
+    tier: LeagueTier | None  # null for starters
+    ladder: Literal["cloud", "byom"] | None  # titles only
+    owned: bool
+
+
+class CosmeticsRead(BaseModel):
+    items: list[CosmeticRead]
+    title: str | None  # equipped IDs
+    frame: str | None
+
+
+class CosmeticsUpdate(BaseModel):
+    """Equip a title or frame by ID, or null to show none; an omitted field is unchanged."""
+    title: str | None = Field(default=None, max_length=64)
+    frame: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_update(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("Supply a title or frame.")
+        return self
+
+
+class EndpointRead(BaseModel):
+    """A saved endpoint as its owner sees it. The API key is never returned, only whether one is saved."""
+    id: UUID
+    name: str
+    base_url: str
+    model: str
+    has_key: bool
+    last_tested_at: datetime | None
+    last_test_ok: bool | None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def of(cls, endpoint) -> Self:
+        return cls(
+            id=endpoint.id, name=endpoint.name, base_url=endpoint.base_url, model=endpoint.model,
+            has_key=endpoint.api_key_encrypted is not None, last_tested_at=endpoint.last_tested_at,
+            last_test_ok=endpoint.last_test_ok, created_at=endpoint.created_at, updated_at=endpoint.updated_at,
+        )
+
+
+class EndpointCreate(BaseModel):
+    # Content rules are checked in the service so rejections use PROTOCOL error codes.
+    name: str = Field(max_length=200)
+    base_url: str = Field(max_length=2048)
+    model: str = Field(max_length=400)
+    api_key: str | None = Field(default=None, max_length=1024)
+
+
+class EndpointUpdate(BaseModel):
+    """Omitted fields are unchanged; `api_key: null` removes the saved key."""
+    name: str | None = Field(default=None, max_length=200)
+    base_url: str | None = Field(default=None, max_length=2048)
+    model: str | None = Field(default=None, max_length=400)
+    api_key: str | None = Field(default=None, max_length=1024)
+
+    @model_validator(mode="after")
+    def validate_update(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("Supply at least one field.")
+        for field in ("name", "base_url", "model"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null.")
+        return self
+
+
+class EndpointCheck(BaseModel):
+    ok: bool
+    code: str | None
+    detail: str
+    latency_ms: int | None

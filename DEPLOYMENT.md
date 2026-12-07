@@ -61,6 +61,8 @@ hosting environment/secret store, never committed files or frontend variables.
 | `POSTGRES_URL` | Production PostgreSQL connection URL; protect credentials and configure host-required TLS |
 | `SESSION_SECRET` | Strong, stable random secret; generate with `openssl rand -hex 32` |
 | `BILC_JWT_SECRET` | Independent strong random secret generated the same way |
+| `BYOK_ENCRYPTION_KEYS` | One or more base64 32-byte keys, comma-separated, encrypting players' saved API keys; generate with `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`. Keep it stable and backed up separately from the database: losing it makes every saved key unreadable (players must enter them again). To rotate, put a new key first, keep the old one after it until every endpoint has been re-saved, then remove it |
+| `BYOK_ALLOW_PRIVATE_NETWORKS` | Unset or `false`. `true` lets players' endpoints reach private networks and plain HTTP, for local development only |
 | `SECURE_COOKIES` | `true` with HTTPS |
 | `FRONTEND_URL` | Exact public frontend origin |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Credentials for the production Google OAuth application |

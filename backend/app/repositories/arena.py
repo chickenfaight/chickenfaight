@@ -1,9 +1,10 @@
 from uuid import UUID
 
-from sqlalchemy import String, cast, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Ladder, Model, Provider
+from app.models.ladder_rating import CLOUD_LADDER_SLUG
 
 
 class ArenaRepository:
@@ -11,9 +12,9 @@ class ArenaRepository:
         self.session = session
 
     async def get_queueable_model_ids(self) -> list[UUID]:
-        statement = select(Model.id).join(
-            Ladder, Ladder.slug == "ladder-" + cast(Model.id, String),
-        ).where(Model.is_active.is_(True), Ladder.is_active.is_(True), Ladder.kind == "cloud")
+        # Every cloud model plays on the one cloud ladder, so it must be active too.
+        ladder = select(Ladder.id).where(Ladder.slug == CLOUD_LADDER_SLUG, Ladder.is_active.is_(True)).exists()
+        statement = select(Model.id).where(Model.is_active.is_(True), ladder)
         return list(await self.session.scalars(statement))
 
     async def get_active_arenas(self) -> list[tuple[Model, str]]:

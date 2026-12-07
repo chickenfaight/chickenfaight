@@ -1,6 +1,6 @@
 # Chicken fAIght — Agent Guide
 
-Competitive debate platform: two players each write **one prompt** that steers an LLM through a debate; an **AI judge** picks the winner; players are ranked by **Elo, separately per model**. A **BYOM** arena lets users pit a model running on their own machine, connected through the **BILC** desktop client.
+Competitive debate platform: two players each write **one prompt** that steers an LLM through a debate; an **AI judge** picks the winner; players are ranked by **Elo on two ladders** (cloud models, and their own models) and placed in **leagues** from Bronze to Champion. A **BYOM** arena lets users pit their own model: one running on their machine, connected through the **BILC** desktop client, or any OpenAI-compatible API with their own key (**BYOK**).
 
 This file is the entry point. It is architectural only; details live in the linked docs.
 
@@ -36,24 +36,26 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 ## Components
 
 - **Frontend web app** (`frontend/`): all player UI — login, game selection, live debate view, leaderboard, profile, BILC pairing. Talks to the server over REST and one WebSocket per match.
-- **API server** (`backend/`): accounts, Google OAuth, sessions, matchmaking, Elo, persistence, BILC pairing/tokens. Spawns one game engine per match.
-- **Game engine** (`backend/app/engine/`, partially built): runs one match — connects both players, collects prompts, alternates model turns, streams output, calls the judge, extracts the verdict, reports the result. Built so far: opening turns (cloud, or each player's own BILC device in the BYOM arena), judging, retries and void on cloud model failure, forfeit on device failure or resign, saving results and Elo; rebuttal/closing phases remain PLANNED. Lives in the server process but is kept separate from general platform code.
+- **API server** (`backend/`): accounts, Google OAuth, sessions, matchmaking, Elo, leagues and cosmetics, persistence, BILC pairing/tokens, saved endpoints (BYOK). Spawns one game engine per match.
+- **Game engine** (`backend/app/engine/`, partially built): runs one match — connects both players, collects prompts, alternates model turns, streams output, calls the judge, extracts the verdict, reports the result. Built so far: opening turns (cloud, or each player's own BILC device or saved endpoint in the BYOM arena), judging, retries and void on cloud model failure, forfeit on device failure or resign, saving results and Elo; rebuttal/closing phases remain PLANNED. Lives in the server process but is kept separate from general platform code.
 - **BILC** (`bilc/`, partially built): Go CLI on the user's machine. Holds a persistent WebSocket to the server and forwards turn requests to the user's local OpenAI-compatible model. Built so far: pairing, token rotation, the connection, and playing opening turns from local Ollama.
 - **Database**: PostgreSQL, accessed only through the backend.
-- **External services**: Google OAuth; an OpenAI-compatible inference provider chosen by env: OpenRouter (the default) or Purdue GenAI Studio for development.
+- **External services**: Google OAuth; an OpenAI-compatible inference provider chosen by env: OpenRouter (the default) or Purdue GenAI Studio for development; players' own saved endpoints (BYOK).
 
 ## Design decisions
 
 | Decision | Choice | Why |
 |---|---|---|
 | Ranking | Elo | Predicts win probability; standard for 1v1 |
-| Ranking scope | Separate Elo per model ("ladder") | Fairness; a stronger model can't inflate a rating |
+| Ranking scope | Two ladders: Cloud (every cloud model shares one Elo; matches still pair per model) and BYOM / BYOK | Enough players per ladder for leagues to mean something; your own model never inflates a cloud rating |
+| Leagues | Six tiers by Elo floor per ladder; 3 placement matches; immediate promotion; demotion after two results in a row below the floor; unlocks are permanent | See PROTOCOL.md, "Leagues"; floors fit a pool of SD ≈ 150 |
 | Winner | AI judge | Instant verdicts; tunable criteria |
 | Prompts per match | One per player | Fast resolution |
 | Frontend | Next.js + React Context + Tailwind | See FRONTEND.md |
 | Backend | FastAPI, async SQLAlchemy, Pydantic | asyncio concurrency, OpenAI SDK support |
 | Database | PostgreSQL; JSONB only for provider/model metadata | Relational core data, flexible metadata |
 | Schema changes | Alembic migrations, applied on server startup | Local DBs stay in sync without coordination; see BACKEND.md |
+| BYOK keys | Players' API keys AES-256-GCM encrypted (`BYOK_ENCRYPTION_KEYS`), bound to their row, never returned; endpoint calls only to public addresses, no redirects, capped responses | A leaked database or hijacked session can't reveal or redirect a key; player URLs can't reach the server's network |
 | Inference | Any OpenAI-compatible provider, streamed; endpoint set by `INFERENCE_BASE_URL`; argument model selected from the database; judge set by `INFERENCE_JUDGE_MODEL` | OpenRouter for many models including free ones; GenAI Studio for development without OpenRouter's daily cap |
 | Models | Database-selected argument model and independently configured judge, never `openrouter/free`; arenas limited to the tested list in `backend/app/db/arena_models.txt`; OpenRouter-only options sent only to OpenRouter | Random routing hit safety classifiers and reasoning models; other providers reject unknown options |
 | Model failures | Retry a turn or verdict once, then void the match | The platform's fault, so no Elo change |
@@ -82,7 +84,9 @@ Use these terms exactly, in code and docs.
 - **username** — a user's changeable display name (`users.username`); not unique, but searchable. Never use it to identify a user.
 - **player** — a user in a match; each is assigned a **side**: `pro` or `con`.
 - **turn** — one model generation for one side in one **phase** (`opening`, `rebuttal`, `closing`).
-- **ladder** — a model's separate Elo pool; the BYOM arena is one ladder.
+- **ladder** — an Elo pool: `cloud-arena` (all cloud models) or `byom-arena` (devices and saved endpoints).
+- **league** — a player's tier on a ladder (`bronze` … `champion`), from their Elo with placement and a demotion buffer.
+- **endpoint** — a player's saved OpenAI-compatible URL, model, and optional key, for the BYOM arena (BYOK).
 - **judge** — the server-chosen model that returns the verdict.
 - **BILC** — the BYOM Interface Layer Client. Not "proxy", "runner", or "desktop app".
 - **engine** — the game engine for one match.
@@ -93,14 +97,14 @@ Use these terms exactly, in code and docs.
 - Do not let a player prompt reach a model except through the engine's `format_game` wrapper (matches) or `format_tips` in `app/services/tips.py` (the tips coach, which only adds user/assistant turns after a fixed system prompt). Do not show player prompts to the judge.
 - Do not render model output as HTML or Markdown. Plain text only.
 - Do not add a route, WebSocket message, or field that is not in PROTOCOL.md; add it there first.
-- Do not add an endpoint without deciding its auth. Default is authenticated. A public route must go in PROTOCOL.md and the allowlist in `test_route_auth.py`; a route exposing other users' data needs a rate limit (`app/api/rate_limit.py`).
+- Do not add a route without deciding its auth. Default is authenticated. A public route must go in PROTOCOL.md and the allowlist in `test_route_auth.py`; a route exposing other users' data needs a rate limit (`app/api/rate_limit.py`).
 - Do not put secrets in code, logs, or commits. Config comes from env via `backend/app/config.py`; only `.env.example` is committed.
 - Do not log tokens, cookies, pairing codes, or full prompts.
 - Do not store tokens or codes in plaintext; store hashes.
 - Do not build SQL with string formatting; use SQLAlchemy.
 - Do not change a model without a reviewed Alembic migration in the same change, and never edit a migration that is already on `main` (BACKEND.md, "Changing the schema").
 - Do not add dependencies, frameworks, or UI libraries without a reason stated in the PR.
-- Do not call an inference provider outside `backend/app/inference/`. Do not hard-code model IDs or provider URLs; read them from `settings`.
+- Do not call an inference provider outside `backend/app/inference/`. Call a player's endpoint only through `endpoint_client.py`, which enforces the address rules. Never log, return, or store a decrypted API key. Do not hard-code model IDs or provider URLs; read them from `settings`.
 - Do not run the app's startup in tests (`with TestClient(app)`, or calling `lifespan`): it migrates, and in development may reset, the real database in `POSTGRES_URL`.
 - Do not hand-edit the block between the `nextjs-agent-rules` markers in `frontend/AGENTS.md`.
 - Do not create new top-level docs; extend the existing ones and keep them short.

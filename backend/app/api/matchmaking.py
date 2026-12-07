@@ -7,11 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
 from app.models.user import User
-from app.models.ladder_rating import DEFAULT_ELO, Ladder
+from app.models.ladder_rating import CLOUD_LADDER_SLUG, DEFAULT_ELO, Ladder
 from sqlalchemy import select
 from app.schemas.schemas import QueueRequest, QueueStatus
 from app.services.arena import BYOM_ARENA_ID, ArenaService
 from app.services.bilc import BilcService
+from app.services.endpoints import EndpointService
 from app.services.bilc_connections import BilcConnections
 from app.services.matchmaking import Matchmaker
 from app.services.challenge import today
@@ -45,8 +46,8 @@ async def queue_match(
     if body.model_id == BYOM_ARENA_ID:
         await queue_byom(body, request, user, session)
         return matchmaker.get_status(user.id)
-    if body.bilc_id is not None:
-        raise QueueInvalidError("Only the BYOM arena takes a device.")
+    if body.bilc_id is not None or body.endpoint_id is not None:
+        raise QueueInvalidError("Only the BYOM arena takes a device or endpoint.")
     if body.daily and body.model_id is None:
         raise QueueInvalidError("Choose a cloud model for the daily challenge.")
     model_name = None
@@ -60,11 +61,12 @@ async def queue_match(
     rating = None
     if body.model_id is not None:
         rating_service = RatingService(session)
-        res = await session.execute(select(Ladder).where(Ladder.slug == f"ladder-{body.model_id}"))
+        # Every cloud model shares one ladder (US9).
+        res = await session.execute(select(Ladder).where(Ladder.slug == CLOUD_LADDER_SLUG))
         ladder = res.scalars().one_or_none()
         if ladder is None:
             # The model is fine, so without this the 404 would give no clue; it's a setup problem.
-            logger.warning("Model %s has no ladder, so it can't be queued for. Run `uv run python -m app.db.seed_ladders`.", body.model_id)
+            logger.warning("The cloud ladder is missing, so no model can be queued for. Run `uv run python -m app.db.seed_ladders`.")
             raise ArenaNotFoundError()
         rating = await rating_service.get_rating(user.id, ladder.id)
     elo = rating.elo if rating is not None else DEFAULT_ELO
@@ -74,11 +76,17 @@ async def queue_match(
 
 
 async def queue_byom(body: QueueRequest, request: Request, user: User, session: AsyncSession) -> None:
-    """The BYOM arena needs one of the caller's own devices, connected and not already playing."""
+    """The BYOM arena needs one of the caller's own devices, connected and not already playing, or one
+    of their saved endpoints."""
     if body.daily:
         raise QueueInvalidError("The daily challenge isn't played in the BYOM arena.")
-    if body.bilc_id is None:
-        raise QueueInvalidError("Choose one of your BILC devices to play with.")
+    if (body.bilc_id is None) == (body.endpoint_id is None):
+        raise QueueInvalidError("Choose one of your BILC devices or saved endpoints to play with.")
+    if body.endpoint_id is not None:
+        endpoint = await EndpointService(session).get_owned(user, body.endpoint_id)
+        # Its size is unknown, and an unknown size counts as large (PROTOCOL.md, "BYOM arena").
+        request.app.state.matchmaker.register_byom(user.id, None, "large", endpoint_id=endpoint.id)
+        return
     device = await BilcService(session).get_owned(user, body.bilc_id)
     bilc: BilcConnections = request.app.state.bilc_connections
     match bilc.status(device.id):

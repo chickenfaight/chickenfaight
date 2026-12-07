@@ -27,6 +27,8 @@ Google OAuth: create an OAuth 2.0 Web client in Google Cloud Console with redire
 
 The judge must be a free OpenRouter model that supports structured outputs with reasoning disabled. OpenRouter's free list changes. If every match is voided with "the judge failed" and the log shows a 404 such as "This model is unavailable for free", set `INFERENCE_JUDGE_MODEL` in `.env` (e.g. `nvidia/nemotron-3.5-super-vl:free`) and restart. To find candidates, look for `:free` models whose `supported_parameters` include `structured_outputs` at https://openrouter.ai/api/v1/models.
 
+`BYOK_ENCRYPTION_KEYS` encrypts the API keys players save with their own endpoints (BYOK). Generate one with `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`. Without it, saving a key returns `BYOK_UNAVAILABLE`. To try an endpoint on your own machine (an Ollama or LM Studio server), also set `BYOK_ALLOW_PRIVATE_NETWORKS=true`; never in production.
+
 `BILC_MIN_SUPPORTED_VERSION` (optional, default `0.1.0`) refuses older BILC clients. Locally built BILC reports version `dev`, which is accepted only with `APP_ENV=development`.
 
 **Debate topics**
@@ -51,12 +53,25 @@ uv run python -m app.db.seed_models
 
 This also creates each model's ladder, which it can't be played without. If every cloud model says "That arena is no longer available" and the backend logs "has no ladder", your models predate this step: run `uv run python -m app.db.seed_ladders`, or this command again.
 
-Only the models tested to work, listed in `app/db/arena_models.txt`, are imported. To add one, test it with real turns first (the file says how) and add its ID. Re-running updates existing models without duplicates, deactivates models that are unlisted, no longer free, or that always reason (they return if that changes), and leaves models you deactivated by hand off. Run it again if a model starts failing with "the debate model failed". All imported models belong
+Only the models tested to work, listed in `app/db/arena_models.txt`, are imported. To add one, test it with real turns first (the file says how) and add its ID. The file's order is the arena order, and its first model is the default for new players. Re-running updates existing models without duplicates, deactivates models that are unlisted, no longer free, or that always reason (they return if that changes), and leaves models you deactivated by hand off. Run it again if a model starts failing with "the debate model failed". All imported models belong
 to a single provider row with slug `openrouter`; model authors are not providers.
 See [backend/BACKEND.md](backend/BACKEND.md) for filtering and update behavior.
 Free does not mean unlimited: OpenRouter caps free variants at 20 requests/minute
 and 50/day (1,000/day after purchasing $10 in credits), and upstream providers may
 also rate-limit concurrent turns. Paired-turn tests establish current availability only.
+
+**League players (optional)**
+
+To see every league on the leaderboards and in profiles, add development players (`APP_ENV=development` only):
+
+```bash
+cd backend
+uv run python -m app.db.seed_leagues --champion your_tag
+```
+
+It adds two players per league across both ladders, makes them friends with every existing player, and makes `your_tag` a Champion with every title and frame.
+
+**Leagues at a glance.** Each ladder (Cloud, and BYOM / BYOK) ranks players into Bronze (below 925 Elo), Silver (925), Gold (1050), Platinum (1150), Diamond (1250), and Champion (1400) after 3 placement matches. Promotion is immediate; a demotion waits for a second result below the floor. Reaching a league for the first time unlocks its title and three avatar frames for good. The rules and their reasoning are in [PROTOCOL.md](PROTOCOL.md), "Leagues".
 
 **Frontend** (http://localhost:3000)
 

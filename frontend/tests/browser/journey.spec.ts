@@ -108,11 +108,16 @@ test("two browsers complete a real match and immediately see saved results", asy
     await expect(averages).toContainText(/10(?:\.0)?\s*\/\s*20/);
     await expect(averages).toContainText("From 1 scored debate");
     await expect(averages).toContainText("Argument quality");
+    // One rated debate in: placing on the Cloud ladder, so not ranked yet.
+    const cloud = profile.getByRole("region", { name: "Cloud ladder" });
+    await expect(cloud).toContainText("Placing");
+    await expect(cloud).toContainText("Placing: 2 more debates");
     await profile.close();
-    // Load the rankings independently while keeping the history page open.
+    // Load the rankings independently while keeping the history page open; players appear after placement.
     const leaderboard = await context.newPage();
     await leaderboard.goto("/leaderboards");
-    await expect(leaderboard.getByRole("main").getByText(me.tag, { exact: true })).toBeVisible();
+    await expect(leaderboard.getByRole("button", { name: "Cloud", pressed: true })).toBeVisible();
+    await expect(leaderboard.getByRole("main").getByText(me.tag, { exact: true })).toHaveCount(0);
   } finally {
     await otherContext.close();
   }
@@ -157,7 +162,8 @@ for (const duringJudging of [false, true]) {
 
       await page.goto("/matches");
       const match = page.getByRole("link").filter({ hasText: "Should transit be free?" });
-      await expect(match).toContainText(duringJudging ? "1016 Elo" : "984 Elo");
+      // A first rated match is a placement match: K = 64, so 32 points between two new players.
+      await expect(match).toContainText(duringJudging ? "1032 Elo" : "968 Elo");
       const stats = await (await context.request.get(`${backend}/v1/users/me/arena-stats`)).json();
       expect(stats).toMatchObject({ points: duringJudging ? 20 : 0, recent_form: [duringJudging ? "W" : "L"] });
     } finally {

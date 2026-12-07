@@ -16,6 +16,8 @@ from app.db.session import get_session
 from app.engine.game_engine import GameEngine
 from app.main import app
 from app.models import InferenceAdapter, Ladder, Model, Provider, Rating, User
+from app.models.ladder_rating import BYOM_LADDER_SLUG, CLOUD_LADDER_SLUG
+from sqlalchemy import select
 from app.services.bilc_connections import BilcConnections
 from app.services.bilc_releases import BilcReleases
 from app.services.matchmaking import Matchmaker
@@ -136,12 +138,35 @@ def make_model(db_session: AsyncSession) -> Callable[..., Awaitable[Model]]:
     return make
 
 
+async def get_or_add_ladder(session: AsyncSession, slug: str, kind: str) -> Ladder:
+    """The migrations create both ladders, but a test may have removed them."""
+    ladder = await session.scalar(select(Ladder).where(Ladder.slug == slug))
+    if ladder is None:
+        ladder = Ladder(slug=slug, display_name=slug, kind=kind, is_active=True)
+        session.add(ladder)
+        await session.flush()
+    return ladder
+
+
+@pytest.fixture
+async def cloud_ladder(db_session: AsyncSession) -> Ladder:
+    ladder = await get_or_add_ladder(db_session, CLOUD_LADDER_SLUG, "cloud")
+    await db_session.commit()
+    return ladder
+
+
+@pytest.fixture
+async def byom_ladder(db_session: AsyncSession) -> Ladder:
+    ladder = await get_or_add_ladder(db_session, BYOM_LADDER_SLUG, "byom")
+    await db_session.commit()
+    return ladder
+
+
 @pytest.fixture
 def seed_rating(db_session: AsyncSession) -> Callable[[User, Model, int], Awaitable[None]]:
     async def seed(user: User, model: Model, elo: int) -> None:
-        ladder = Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud")
-        db_session.add(ladder)
-        await db_session.flush()
+        # Every cloud model shares the cloud ladder; `model` is kept for the callers' readability.
+        ladder = await get_or_add_ladder(db_session, CLOUD_LADDER_SLUG, "cloud")
         db_session.add(Rating(user_id=user.id, ladder_id=ladder.id, elo=elo))
         await db_session.commit()
 

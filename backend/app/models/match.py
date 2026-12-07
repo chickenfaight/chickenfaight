@@ -6,6 +6,8 @@ from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Enum, ForeignKe
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.ladder_rating import tier_column
+from app.services.leagues import Tier
 
 
 def _enum(enum: type[StrEnum], name: str) -> Enum:
@@ -88,6 +90,9 @@ class MatchParticipant(Base):
     # On this match's ladder; null when ratings were not recorded or for older matches.
     elo_before: Mapped[int | None] = mapped_column(Integer)
     elo_after: Mapped[int | None] = mapped_column(Integer)
+    # The player's league on this ladder around the match; null while placing, or when unrated.
+    league_before: Mapped[Tier | None] = mapped_column(tier_column("participant_league_before"))
+    league_after: Mapped[Tier | None] = mapped_column(tier_column("participant_league_after"))
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

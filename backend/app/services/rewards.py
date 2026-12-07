@@ -1,4 +1,4 @@
-"""Match results, points, and streaks (US14). `record_match` runs once per decided match."""
+"""Match results, points, streaks, and leagues. `record_match` runs once per decided match."""
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -8,11 +8,14 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ChallengeCompletion, Ladder, Match, MatchCategoryScore, MatchParticipant, Model, Topic, Turn, User
+from app.models import (
+    ChallengeCompletion, Ladder, Match, MatchCategoryScore, MatchParticipant, Model, Rating, Topic, Turn, User, UserCosmetic,
+)
 from app.models.ladder_rating import DEFAULT_ELO
 from app.models.match import Phase, ScoreCategory
 from app.schemas import Scorecard
 from app.services.challenge import CHALLENGE_POINTS
+from app.services.leagues import CATALOGUE, PLACEMENT_MATCHES, Tier, next_league, rank, unlocks_through
 from app.services.rating import RatingService
 
 FINISH_POINTS = 10
@@ -84,15 +87,69 @@ def _advance_streak(user: User, now: datetime) -> int:
     return 0
 
 
-# Each player's Elo on the match's ladder before and after it, by user ID; empty when ratings didn't change.
-RatingChanges = dict[UUID, tuple[int, int]]
+@dataclass(frozen=True)
+class RatingChange:
+    """What a rated result did to one player on the match's ladder (MATCH_RESULT `participants`)."""
+    elo_before: int
+    elo_after: int
+    league_before: Tier | None = None
+    league_after: Tier | None = None
+    at_risk: bool = False         # below the league's floor once: the next result there demotes
+    placement_left: int = 0       # rated matches still to play before the league shows
+    unlocks: tuple[str, ...] = ()  # cosmetics this result unlocked, in catalogue order
 
 
-async def saved_rating_changes(session: AsyncSession, match_id: UUID) -> RatingChanges:
-    """The rating changes an already committed match recorded."""
-    rows = await session.scalars(select(MatchParticipant).where(MatchParticipant.match_id == match_id))
-    return {row.user_id: (row.elo_before, row.elo_after) for row in rows
-            if row.user_id is not None and row.elo_before is not None and row.elo_after is not None}
+# By user ID; empty when ratings didn't change.
+RatingChanges = dict[UUID, RatingChange]
+
+
+def _in_catalogue_order(ids) -> tuple[str, ...]:
+    order = {item.id: index for index, item in enumerate(CATALOGUE)}
+    return tuple(sorted(ids, key=lambda id: order.get(id, len(order))))
+
+
+async def saved_rating_changes(session: AsyncSession, match_id: UUID, ladder_slug: str | None = None) -> RatingChanges:
+    """The rating changes an already committed match recorded. The demotion warning and placement
+    count aren't stored per match, so they come from the player's rating as it is now."""
+    rows = [row for row in await session.scalars(select(MatchParticipant).where(MatchParticipant.match_id == match_id))
+            if row.user_id is not None and row.elo_before is not None and row.elo_after is not None]
+    unlocked: dict[UUID, list[str]] = {}
+    for unlock in await session.scalars(select(UserCosmetic).where(UserCosmetic.match_id == match_id)):
+        unlocked.setdefault(unlock.user_id, []).append(unlock.cosmetic_id)
+    ratings = {}
+    if ladder_slug is not None and rows:
+        ratings = {rating.user_id: rating for rating in await session.scalars(
+            select(Rating).join(Ladder, Ladder.id == Rating.ladder_id)
+            .where(Ladder.slug == ladder_slug, Rating.user_id.in_([row.user_id for row in rows]))
+        )}
+    changes = {}
+    for row in rows:
+        rating = ratings.get(row.user_id)
+        changes[row.user_id] = RatingChange(
+            row.elo_before, row.elo_after, row.league_before, row.league_after,
+            at_risk=bool(rating and rating.league_at_risk),
+            placement_left=max(0, PLACEMENT_MATCHES - rating.games_played) if rating else 0,
+            unlocks=_in_catalogue_order(unlocked.get(row.user_id, ())),
+        )
+    return changes
+
+
+async def apply_league(session: AsyncSession, rating: Rating, ladder: Ladder, match_id: UUID | None) -> tuple[str, ...]:
+    """Move the player's league after a rated result (already applied to `rating`), and grant what a
+    new peak unlocks. Returns the cosmetics newly unlocked."""
+    state = next_league(rating.league, rating.league_at_risk, rating.elo, rating.games_played)
+    rating.league, rating.league_at_risk = state.league, state.at_risk
+    if state.league is None or rank(state.league) <= rank(rating.peak_league) or ladder.kind not in ("cloud", "byom"):
+        return ()
+    rating.peak_league = state.league
+    ids = unlocks_through(ladder.kind, state.league)
+    added = await session.scalars(
+        insert(UserCosmetic)
+        .values([{"user_id": rating.user_id, "cosmetic_id": id, "match_id": match_id} for id in ids])
+        .on_conflict_do_nothing()
+        .returning(UserCosmetic.cosmetic_id)
+    )
+    return _in_catalogue_order(added)
 
 
 async def record_match(session: AsyncSession, report: MatchReport) -> RatingChanges:
@@ -117,7 +174,7 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
         ).on_conflict_do_nothing(index_elements=[Match.id]).returning(Match.id))
         if inserted is None:
             # Retrying a committed report must not award anything twice.
-            return await saved_rating_changes(session, report.match_id)
+            return await saved_rating_changes(session, report.match_id, report.rating_ladder_slug)
         if scorecard := report.scorecard:
             session.add_all([
                 MatchCategoryScore(
@@ -174,10 +231,11 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
             if ladder is None:
                 return changes  # A removed ladder cannot receive ratings; keep history and rewards.
             service = RatingService(session)
-            starting = {}
+            starting, leagues = {}, {}
             for user_id in report.sides:
                 rating = await service.get_rating(user_id, ladder.id)
                 starting[user_id] = rating.elo if rating is not None else DEFAULT_ELO
+                leagues[user_id] = rating.league if rating is not None else None
             first, second = report.sides
             for user_id, opponent in ((first, second), (second, first)):
                 outcome = "draw" if winner is None else (
@@ -186,9 +244,14 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
                 rating = await service.calculate_and_update_elo(
                     user_id, ladder.id, starting[opponent], outcome, ensure_decisive_change=rated_surrender,
                 )
+                unlocks = await apply_league(session, rating, ladder, report.match_id)
                 participant = await session.get(MatchParticipant, (report.match_id, report.sides[user_id]))
                 participant.elo_before, participant.elo_after = starting[user_id], rating.elo
-                changes[user_id] = (starting[user_id], rating.elo)
+                participant.league_before, participant.league_after = leagues[user_id], rating.league
+                changes[user_id] = RatingChange(
+                    starting[user_id], rating.elo, leagues[user_id], rating.league, rating.league_at_risk,
+                    max(0, PLACEMENT_MATCHES - rating.games_played), unlocks,
+                )
     return changes
 
 

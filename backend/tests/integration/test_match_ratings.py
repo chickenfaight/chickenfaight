@@ -8,19 +8,17 @@ from sqlalchemy import select
 
 from app.engine.game_engine import GameEngine
 from app.models import Ladder, MatchParticipant, Rating, Turn
-from app.services.rewards import record_match
+from app.services.rewards import RatingChange, record_match
 
 
 @pytest.mark.records_matches
 @pytest.mark.parametrize("winner_index", [0, 1])
-async def test_completed_match_uses_both_starting_ratings(db_session, make_user, make_model, winner_index):
+async def test_completed_match_uses_both_starting_ratings(db_session, make_user, make_model, cloud_ladder, winner_index):
     first = await make_user("first")
     second = await make_user("second")
     players = (first.id, second.id)
     model = await make_model()
-    ladder = Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud")
-    db_session.add(ladder)
-    await db_session.commit()
+    ladder = cloud_ladder
 
     with patch("app.engine.game_engine.OpenAIModelClient"):
         engine = GameEngine(uuid4(), players, model.id)
@@ -33,8 +31,8 @@ async def test_completed_match_uses_both_starting_ratings(db_session, make_user,
 
     winner = await db_session.get(Rating, (winner_id, ladder.id))
     loser = await db_session.get(Rating, (loser_id, ladder.id))
-    assert (winner.elo, winner.games_played, winner.wins, winner.losses) == (1016, 1, 1, 0)
-    assert (loser.elo, loser.games_played, loser.wins, loser.losses) == (984, 1, 0, 1)
+    assert (winner.elo, winner.games_played, winner.wins, winner.losses) == (1032, 1, 1, 0)
+    assert (loser.elo, loser.games_played, loser.wins, loser.losses) == (968, 1, 0, 1)
 
 
 async def report(engine, db_session):
@@ -48,11 +46,9 @@ async def participants(db_session, engine):
 
 
 @pytest.mark.records_matches
-async def test_match_history_records_each_players_elo_change_and_model(db_session, make_user, make_model):
+async def test_match_history_records_each_players_elo_change_and_model(db_session, make_user, make_model, cloud_ladder):
     first, second = await make_user("first"), await make_user("second")
     model = await make_model()
-    db_session.add(Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud"))
-    await db_session.commit()
     with patch("app.engine.game_engine.OpenAIModelClient"):
         engine = GameEngine(uuid4(), (first.id, second.id), model.id)
     engine.assign_sides(first.id)
@@ -62,8 +58,8 @@ async def test_match_history_records_each_players_elo_change_and_model(db_sessio
     engine.result = {"status": "completed", "winner": winner, "end_reason": "judged", "arguments": dict(engine.arguments)}
     await report(engine, db_session)
     rows = await participants(db_session, engine)
-    assert (rows[first.id].elo_before, rows[first.id].elo_after) == (1000, 1016)
-    assert (rows[second.id].elo_before, rows[second.id].elo_after) == (1000, 984)
+    assert (rows[first.id].elo_before, rows[first.id].elo_after) == (1000, 1032)
+    assert (rows[second.id].elo_before, rows[second.id].elo_after) == (1000, 968)
     assert rows[first.id].model_name == "Test model"
     turns = (await db_session.scalars(select(Turn).where(Turn.match_id == engine.match_id).order_by(Turn.index))).all()
     assert [(turn.side, turn.content) for turn in turns] == [("pro", "x"), ("con", "y")]
@@ -75,11 +71,9 @@ async def test_match_history_records_each_players_elo_change_and_model(db_sessio
     ("forfeited", "pro", "no_prompt"), ("forfeited", "pro", "model_failure"),
     ("voided", None, "judge_failure"),
 ])
-async def test_unrated_outcomes_leave_elo_blank(db_session, make_user, make_model, status, winner, end_reason):
+async def test_unrated_outcomes_leave_elo_blank(db_session, make_user, make_model, cloud_ladder, status, winner, end_reason):
     first, second = await make_user("first"), await make_user("second")
     model = await make_model()
-    db_session.add(Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud"))
-    await db_session.commit()
     with patch("app.engine.game_engine.OpenAIModelClient"):
         engine = GameEngine(uuid4(), (first.id, second.id), model.id)
     engine.assign_sides(first.id)
@@ -106,11 +100,9 @@ def payload(sent, kind):
 
 @pytest.mark.records_matches
 @pytest.mark.parametrize("surrender", [False, True])
-async def test_result_message_reports_each_players_elo_before_and_after(db_session, make_user, make_model, surrender):
+async def test_result_message_reports_each_players_elo_before_and_after(db_session, make_user, make_model, cloud_ladder, surrender):
     first, second = await make_user("first"), await make_user("second")
     model = await make_model()
-    db_session.add(Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud"))
-    await db_session.commit()
     with patch("app.engine.game_engine.OpenAIModelClient"):
         engine = GameEngine(uuid4(), (first.id, second.id), model.id)
     engine.assign_sides(first.id)
@@ -125,7 +117,7 @@ async def test_result_message_reports_each_players_elo_before_and_after(db_sessi
         result = payload(sent[player], "MATCH_RESULT")
         assert result["end_reason"] == ("resigned" if surrender else "judged")
         elo = {entry["user_id"]: (entry["side"], entry["elo_before"], entry["elo_after"]) for entry in result["participants"]}
-        assert elo == {str(first.id): (engine.sides[first.id], 1000, 1016), str(second.id): (engine.sides[second.id], 1000, 984)}
+        assert elo == {str(first.id): (engine.sides[first.id], 1000, 1032), str(second.id): (engine.sides[second.id], 1000, 968)}
 
 
 @pytest.mark.records_matches
@@ -143,30 +135,26 @@ async def test_result_message_leaves_elo_blank_when_ratings_dont_change(db_sessi
 
 
 @pytest.mark.records_matches
-async def test_recording_again_returns_the_saved_rating_changes(db_session, make_user, make_model):
+async def test_recording_again_returns_the_saved_rating_changes(db_session, make_user, make_model, cloud_ladder):
     first, second = await make_user("first"), await make_user("second")
     model = await make_model()
-    db_session.add(Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud"))
-    await db_session.commit()
     with patch("app.engine.game_engine.OpenAIModelClient"):
         engine = GameEngine(uuid4(), (first.id, second.id), model.id)
     engine.assign_sides(first.id)
     engine.result = {"status": "completed", "winner": engine.sides[first.id], "end_reason": "judged", "reason": "x", "arguments": {}}
     await report(engine, db_session)
-    expected = {first.id: (1000, 1016), second.id: (1000, 984)}
+    expected = {first.id: RatingChange(1000, 1032, placement_left=2), second.id: RatingChange(1000, 968, placement_left=2)}
     assert engine.rating_changes == expected
     assert await record_match(db_session, engine.report) == expected  # a replay awards nothing new
 
 
 @pytest.mark.records_matches
-async def test_match_state_introduces_both_players_with_their_ladder_elo(db_session, make_user, make_model):
+async def test_match_state_introduces_both_players_with_their_ladder_elo(db_session, make_user, make_model, cloud_ladder, byom_ladder):
     rated, unrated = await make_user("rated"), await make_user("unrated")
     rated.username = "Rated Player"
     model = await make_model()
-    ladder = Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud")
-    other = Ladder(slug=f"ladder-{uuid4()}", display_name="Elsewhere", kind="cloud")
-    db_session.add_all([ladder, other])
-    await db_session.flush()
+    ladder = cloud_ladder
+    other = byom_ladder
     db_session.add_all([Rating(user_id=rated.id, ladder_id=ladder.id, elo=1234),
                         Rating(user_id=unrated.id, ladder_id=other.id, elo=1500)])
     await db_session.commit()

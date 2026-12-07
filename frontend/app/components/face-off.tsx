@@ -1,7 +1,9 @@
 import { SIDE_BORDER, SIDE_LABEL, SIDE_TEXT, eloChangeColor, signed } from "../lib/matches";
-import type { Side } from "../lib/protocol";
-import Avatar from "./avatar";
+import { TIER_LABEL } from "../lib/leagues";
+import type { Side, Tier } from "../lib/protocol";
+import AvatarFrame from "./avatar-frame";
 import CountUp from "./count-up";
+import LeagueBadge from "./league-badge";
 
 export type FaceOffPlayer = {
   side: Side | null;
@@ -13,6 +15,10 @@ export type FaceOffPlayer = {
   elo: number | null;
   eloAfter?: number | null;
   winner?: boolean;
+  // League on this ladder (null while placing), equipped title name, and avatar frame ID.
+  league?: Tier | null;
+  title?: string | null;
+  frame?: string | null;
 };
 
 type Presentation = "compact" | "intro";
@@ -29,10 +35,16 @@ function Corner({ player, align, presentation }: { player: FaceOffPlayer; align:
   const statsAlignment = intro ? `justify-center ${right ? "sm:justify-end" : "sm:justify-start"}` : right ? "justify-end" : "";
   return (
     <div className={`flex min-w-0 items-center ${layout}`}>
-      <Avatar name={player.name} url={player.avatarUrl} size={intro ? 64 : compact ? 32 : 52} ring={player.side ? `border-2 ${SIDE_BORDER[player.side]}` : undefined} />
+      <AvatarFrame name={player.name} url={player.avatarUrl} size={intro ? 64 : compact ? 32 : 52} frame={player.frame ?? null}
+        league={compact ? null : player.league ?? null} badgeLabel={false} ring={player.side ? `border-2 ${SIDE_BORDER[player.side]}` : undefined} />
       <div className="min-w-0">
         {!compact && <p className="eyebrow">{player.you ? "You" : "Opponent"}{player.winner && <span className="ml-2 text-gold">Winner</span>}</p>}
-        <p className={`font-bold ${intro ? "mt-1 wrap-anywhere text-lg sm:text-xl" : compact ? "truncate text-sm" : "mt-1 truncate text-lg"}`} title={player.name}>{player.name}</p>
+        <p className={`flex items-center gap-1.5 font-bold ${right ? "flex-row-reverse" : ""} ${intro ? `mt-1 wrap-anywhere text-lg sm:text-xl ${right ? "sm:flex-row-reverse" : "sm:flex-row"} max-sm:justify-center max-sm:flex-row` : compact ? "text-sm" : "mt-1 text-lg"}`} title={player.name}>
+          <span className={intro ? "min-w-0" : "min-w-0 truncate"}>{player.name}</span>
+          {compact && player.league && <LeagueBadge tier={player.league} size={16} />}
+        </p>
+        {!compact && player.title && <p className="text-xs font-semibold text-accent-ink">{player.title}</p>}
+        {!compact && player.league && <span className="sr-only">{TIER_LABEL[player.league]} league</span>}
         {compact ? <p className="mt-0.5 text-xs text-ink-muted">{player.you ? "You" : "Opponent"}{player.elo !== null && <> · {player.elo} Elo</>}</p> :
         <p className={`mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 ${statsAlignment}`}>
           {player.side && <span className={`stat rounded-control border px-2 py-0.5 text-sm uppercase tracking-wider ${SIDE_TEXT[player.side]} ${SIDE_BORDER[player.side]}`}>{SIDE_LABEL[player.side]}</span>}

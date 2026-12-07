@@ -15,12 +15,15 @@ type Props = {
   closable?: boolean;
   eyebrow?: ReactNode;
   description?: ReactNode;
-  width?: "sm" | "md";
+  width?: "sm" | "md" | "lg";
+  // Full screen with no panel: the title is for screen readers and `children` draw everything (the
+  // league takeover). Respects the same focus, Escape, and backdrop rules.
+  takeover?: boolean;
 };
 
 // The app's one modal, on the native <dialog>: focus is trapped and restored by the browser, and the
 // backdrop and top layer come for free. Open while `open` is true; Escape or `close()` calls `onClose`.
-export default function Modal({ open, title, onClose, children, busy = false, blocking = false, closable = false, eyebrow, description, width = "md" }: Props) {
+export default function Modal({ open, title, onClose, children, busy = false, blocking = false, closable = false, eyebrow, description, width = "md", takeover = false }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -32,6 +35,18 @@ export default function Modal({ open, title, onClose, children, busy = false, bl
     else if (!open && element.open) element.close();
   }, [open]);
 
+  if (takeover) {
+    return (
+      <dialog ref={dialog} aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}
+        onCancel={(event) => { if (busy || blocking) event.preventDefault(); }} onClose={onClose}
+        className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden overscroll-contain bg-transparent p-0 text-ink backdrop:bg-canvas/95 backdrop:animate-fade">
+        <h2 id={titleId} className="sr-only">{title}</h2>
+        {description && <p id={descriptionId} className="sr-only">{description}</p>}
+        {open && children}
+      </dialog>
+    );
+  }
+
   return (
     <dialog
       ref={dialog}
@@ -39,7 +54,7 @@ export default function Modal({ open, title, onClose, children, busy = false, bl
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => { if (busy || blocking) event.preventDefault(); }}
       onClose={onClose}
-      className={`fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-panel border border-line-strong bg-surface p-panel text-ink shadow-overlay open:animate-pop backdrop:animate-fade ${width === "sm" ? "w-[min(440px,calc(100vw-2rem))]" : "w-[min(520px,calc(100vw-2rem))]"}`}
+      className={`fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-panel border border-line-strong bg-surface p-panel text-ink shadow-overlay open:animate-pop backdrop:animate-fade ${width === "sm" ? "w-[min(440px,calc(100vw-2rem))]" : width === "lg" ? "w-[min(760px,calc(100vw-2rem))]" : "w-[min(520px,calc(100vw-2rem))]"}`}
     >
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">

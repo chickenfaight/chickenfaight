@@ -1,13 +1,13 @@
 import pytest
 from datetime import UTC, datetime
 from uuid import uuid4
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.config import settings
 from app.main import app
-from app.models import Ladder, User
+from app.models import Ladder, Rating, User
 from app.models.match import MatchCategoryScore, ScoreCategory
 from app.schemas import GoogleIdentity
 from app.services.exceptions import TagAlreadySetError
@@ -169,17 +169,24 @@ async def test_queue_requires_tag(client, log_in, make_user):
     assert (await client.get("/v1/match/status")).json() == {"status": "none"}
 
 
-async def test_queue_allowed_with_tag(client, log_in, make_user, make_model, seed_rating):
+async def test_queue_allowed_with_tag(client, log_in, make_user, make_model, seed_rating, db_session):
     user = await make_user("queuer")
     log_in(user)
     model = await make_model()
     await seed_rating(user, model, 1234)
-    await seed_rating(user, await make_model(), 1800)
+    # Another model plays on the same cloud ladder; the BYOM ladder's rating doesn't count here.
+    byom = await db_session.scalar(select(Ladder).where(Ladder.slug == "byom-arena"))
+    db_session.add(Rating(user_id=user.id, ladder_id=byom.id, elo=1800))
+    await db_session.commit()
+    other = await make_model()
     response = await client.post("/v1/match/queue", json={"model_id": str(model.id)})
     assert response.status_code == 202
     assert response.json()["status"] == "queued"
     [(queued_user, _, elo)] = app.state.matchmaker.queues[(model.id, None)]
     assert (queued_user, elo) == (user.id, 1234)
+    app.state.matchmaker.cancel(user.id)
+    assert (await client.post("/v1/match/queue", json={"model_id": str(other.id)})).status_code == 202
+    assert app.state.matchmaker.queues[(other.id, None)][0][2] == 1234
 
 
 @pytest.mark.parametrize("has_ladder", [True, False])
@@ -187,8 +194,8 @@ async def test_queue_for_unrated_user(client, log_in, make_user, make_model, db_
     user = await make_user("newplayer")
     log_in(user)
     model = await make_model()
-    if has_ladder:
-        db_session.add(Ladder(slug=f"ladder-{model.id}", display_name=model.display_name, kind="cloud"))
+    if not has_ladder:
+        await db_session.execute(delete(Ladder).where(Ladder.slug == "cloud-arena"))
         await db_session.commit()
 
     response = await client.post("/v1/match/queue", json={"model_id": str(model.id)})
@@ -239,6 +246,8 @@ async def test_profile_by_tag(client, log_in, make_user, db_session):
         "streak": 0,
         "rank": 1,
         "score_averages": None,
+        "title": None,
+        "frame": None,
     }
     assert "secret@example.com" not in response.text
 

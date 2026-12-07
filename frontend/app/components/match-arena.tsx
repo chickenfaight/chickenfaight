@@ -4,11 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type Ref } from "react";
 import { eloChangeColor, otherSide, SIDE_LABEL, SIDE_TEXT, signed } from "../lib/matches";
-import { displayName, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
+import { nextTier, TIER_FLOOR, TIER_LABEL, TIER_TEXT, tierRank } from "../lib/leagues";
+import { displayName, TIERS, type ArenaRatingChange, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
 import Button, { buttonClass } from "./button";
 import CountUp from "./count-up";
 import FaceOff, { type FaceOffPlayer } from "./face-off";
 import JudgeScorecard from "./judge-scorecard";
+import LeagueBadge from "./league-badge";
+import LeagueTakeover, { type LeagueMoment } from "./league-takeover";
 import Modal from "./modal";
 import PageTransition from "./page-transition";
 import { useMatch } from "./providers/match-provider";
@@ -83,6 +86,40 @@ function EloLine({ result, side }: { result: ArenaResult; side: Side | null }) {
   return <p className="mt-5 text-sm text-ink-muted">{note}</p>;
 }
 
+// The league moment a result earns the player: a promotion, a first placement, or a demotion.
+function leagueMoment(change: ArenaRatingChange | undefined): LeagueMoment | null {
+  if (!change?.league_after) return null;
+  const { league_before: from, league_after: to } = change;
+  if (from === null) return { kind: "placement", to, unlocks: change.unlocks };
+  if (tierRank(to) > tierRank(from)) return { kind: "promotion", to, unlocks: change.unlocks };
+  if (tierRank(to) < tierRank(from)) return { kind: "demotion", from, to };
+  return null;
+}
+
+// Where the result leaves the player's league: placement progress, a new league, or a demotion warning.
+function LeagueLine({ change }: { change: ArenaRatingChange | undefined }) {
+  if (!change || change.elo_after === null) return null;
+  const { league_before: from, league_after: to } = change;
+  if (to === null) {
+    // An older server sends no league fields at all.
+    if (change.placement_left === null) return null;
+    const left = change.placement_left;
+    return <p className="mt-3 text-sm text-ink-muted animate-rise" style={at(300)}>
+      {left > 0 ? `Placement: ${left} more ${left === 1 ? "debate" : "debates"} to reveal your league.` : "Your league will show on your profile."}
+    </p>;
+  }
+  const lower = TIERS[tierRank(to) - 1];
+  return <p className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm text-ink-muted animate-rise" style={at(300)}>
+    <LeagueBadge tier={to} size={22} label={false} />
+    <span>
+      {from !== to ? <><span className={`font-semibold ${TIER_TEXT[to]}`}>{TIER_LABEL[to]} league</span>{from && (tierRank(to) > tierRank(from) ? " · promoted" : " · demoted")}</>
+        : <><span className={`font-semibold ${TIER_TEXT[to]}`}>{TIER_LABEL[to]} league</span>{change.league_at_risk && lower
+          ? <span className="text-loss"> · Demotion risk: finish your next debate at {TIER_FLOOR[to]}+ Elo to stay</span>
+          : nextTier(to) ? ` · ${Math.max(0, TIER_FLOOR[nextTier(to)!] - change.elo_after)} Elo to ${TIER_LABEL[nextTier(to)!]}` : ""}</>}
+    </span>
+  </p>;
+}
+
 export default function MatchArena() {
   const { state, chooseSide, submitPrompt, resign } = useMatch();
   const { user } = useSession();
@@ -92,6 +129,8 @@ export default function MatchArena() {
   const leaving = leaveState === "leaving";
   const [draft, setDraft] = useState("");
   const [tab, setTab] = useState<"you" | "opponent">("you");
+  // The league takeover shows once per result, a moment after the verdict appears.
+  const [moment, setMoment] = useState<LeagueMoment | null>(null);
   const chooserTitle = useRef<HTMLHeadingElement>(null);
   const introTitle = useRef<HTMLHeadingElement>(null);
   const assignedSideTitle = useRef<HTMLHeadingElement>(null);
@@ -147,10 +186,21 @@ export default function MatchArena() {
     return {
       side, you, name: known ? displayName(known) : you ? "You" : "Opponent", tag: known?.tag ?? null, avatarUrl: known?.avatar_url ?? null,
       elo: rating?.elo_before ?? entry?.elo ?? null, eloAfter: rating?.elo_after ?? null, winner: side !== null && state.result?.winner === side,
+      league: rating?.elo_after != null ? rating.league_after : entry?.league ?? null, title: entry?.title ?? null, frame: entry?.frame ?? null,
     };
   }
   const me = player(true);
   const them = player(false);
+
+  const ownChange = result?.participants.find(participant => participant.side === ownSide);
+  // A string key, so the timer starts once per result rather than on every render.
+  const earned = JSON.stringify(leagueMoment(ownChange));
+  useEffect(() => {
+    const value = JSON.parse(earned) as LeagueMoment | null;
+    if (!value) return;
+    const timer = setTimeout(() => setMoment(value), 1100);
+    return () => clearTimeout(timer);
+  }, [earned]);
 
   const viewedSide = tab === "you" ? playerSide : opponentSide;
   const won = result?.winner != null && (ownSide ? result.winner === ownSide : result.end_reason === "no_show");
@@ -192,6 +242,7 @@ export default function MatchArena() {
         </div>
       </div>
     </header>
+    <LeagueTakeover moment={moment} player={{ name: me.name, avatarUrl: me.avatarUrl }} onClose={() => setMoment(null)} />
     <Modal open={!completed && confirmLeave} busy={leaving} onClose={() => setConfirmLeave(false)} title={leaveTitle} width="sm"
       description={<span aria-live="polite">{leaveDescription}</span>}>
       {leaveState === "unconfirmed" && !judging && <p role="alert" className="mt-3 text-sm text-danger">
@@ -266,6 +317,7 @@ export default function MatchArena() {
             <p className="mx-auto mt-1.5 max-w-[72ch] whitespace-pre-wrap wrap-anywhere text-base leading-relaxed text-ink-muted">{result.reason}</p>
           </div>
           <EloLine result={result} side={ownSide} />
+          <LeagueLine change={ownChange} />
           {playerSide && <div className="well mx-auto mt-5 max-w-3xl px-3 py-3 text-left sm:px-5 sm:py-4"><FaceOff you={me} opponent={them} label="Ratings after the debate" /></div>}
         </section>
         {viewedSide && <section aria-label="Debate arguments" className="panel mt-stack px-panel pb-7">

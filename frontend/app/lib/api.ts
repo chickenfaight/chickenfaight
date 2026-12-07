@@ -6,8 +6,9 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path: string, signal: AbortSignal | undefined, method = "GET", body?: unknown): Promise<unknown> {
-  const timeout = AbortSignal.timeout(5000);
+// `timeoutMs`: most calls answer quickly; an endpoint check waits on the player's own server.
+export async function api(path: string, signal: AbortSignal | undefined, method = "GET", body?: unknown, timeoutMs = 5000): Promise<unknown> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(`${backendUrl}${path}`, {
     method,
     credentials: "include",

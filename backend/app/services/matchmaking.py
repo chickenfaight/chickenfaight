@@ -31,9 +31,10 @@ BYOM_WIDEN_AFTER = 30.0
 @dataclass(frozen=True)
 class ByomEntry:
     user_id: UUID
-    device_id: UUID
+    device_id: UUID | None  # a BILC device, or
     size_class: SizeClass
     joined_at: float  # time.monotonic()
+    endpoint_id: UUID | None = None  # a saved endpoint (BYOK), which is always ready and counts as large
 
 
 @dataclass
@@ -152,21 +153,30 @@ class Matchmaker:
 
     def match_byom_players(self) -> None:
         # Devices that went offline (or got busy) since queueing wait without being paired.
-        ready = [entry for entry in self.byom_queue if self.bilc.status(entry.device_id) == "idle"]
+        ready = [entry for entry in self.byom_queue
+                 if entry.device_id is None or self.bilc.status(entry.device_id) == "idle"]
         for first, second in pair_byom(ready, time.monotonic()):
             match_id = uuid4()
-            if not self.bilc.reserve(first.device_id, match_id):
-                continue
-            if not self.bilc.reserve(second.device_id, match_id):
-                self.bilc.release(first.device_id, match_id)
+            reserved = []
+            for entry in (first, second):
+                if entry.device_id is not None:
+                    if not self.bilc.reserve(entry.device_id, match_id):
+                        break
+                    reserved.append(entry.device_id)
+            else:
+                reserved = None
+            if reserved is not None:  # a device was taken: undo, and try again next pass
+                for device_id in reserved:
+                    self.bilc.release(device_id, match_id)
                 continue
             for entry in (first, second):
                 self.byom_queue.remove(entry)
                 del self.queued_users[entry.user_id]
                 self.assignments[entry.user_id] = match_id
-            devices = {first.user_id: first.device_id, second.user_id: second.device_id}
+            devices = {entry.user_id: entry.device_id for entry in (first, second) if entry.device_id is not None}
+            endpoints = {entry.user_id: entry.endpoint_id for entry in (first, second) if entry.endpoint_id is not None}
             self.start(GameEngine(match_id, (first.user_id, second.user_id), BYOM_ARENA_ID,
-                                  devices=devices, bilc=self.bilc))
+                                  devices=devices, bilc=self.bilc, endpoints=endpoints))
 
     def start(self, game: GameEngine) -> None:
         self.engines[game.match_id] = game
@@ -226,10 +236,12 @@ class Matchmaker:
             self.queues[key].append((user_id, joined_at, elo))
             self.queued_users[user_id] = QueueEntry(key, "daily" if challenge_day else "model", joined_at, model_display_name)
 
-    def register_byom(self, user_id: UUID, device_id: UUID, size_class: SizeClass) -> None:
-        """Queue for the BYOM arena with one of the user's devices (the route checked it's idle)."""
+    def register_byom(self, user_id: UUID, device_id: UUID | None, size_class: SizeClass,
+                      endpoint_id: UUID | None = None) -> None:
+        """Queue for the BYOM arena with one of the user's devices (the route checked it's idle) or
+        saved endpoints."""
         self.check_free(user_id)
-        self.byom_queue.append(ByomEntry(user_id, device_id, size_class, time.monotonic()))
+        self.byom_queue.append(ByomEntry(user_id, device_id, size_class, time.monotonic(), endpoint_id))
         self.queued_users[user_id] = QueueEntry(BYOM_KEY, "byom", time.time(), BYOM_ARENA.display_name)
 
     def check_free(self, user_id: UUID) -> None:

@@ -215,3 +215,48 @@ class InvalidCredentialsError(ServiceError):
     def __init__(self):
         super().__init__("Incorrect tag or password.")
 
+
+
+class EndpointError(TagError):
+    """A saved model endpoint (BYOK) was rejected; an instance may carry a more specific detail."""
+
+    def __init__(self, detail: str | None = None):
+        if detail is not None:
+            self.detail = detail
+        super().__init__()
+
+
+class EndpointInvalidError(EndpointError):
+    code = "ENDPOINT_INVALID"
+    status_code = 422
+    detail = "That endpoint isn't valid."
+
+
+class EndpointKeyRequiredError(EndpointError):
+    code = "ENDPOINT_KEY_REQUIRED"
+    status_code = 422
+    detail = "Enter the API key again to change the URL, so it is never sent somewhere new without you."
+
+
+class EndpointLimitError(EndpointError):
+    code = "ENDPOINT_LIMIT"
+    status_code = 409
+    detail = "You can save up to 10 endpoints. Remove one first."
+
+
+class EndpointNotFoundError(EndpointError):
+    code = "NOT_FOUND"
+    status_code = 404
+    detail = "You have no endpoint with that ID."
+
+
+class ByokUnavailableError(EndpointError):
+    code = "BYOK_UNAVAILABLE"
+    status_code = 503
+    detail = "Saving model endpoints is turned off on this server."
+
+
+class CosmeticNotOwnedError(EndpointError):
+    code = "COSMETIC_NOT_OWNED"
+    status_code = 422
+    detail = "You haven't unlocked that yet."

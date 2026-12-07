@@ -6,6 +6,9 @@ import BlockButton from "../../components/block-button";
 import BlockedPlayers from "../../components/blocked-players";
 import FriendRequests from "../../components/friend-requests";
 import Avatar from "../../components/avatar";
+import AvatarFrame from "../../components/avatar-frame";
+import CosmeticsChooser from "../../components/cosmetics-chooser";
+import LeagueBadge from "../../components/league-badge";
 import { linkClass } from "../../components/button";
 import EmptyState from "../../components/empty-state";
 import ErrorState from "../../components/error-state";
@@ -13,7 +16,8 @@ import AppShell from "../../components/app-shell";
 import SiteHeader from "../../components/site-header";
 import { backendUrl } from "../../lib/auth";
 import { JUDGE_RUBRIC } from "../../lib/judge-rubric";
-import { displayName, JUDGE_CATEGORIES, MAX_CATEGORY_SCORE, MAX_TOTAL_SCORE, parseUser, parseUserPage, parseUserProfile, tagFormatError, type ScoreAverages, type User, type UserPage, type UserProfile } from "../../lib/protocol";
+import { LADDER_LABEL, LADDER_SLUGS, leagueNote, tierRank, TIER_LABEL, TIER_TEXT } from "../../lib/leagues";
+import { displayName, JUDGE_CATEGORIES, MAX_CATEGORY_SCORE, MAX_TOTAL_SCORE, parseUser, parseUserPage, parseUserProfile, tagFormatError, TIERS, type Rating, type ScoreAverages, type Tier, type User, type UserPage, type UserProfile } from "../../lib/protocol";
 import { profileHref } from "../../lib/routes";
 import { forwardedCookie } from "../../lib/server-session";
 
@@ -163,6 +167,50 @@ function AverageJudgeScores({ scores }: { scores: ScoreAverages | null }) {
   </section>;
 }
 
+// Each ladder's current league and progress, with a trophy case of every league reached at its peak.
+function Leagues({ ratings }: { ratings: Rating[] }) {
+  return <section aria-labelledby="leagues-title" className="panel p-panel animate-rise [animation-delay:30ms]">
+    <h2 id="leagues-title" className="mb-5 text-sm font-bold">Leagues</h2>
+    <div className="grid gap-stack md:grid-cols-2">
+      {LADDER_SLUGS.map(slug => {
+        const rating = ratings.find(item => item.ladder === slug);
+        const league = rating?.league ?? null;
+        const peak = rating?.peak_league ?? null;
+        return <section key={slug} aria-labelledby={`ladder-${slug}`} className="well p-4 sm:p-5">
+          <h3 id={`ladder-${slug}`} className="eyebrow">{LADDER_LABEL[slug]} ladder</h3>
+          <div className="mt-3 flex items-center gap-4">
+            {league ? <LeagueBadge tier={league} size={64} label={false} phase={slug === "byom-arena" ? 2 : 0} />
+              : <span aria-hidden="true" className="flex size-16 shrink-0 items-center justify-center rounded-full border border-dashed border-line-strong text-2xl font-bold text-ink-faint">?</span>}
+            <div className="min-w-0">
+              <p className={`headline text-3xl ${league ? TIER_TEXT[league] : "text-ink-muted"}`}>{league ? TIER_LABEL[league] : rating ? "Placing" : "Unranked"}</p>
+              <p className="mt-1 text-sm text-ink-muted">{rating ? <><span className="stat text-lg text-ink">{rating.elo}</span> Elo · {rating.wins}–{rating.losses}</> : "No debates on this ladder yet."}</p>
+              <p className={`mt-1 text-xs ${rating?.league_at_risk ? "text-loss" : "text-ink-faint"}`}>{rating ? leagueNote(rating) : "3 placement debates set your first league."}</p>
+            </div>
+          </div>
+          <div className="mt-4 border-t border-line pt-3">
+            <p className="eyebrow">Trophy case{peak && <span className="ml-2 normal-case tracking-normal text-ink-muted">best: {TIER_LABEL[peak]}</span>}</p>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {TIERS.map((tier, index) => {
+                const reached = tierRank(peak) >= index;
+                return <li key={tier} title={reached ? `${TIER_LABEL[tier]} reached` : `${TIER_LABEL[tier]} not reached yet`}
+                  className={reached ? "" : "opacity-25 grayscale"}>
+                  <LeagueBadge tier={tier} size={30} label={false} phase={index} />
+                  <span className="sr-only">{TIER_LABEL[tier]}: {reached ? "reached" : "not reached yet"}</span>
+                </li>;
+              })}
+            </ul>
+          </div>
+        </section>;
+      })}
+    </div>
+  </section>;
+}
+
+// The league shown under a player's avatar: their best current league across both ladders.
+function topLeague(ratings: Rating[]): Tier | null {
+  return ratings.reduce<Tier | null>((best, rating) => tierRank(rating.league) > tierRank(best) ? rating.league : best, null);
+}
+
 const RANK_TONE = ["text-gold", "text-silver", "text-bronze"];
 
 type ProfileProps = { profile: UserProfile; me: User | null; friends: UserPage | null; incoming: UserPage | null; outgoing: UserPage | null; blocked: UserPage | null };
@@ -174,16 +222,19 @@ function Profile({ profile, me, friends, incoming, outgoing, blocked }: ProfileP
   const losses = profile.ratings.reduce((sum, rating) => sum + rating.losses, 0);
   const rated = profile.ratings.filter((rating) => rating.games_played > 0);
   const best = rated.length ? Math.max(...rated.map((rating) => rating.elo)) : null;
+  const league = topLeague(profile.ratings);
 
   return (
     <div className="flex flex-col gap-stack">
       <section aria-labelledby="profile-title" className="flex items-center gap-7 py-2 animate-rise">
-        <span className="max-[640px]:hidden"><Avatar name={displayName(profile)} url={profile.avatar_url} size={112} ring="border-2 border-accent/50" /></span>
+        <span className="max-[640px]:hidden"><AvatarFrame name={displayName(profile)} url={profile.avatar_url} size={112} frame={profile.frame} league={league} /></span>
         <div className="min-w-0">
-          <p className="eyebrow mb-2 text-accent-ink">Player</p>
+          <p className="eyebrow mb-2 text-accent-ink">{profile.title ?? "Player"}</p>
           <h1 id="profile-title" className="headline truncate text-6xl">{displayName(profile)}</h1>
           <p className="mt-1 truncate text-sm text-ink-muted"><span className="sr-only">Tag: </span>{profile.tag}</p>
+          {league && <p className={`mt-1 text-xs font-semibold min-[641px]:sr-only ${TIER_TEXT[league]}`}>{TIER_LABEL[league]} league</p>}
           {meId === profile.id && me?.email && <p className="mt-2 truncate text-xs text-ink-faint">{me.email} <span className="text-ink-faint/70">· only you can see this</span></p>}
+          {meId === profile.id && <div className="mt-4"><CosmeticsChooser name={displayName(profile)} avatarUrl={profile.avatar_url} league={league} /></div>}
           {meId && meId !== profile.id && <div className="mt-4 flex flex-wrap items-start gap-x-3 gap-y-2">
             {/* Neither player can send a request while blocked; unblocking remounts it with fresh state. */}
             {!profile.is_blocked && <AddFriendButton key={profile.id} userId={profile.id} initialIsFriend={profile.is_friend} initialRequest={profile.friend_request} />}
@@ -191,6 +242,7 @@ function Profile({ profile, me, friends, incoming, outgoing, blocked }: ProfileP
           </div>}
         </div>
       </section>
+      <Leagues ratings={profile.ratings} />
       <section aria-labelledby="record-title" className="panel p-panel animate-rise [animation-delay:60ms]">
         <div className="mb-6 flex items-baseline justify-between gap-3">
           <h2 id="record-title" className="text-sm font-bold">Record</h2>

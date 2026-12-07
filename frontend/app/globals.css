@@ -41,6 +41,10 @@
   --gold: oklch(0.86 0.13 88);
   --silver: oklch(0.83 0.015 260);
   --bronze: oklch(0.72 0.1 55);
+  /* Leagues (US9) extend the podium metals; text colors, legible on every surface. */
+  --platinum: oklch(0.84 0.08 195);
+  --diamond: oklch(0.8 0.1 255);
+  --champion: oklch(0.74 0.16 25);
 
   /* Motion. Animate transform and opacity only. */
   --duration-instant: 90ms;
@@ -76,6 +80,9 @@
   --color-gold: var(--gold);
   --color-silver: var(--silver);
   --color-bronze: var(--bronze);
+  --color-platinum: var(--platinum);
+  --color-diamond: var(--diamond);
+  --color-champion: var(--champion);
   /* Kept for older references. */
   --color-background: var(--canvas);
   --color-foreground: var(--ink);
@@ -237,6 +244,63 @@ dialog::backdrop {
 }
 @keyframes page-out { to { opacity: 0; transform: translateY(-6px); } }
 @keyframes page-in { from { opacity: 0; transform: translateY(10px); } }
+
+/*
+ * Leagues (US9): badges, avatar frames, and the promotion and demotion takeovers. The one place
+ * gradients, glows and looping motion are allowed (FRONTEND.md, "Leagues"). Opacity and transform
+ * only; reduced motion stops every loop below at a resting frame.
+ */
+.lb-sheen { animation: lb-sheen var(--lb-cycle, 6s) var(--ease-in-out-soft) infinite; }
+@keyframes lb-sheen { 0% { transform: translateX(-70px); } 38%, 100% { transform: translateX(90px); } }
+.lb-spark { transform-box: fill-box; transform-origin: center; opacity: 0; animation: lb-spark var(--lb-cycle, 4s) ease-in-out infinite; }
+@keyframes lb-spark {
+  0%, 60%, 100% { opacity: 0; transform: scale(0.2) rotate(0); }
+  72% { opacity: 1; transform: scale(1) rotate(45deg); }
+  84% { opacity: 0; transform: scale(0.3) rotate(90deg); }
+}
+.lb-glow { animation: lb-glow 3.2s ease-in-out infinite alternate; }
+@keyframes lb-glow { from { opacity: 0.35; } to { opacity: 0.75; } }
+.lb-iris { animation: lb-iris 7s linear infinite; }
+@keyframes lb-iris { from { transform: translateX(-64px); } to { transform: translateX(0); } }
+
+/* Avatar frames: a slow turn for patterned rings, a breathing glow for auras. */
+.lf-spin { animation: lf-spin var(--lf-turn, 24s) linear infinite; }
+.lf-spin-reverse { animation: lf-spin var(--lf-turn, 24s) linear infinite reverse; }
+@keyframes lf-spin { to { transform: rotate(360deg); } }
+.lf-breathe { animation: lf-breathe 3.6s ease-in-out infinite alternate; }
+@keyframes lf-breathe { from { opacity: 0.45; transform: scale(0.97); } to { opacity: 0.9; transform: scale(1.03); } }
+
+/* Promotion: the badge lands, rays turn behind it, sparks burst outward. */
+.lt-land { animation: lt-land 900ms var(--ease-overshoot) both; }
+@keyframes lt-land { 0% { opacity: 0; transform: scale(0.3) rotate(-12deg); } 60% { opacity: 1; } 100% { transform: scale(1) rotate(0); } }
+.lt-rays { animation: lf-spin 40s linear infinite, fade 1.2s var(--ease-out-expo) both; }
+.lt-burst { animation: lt-burst 1.1s var(--ease-out-expo) both; }
+@keyframes lt-burst {
+  0% { opacity: 0; transform: rotate(var(--a)) translateY(0) scale(0.6); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(var(--a)) translateY(var(--d)) scale(1.6); }
+}
+
+/* Demotion: a spotlight, the old badge trembles and shatters, the shards fall away. */
+.lt-spotlight { animation: lt-spotlight 900ms var(--ease-out-expo) both; }
+@keyframes lt-spotlight { from { opacity: 0; transform: scaleY(0.6); } }
+.lt-tremble { animation: lt-tremble 700ms linear both; }
+@keyframes lt-tremble {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-2px) rotate(-1deg); }
+  40%, 80% { transform: translateX(2px) rotate(1deg); }
+}
+.lt-shard { transform-box: fill-box; transform-origin: center; animation: lt-shard 1.3s cubic-bezier(0.45, 0, 0.8, 0.4) var(--delay, 700ms) both; }
+@keyframes lt-shard {
+  0%, 8% { opacity: 1; transform: translate(0, 0) rotate(0); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--r)); }
+}
+.lt-crack { opacity: 0; animation: lt-crack 800ms linear both; }
+@keyframes lt-crack { 0%, 55% { opacity: 0; } 70%, 92% { opacity: 1; } 100% { opacity: 0; } }
+/* The face shows for half a second, peaking at half opacity. */
+.lt-sulk { opacity: 0; animation: lt-sulk 520ms ease-in-out 1.35s both; }
+@keyframes lt-sulk { 0%, 100% { opacity: 0; transform: scale(0.96); } 50% { opacity: 0.5; transform: scale(1); } }
+.lt-after { animation: rise var(--duration-slow) var(--ease-out-expo) var(--after, 2s) both; }
 
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {

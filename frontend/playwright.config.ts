@@ -1,5 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// E2E_BACKEND_PORT moves the test backend off 8765 when something else uses it.
+const backendPort = process.env.E2E_BACKEND_PORT ?? "8765";
+
 export default defineConfig({
   testDir: "./tests/browser",
   testIgnore: "**/visual.spec.ts",
@@ -16,12 +19,12 @@ export default defineConfig({
   webServer: [
     {
       command: "cd ../backend && APP_ENV=test FRONTEND_URL=http://127.0.0.1:3100 SECURE_COOKIES=false PYTHONPATH=.:tests .venv/bin/python tests/e2e_server.py",
-      url: "http://127.0.0.1:8765/health", reuseExistingServer: false,
+      url: `http://127.0.0.1:${backendPort}/health`, reuseExistingServer: false,
     },
     {
       command: "pnpm dev --hostname 127.0.0.1 --port 3100",
       url: "http://127.0.0.1:3100/login", reuseExistingServer: false,
-      env: { NEXT_PUBLIC_BACKEND_URL: "http://127.0.0.1:8765" },
+      env: { NEXT_PUBLIC_BACKEND_URL: `http://127.0.0.1:${backendPort}` },
       timeout: 120000,
     },
   ],

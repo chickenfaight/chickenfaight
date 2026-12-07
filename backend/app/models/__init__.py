@@ -8,6 +8,8 @@ from app.models.match import ChallengeCompletion, Match, MatchCategoryScore, Mat
 from app.models.bilc import BilcDevice, BilcPairingCode, BilcSpentRefreshToken
 from app.models.ladder_rating import Ladder, Rating
 from app.models.block import UserBlock
+from app.models.cosmetics import UserCosmetic
+from app.models.endpoint import ModelEndpoint
 
-__all__ = ["User", "Topic", "Model", "Provider", "InferenceAdapter", "Friendship", "FriendRequest", "UserSession", "Avatar", "Match", "MatchCategoryScore", "MatchParticipant", "ChallengeCompletion", "Turn", "BilcDevice", "BilcPairingCode", "BilcSpentRefreshToken", "Ladder", "Rating", "UserBlock"]
+__all__ = ["User", "Topic", "Model", "Provider", "InferenceAdapter", "Friendship", "FriendRequest", "UserSession", "Avatar", "Match", "MatchCategoryScore", "MatchParticipant", "ChallengeCompletion", "Turn", "BilcDevice", "BilcPairingCode", "BilcSpentRefreshToken", "Ladder", "Rating", "UserBlock", "UserCosmetic", "ModelEndpoint"]
 

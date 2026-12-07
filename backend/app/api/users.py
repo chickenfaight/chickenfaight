@@ -10,7 +10,9 @@ from app.api.rate_limit import rate_limit
 from app.auth.dependencies import CurrentUserDependency, get_current_user
 from app.db.session import get_session
 from app.schemas import AccountUpdate, ArenaStats, UserProfile, UserRead, TagAvailability, TagUpdate, UserSearchPage
+from app.schemas.schemas import CosmeticsRead, CosmeticsUpdate
 from app.services.arena_stats import arena_stats
+from app.services.cosmetics import equip, list_cosmetics
 from app.services.avatars import MAX_UPLOAD_BYTES, process_avatar
 from app.services.exceptions import AvatarInvalidError, AvatarUploadTimeoutError
 from app.services.user import UserService
@@ -24,6 +26,17 @@ AVATAR_UPLOAD_TIMEOUT = 20
 @router.get("/me/arena-stats", response_model=ArenaStats)
 async def get_arena_stats(user: CurrentUserDependency, session: SessionDependency) -> ArenaStats:
     return await arena_stats(session, user)
+
+
+@router.get("/me/cosmetics", response_model=CosmeticsRead)
+async def get_cosmetics(user: CurrentUserDependency, session: SessionDependency) -> CosmeticsRead:
+    """Every title and frame, with which the caller owns and has equipped."""
+    return await list_cosmetics(session, user)
+
+
+@router.put("/me/cosmetics", response_model=CosmeticsRead)
+async def set_cosmetics(body: CosmeticsUpdate, user: CurrentUserDependency, session: SessionDependency) -> CosmeticsRead:
+    return await equip(session, user, body)
 
 
 @router.get(

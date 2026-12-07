@@ -8,7 +8,8 @@ from uuid import UUID
 
 from app.models.avatar import Avatar
 from app.models.user import User
-from app.models.ladder_rating import Rating as RatingM
+from app.models.ladder_rating import Ladder, Rating as RatingM
+from app.services.leagues import title_name
 from app.repositories.friend import FriendRepository
 from app.repositories.user import UserRepository
 from app.schemas import (
@@ -128,18 +129,11 @@ class UserService:
             friend_request = "received"
         
         # Fetch ratings only for the profile being requested
-        statement = select(RatingM).where(RatingM.user_id == user.id)
-        result = await self.session.execute(statement)
-        ratings = result.scalars().all()
-        ratingsclean = []
-        for rat in ratings:
-            ratingsclean.append(Rating(
-                ladder=str(rat.ladder_id),
-                elo=rat.elo,
-                games_played=rat.games_played,
-                wins=rat.wins,
-                losses=rat.losses
-            ))
+        statement = (
+            select(RatingM, Ladder.slug).join(Ladder, Ladder.id == RatingM.ladder_id)
+            .where(RatingM.user_id == user.id).order_by(Ladder.kind.desc())  # cloud, then BYOM
+        )
+        ratingsclean = [Rating.of(rating, slug) for rating, slug in (await self.session.execute(statement)).all()]
 
         match_count, categories = await self.users.score_averages(user.id)
         score_averages = ScoreAverages(
@@ -155,6 +149,8 @@ class UserService:
             "rank": await points_rank(self.session, user),
             "ratings": ratingsclean,
             "score_averages": score_averages,
+            "title": title_name(user.title_id),
+            "frame": user.frame_id,
         })
 
     async def search(self, query: str, limit: int, offset: int) -> UserSearchPage:

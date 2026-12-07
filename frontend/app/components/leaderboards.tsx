@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { displayName, parseLadders, parseLeaderboard, type Ladder, type LeaderboardEntry } from "../lib/protocol";
+import { TIER_FLOOR, TIER_LABEL, TIER_TEXT } from "../lib/leagues";
+import { displayName, parseLadders, parseLeaderboard, TIERS, type Ladder, type LeaderboardEntry, type Tier } from "../lib/protocol";
 import { profileHref } from "../lib/routes";
-import { savedArena } from "../lib/selected-arena";
 import Avatar from "./avatar";
+import AvatarFrame from "./avatar-frame";
 import Button, { buttonClass } from "./button";
+import LeagueBadge from "./league-badge";
 import EmptyState from "./empty-state";
 import ErrorState from "./error-state";
 import PageHeader from "./page-header";
@@ -94,44 +96,25 @@ function StandingsTable({ ladder }: { ladder: Ladder }) {
   if (entries.length === 0) {
     return status === "loading" ? <Skeleton label="Loading rankings…" variant="rows" count={6} />
       : status === "error" ? <ErrorState message="Couldn’t load rankings." onRetry={loadMore} />
-      : <EmptyState title="No ranked players in this arena yet." action={<Link href="/" className={buttonClass("primary")}>Find a debate</Link>}>Finish a debate in this arena to earn your first rating.</EmptyState>;
+      : <EmptyState title="No ranked players on this ladder yet." action={<Link href="/" className={buttonClass("primary")}>Find a debate</Link>}>Players appear here after their 3 placement debates on this ladder.</EmptyState>;
   }
 
   const podium = entries.slice(0, 3);
-  const rest = entries.slice(3);
+  const groups = tierGroups(entries.slice(3));
   return (
     <div>
       <Podium entries={podium} meId={meId} />
-      {rest.length > 0 && (
-        <div className="panel mt-stack overflow-hidden">
-          <table className="w-full table-fixed text-left text-sm">
-            <caption className="sr-only">Rankings for {ladder.display_name}, from fourth place</caption>
-            <thead className="eyebrow">
-              <tr>
-                <th scope="col" className="w-16 px-3 py-3.5 font-semibold sm:w-24 sm:px-5">Rank</th>
-                <th scope="col" className="px-3 py-3.5 font-semibold">Player</th>
-                <th scope="col" className="w-20 px-3 py-3.5 text-right font-semibold sm:w-32 sm:px-5">Elo</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rest.map(({ rank, user, rating }) => {
-                const me = user.id === meId;
-                return <tr key={user.id} className={`border-t border-line transition-colors duration-(--duration-fast) ${me ? "bg-accent-wash" : "hover:bg-white/[0.025]"}`}>
-                  <td className="stat px-3 py-3 text-xl text-ink-muted sm:px-5">{rank}</td>
-                  <td className="px-3 py-2.5">
-                    <Link href={profileHref(user.tag)} prefetch={false} className="group flex min-w-0 items-center gap-3 rounded-control focus-ring">
-                      <span className="hidden sm:block"><Avatar name={displayName(user)} url={user.avatar_url} size={34} /></span>
-                      <span className="min-w-0"><span className="block truncate font-semibold group-hover:underline">{displayName(user)}</span><span className="block truncate text-xs text-ink-faint">@{user.tag}</span></span>
-                      {me && <span className="shrink-0 text-xs font-semibold text-accent-ink">You</span>}
-                    </Link>
-                  </td>
-                  <td className="stat px-3 py-3 text-right text-2xl sm:px-5">{rating.elo}</td>
-                </tr>;
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {groups.map(({ tier, rows }) => <section key={`${tier}-${rows[0].rank}`} aria-labelledby={`tier-${tier}-${rows[0].rank}`} className="mt-stack">
+        <h2 id={`tier-${tier}-${rows[0].rank}`} className="flex items-center gap-3 px-1">
+          <LeagueBadge tier={tier} size={26} label={false} phase={rows[0].rank / 3} />
+          <span className={`headline text-xl ${TIER_TEXT[tier]}`}>{TIER_LABEL[tier]}</span>
+          <span className="text-xs text-ink-faint">{TIER_FLOOR[tier]}+ Elo</span>
+          <span aria-hidden="true" className="h-px flex-1 bg-line" />
+        </h2>
+        <ol start={rows[0].rank} className="panel mt-2 overflow-hidden">
+          {rows.map(entry => <StandingRow key={entry.user.id} entry={entry} me={entry.user.id === meId} />)}
+        </ol>
+      </section>)}
       <div ref={sentinel} className="mt-4 flex min-h-8 items-center gap-3">
         <p aria-live="polite" className={`text-sm ${status === "error" ? "text-danger" : "text-ink-faint"}`}>{message}</p>
         {status === "error" && <Button size="sm" onClick={loadMore}>Try again</Button>}
@@ -139,6 +122,40 @@ function StandingsTable({ ladder }: { ladder: Ladder }) {
       </div>
     </div>
   );
+}
+
+// Rows split at each league's Elo floor. A player one result from demotion keeps their badge, so they
+// can sit under the league below.
+function tierGroups(entries: LeaderboardEntry[]): { tier: Tier; rows: LeaderboardEntry[] }[] {
+  const groups: { tier: Tier; rows: LeaderboardEntry[] }[] = [];
+  for (const entry of entries) {
+    const tier = [...TIERS].reverse().find(candidate => entry.rating.elo >= TIER_FLOOR[candidate]) ?? "bronze";
+    const last = groups.at(-1);
+    if (last?.tier === tier) last.rows.push(entry);
+    else groups.push({ tier, rows: [entry] });
+  }
+  return groups;
+}
+
+// One player: the whole row opens their profile.
+function StandingRow({ entry: { rank, user, rating }, me }: { entry: LeaderboardEntry; me: boolean }) {
+  const league = rating.league;
+  return <li className="border-t border-line first:border-t-0">
+    <Link href={profileHref(user.tag)} prefetch={false}
+      className={`group flex min-h-14 items-center gap-3 px-3 py-2 transition-colors duration-(--duration-fast) focus-ring sm:gap-4 sm:px-5 ${me ? "bg-accent-wash" : "hover:bg-white/[0.03]"}`}>
+      <span className="stat w-9 shrink-0 text-xl text-ink-muted sm:w-12"><span className="sr-only">Rank </span>{rank}</span>
+      <span className="hidden sm:block"><Avatar name={displayName(user)} url={user.avatar_url} size={32} /></span>
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="min-w-0">
+          <span className="block truncate font-semibold group-hover:underline">{displayName(user)}</span>
+          <span className="block truncate text-xs text-ink-faint">@{user.tag}{rating.league_at_risk && <span className="ml-2 text-loss">Demotion risk</span>}</span>
+        </span>
+        {league && <LeagueBadge tier={league} size={22} phase={rank / 3} />}
+        {me && <span className="shrink-0 text-xs font-semibold text-accent-ink">You</span>}
+      </span>
+      <span className="shrink-0 text-right"><span className="stat text-2xl">{rating.elo}</span><span className="ml-1 hidden text-xs text-ink-faint sm:inline">{rating.wins}–{rating.losses}</span></span>
+    </Link>
+  </li>;
 }
 
 const MEDAL = [
@@ -158,10 +175,11 @@ function Podium({ entries, meId }: { entries: LeaderboardEntry[]; meId: string |
           <Link href={profileHref(user.tag)} prefetch={false}
             className={`panel group flex flex-col items-center px-5 pb-7 pt-7 text-center transition-[transform,border-color] duration-(--duration-base) hover:-translate-y-1 focus-ring ${medal.border} ${medal.lift} ${me ? "bg-accent-wash" : ""}`}>
             <span className={`stat text-6xl ${medal.text}`}><span className="sr-only">Rank </span>{rank}</span>
-            <span className="mt-4"><Avatar name={displayName(user)} url={user.avatar_url} size={index === 0 ? 76 : 64} ring={`border-2 ${medal.ring}`} /></span>
+            <span className="mt-4"><AvatarFrame name={displayName(user)} url={user.avatar_url} size={index === 0 ? 76 : 64} frame="frame.plain" ring={`border-2 ${medal.ring}`} league={rating.league} /></span>
             <span className="mt-3 block max-w-full truncate text-base font-bold group-hover:underline">{displayName(user)}</span>
             <span className="block max-w-full truncate text-xs text-ink-faint">@{user.tag}{me && <span className="eyebrow ml-2 text-accent-ink">You</span>}</span>
-            <span className="mt-4 flex items-baseline gap-1.5"><span className="stat text-4xl">{rating.elo}</span><span className="eyebrow">Elo</span></span>
+            {rating.league && <span className={`eyebrow mt-2 ${TIER_TEXT[rating.league]}`}>{TIER_LABEL[rating.league]}{rating.league_at_risk && <span className="text-loss"> · Demotion risk</span>}</span>}
+            <span className="mt-3 flex items-baseline gap-1.5"><span className="stat text-4xl">{rating.elo}</span><span className="eyebrow">Elo</span></span>
             <span className="mt-1 text-xs text-ink-faint">{rating.wins}–{rating.losses} · {rating.games_played} {rating.games_played === 1 ? "debate" : "debates"}</span>
           </Link>
         </li>;
@@ -184,9 +202,7 @@ export default function Leaderboards() {
         if (controller.signal.aborted) return;
         const ladders = parseLadders(data);
         setCatalog(ladders);
-        // Open on the arena last chosen in the lobby (a model's ladder is `ladder-<model id>`).
-        const saved = `ladder-${savedArena()}`;
-        setSelected((previous) => previous || (ladders.some(({ slug }) => slug === saved) ? saved : ""));
+        setSelected((previous) => previous || (ladders.find(({ kind }) => kind === "cloud")?.slug ?? ""));
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
@@ -201,16 +217,14 @@ export default function Leaderboards() {
 
   return (
     <>
-      <PageHeader id="leaderboards-title" eyebrow="Rankings" title="Leaderboards" description="The top 50 players on each arena’s ladder. Every model keeps its own Elo."
-        actions={ladder && <label className="flex min-w-0 flex-wrap items-center gap-3 text-sm font-semibold">
-          Arena
-          <select value={ladder.slug} onChange={(event) => setSelected(event.target.value)} autoComplete="off"
-            className="h-11 w-80 max-w-full min-w-0 rounded-control border border-line-strong bg-inset px-3 text-sm scheme-dark transition-colors duration-(--duration-fast) hover:border-ink-faint focus-ring">
-            {catalog?.map((item) => (
-              <option key={item.slug} value={item.slug}>{item.kind === "byom" ? "Bring your own model (BYOM)" : item.display_name}</option>
-            ))}
-          </select>
-        </label>} />
+      <PageHeader id="leaderboards-title" eyebrow="Rankings" title="Leaderboards"
+        description="The top 50 ranked players on each ladder. Cloud models share one ladder; your own models share the other. Players are ranked after 3 placement debates."
+        actions={catalog && catalog.length > 1 && <div role="group" aria-label="Ladder" className="flex gap-1 rounded-control border border-line bg-inset p-1">
+          {catalog.map((item) => <button key={item.slug} type="button" aria-pressed={item.slug === ladder?.slug} onClick={() => setSelected(item.slug)}
+            className={`h-10 rounded-[calc(var(--radius-control)-4px)] px-4 text-sm font-semibold transition-colors duration-(--duration-fast) focus-ring ${item.slug === ladder?.slug ? "bg-surface-raised text-ink shadow-button" : "text-ink-muted hover:text-ink"}`}>
+            {item.kind === "byom" ? "BYOM / BYOK" : "Cloud"}
+          </button>)}
+        </div>} />
       {ladder ? <StandingsTable key={ladder.slug} ladder={ladder} />
         : failed ? <ErrorState message="Couldn’t load arenas." onRetry={() => setAttempt((value) => value + 1)} />
         : catalog ? <EmptyState title="No arenas available." />

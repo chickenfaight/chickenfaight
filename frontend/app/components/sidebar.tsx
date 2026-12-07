@@ -16,6 +16,7 @@ const SECTIONS: { href: string; label: string; icon: IconName; matches: (path: s
   { href: "/leaderboards", label: "Leaderboards", icon: "trophy", matches: (path: string) => path === "/leaderboards" },
   { href: "/tips", label: "Debate tips", icon: "chat", matches: (path: string) => path.startsWith("/tips") },
   { href: "/bilc", label: "Local models", icon: "chip", matches: (path: string) => path.startsWith("/bilc") },
+  { href: "/endpoints", label: "API endpoints", icon: "key", matches: (path: string) => path.startsWith("/endpoints") },
   { href: "/matches", label: "Debate history", icon: "history", matches: (path: string) => path.startsWith("/matches") },
   { href: PROFILE_ALIAS, label: "Profile", icon: "user", matches: (path: string) => path === PROFILE_ALIAS },
   { href: "/settings", label: "Settings", icon: "gear", matches: (path: string) => path.startsWith("/settings") },

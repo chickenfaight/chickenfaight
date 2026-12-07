@@ -66,7 +66,9 @@ test("arena participants are optional and carry players and Elo when sent", () =
   ] } }));
   assert.equal(parsed.type, "MATCH_STATE");
   if (parsed.type !== "MATCH_STATE") return;
-  assert.deepEqual(parsed.payload.participants, [{ user_id: "u1", side: "pro", user, elo: 1016 }, { user_id: "u2", side: "con", user: null, elo: null }]);
+  // League, title, and frame arrived with US9; a server without them reads as none.
+  const none = { league: null, title: null, frame: null };
+  assert.deepEqual(parsed.payload.participants, [{ user_id: "u1", side: "pro", user, elo: 1016, ...none }, { user_id: "u2", side: "con", user: null, elo: null, ...none }]);
   const older = parseMatchMessage(JSON.stringify(state));
   assert.deepEqual(older.type === "MATCH_STATE" && older.payload.participants, []);
 

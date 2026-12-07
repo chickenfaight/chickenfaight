@@ -138,10 +138,20 @@ export function parseUserPage(data: unknown): UserPage {
   return { items: data.items.map(parseUserPublic), next_offset: data.next_offset };
 }
 
-export type Rating = { ladder: string; elo: number; games_played: number; wins: number; losses: number };
+// Leagues (PROTOCOL.md, "Leagues"): null while placing.
+export const TIERS = ["bronze", "silver", "gold", "platinum", "diamond", "champion"] as const;
+export type Tier = typeof TIERS[number];
+export function isTier(value: unknown): value is Tier { return typeof value === "string" && (TIERS as readonly string[]).includes(value); }
+function tierOrNull(value: unknown): Tier | null { return isTier(value) ? value : null; }
+
+export type Rating = {
+  ladder: string; elo: number; games_played: number; wins: number; losses: number;
+  league: Tier | null; peak_league: Tier | null; league_at_risk: boolean; placement_left: number;
+};
 // A pending friend request between the caller and a player: "sent" by the caller, or "received" from them.
 export type FriendRequestState = "sent" | "received" | null;
-export type UserProfile = UserPublic & { ratings: Rating[]; read_blocked: boolean; is_blocked: boolean; is_friend: boolean; friend_request: FriendRequestState; points: number; streak: number; rank: number | null; score_averages: ScoreAverages | null };
+// `title` is the equipped title's name; `frame` the equipped avatar frame's ID (drawn by `avatar-frame.tsx`).
+export type UserProfile = UserPublic & { ratings: Rating[]; read_blocked: boolean; is_blocked: boolean; is_friend: boolean; friend_request: FriendRequestState; points: number; streak: number; rank: number | null; score_averages: ScoreAverages | null; title: string | null; frame: string | null };
 
 function isFriendRequestState(value: unknown): value is FriendRequestState {
   return value === null || value === "sent" || value === "received";
@@ -157,7 +167,12 @@ function parseRating(data: unknown): Rating {
     || [data.elo, data.games_played, data.wins, data.losses].some((value) => typeof value !== "number")) {
     throw new Error("Invalid rating");
   }
-  return data as Rating;
+  // League fields arrived with US9; an older server's ratings have none.
+  return {
+    ladder: data.ladder, elo: data.elo as number, games_played: data.games_played as number, wins: data.wins as number, losses: data.losses as number,
+    league: tierOrNull(data.league), peak_league: tierOrNull(data.peak_league), league_at_risk: data.league_at_risk === true,
+    placement_left: typeof data.placement_left === "number" ? data.placement_left : 0,
+  };
 }
 
 export type Ladder = { slug: string; display_name: string; kind: "cloud" | "byom" };
@@ -188,7 +203,8 @@ export function parseUserProfile(data: unknown): UserProfile {
   if (typeof data.read_blocked !== "boolean") throw new Error("Invalid profile");
   // When `read_blocked`, only `id`, `tag`, and `is_blocked` describe the player; the rest are blanks.
   return { ...parseUserPublic(data), ratings: data.ratings.map(parseRating), read_blocked: data.read_blocked, is_friend: data.is_friend, friend_request: data.friend_request, points: data.points, streak: data.streak, rank: data.rank, is_blocked: data.is_blocked,
-    score_averages: data.read_blocked ? null : parseScoreAverages(data.score_averages) };
+    score_averages: data.read_blocked ? null : parseScoreAverages(data.score_averages),
+    title: typeof data.title === "string" ? data.title : null, frame: typeof data.frame === "string" ? data.frame : null };
 }
 
 // The daily challenge's twist, as announced in MATCH_STATE and GET /v1/challenge/today.
@@ -267,10 +283,15 @@ function parseScoreAverages(data: unknown): ScoreAverages | null {
 }
 
 // A player's public profile and Elo on this ladder, before and after sides are assigned.
-export type ArenaParticipant = { user_id: string; user: UserPublic | null; elo: number | null };
+export type ArenaParticipant = { user_id: string; user: UserPublic | null; elo: number | null; league: Tier | null; title: string | null; frame: string | null };
 export type ArenaPlayer = ArenaParticipant & { side: Side };
 // Each side's Elo around the match, from MATCH_RESULT; null when ratings didn't change or aren't saved yet.
-export type ArenaRatingChange = { user_id: string; side: Side; elo_before: number | null; elo_after: number | null };
+// League fields: the player's league around the match (null while placing), whether they're one result
+// from demotion, placement matches left, and cosmetics this result unlocked.
+export type ArenaRatingChange = {
+  user_id: string; side: Side; elo_before: number | null; elo_after: number | null;
+  league_before: Tier | null; league_after: Tier | null; league_at_risk: boolean; placement_left: number | null; unlocks: string[];
+};
 export type ArenaResult = {
   winner: Side | null;
   reason: string;
@@ -315,7 +336,8 @@ function parseList<T>(value: unknown, item: (entry: Record<string, unknown> & { 
 
 function parseArenaParticipant(entry: Record<string, unknown> & { user_id: string }): ArenaParticipant {
   if (!(entry.elo === undefined || nullableNumber(entry.elo))) throw new Error("Invalid participant");
-  return { user_id: entry.user_id, user: entry.user == null ? null : parseUserPublic(entry.user), elo: entry.elo ?? null };
+  return { user_id: entry.user_id, user: entry.user == null ? null : parseUserPublic(entry.user), elo: entry.elo ?? null,
+    league: tierOrNull(entry.league), title: typeof entry.title === "string" ? entry.title : null, frame: typeof entry.frame === "string" ? entry.frame : null };
 }
 
 function parseArenaPlayers(value: unknown): ArenaPlayer[] {
@@ -328,7 +350,10 @@ function parseArenaPlayers(value: unknown): ArenaPlayer[] {
 function parseRatingChanges(value: unknown): ArenaRatingChange[] {
   return parseList(value, (entry) => {
     if (!side(entry.side) || !nullableNumber(entry.elo_before) || !nullableNumber(entry.elo_after)) throw new Error("Invalid participant");
-    return { user_id: entry.user_id, side: entry.side, elo_before: entry.elo_before, elo_after: entry.elo_after };
+    return { user_id: entry.user_id, side: entry.side, elo_before: entry.elo_before, elo_after: entry.elo_after,
+      league_before: tierOrNull(entry.league_before), league_after: tierOrNull(entry.league_after), league_at_risk: entry.league_at_risk === true,
+      placement_left: typeof entry.placement_left === "number" ? entry.placement_left : null,
+      unlocks: Array.isArray(entry.unlocks) ? entry.unlocks.filter((id): id is string => typeof id === "string") : [] };
   });
 }
 
@@ -489,4 +514,48 @@ export function parseAdminTopicsPage(data: unknown): AdminTopicsPage {
 export function parseTopicUploadResult(data: unknown): TopicUploadResult {
   if (!isObject(data) || !isCount(data.added) || !isCount(data.skipped)) throw new Error("Invalid upload result");
   return { added: data.added, skipped: data.skipped };
+}
+
+// Titles and avatar frames (GET/PUT /v1/users/me/cosmetics).
+export type Cosmetic = { id: string; kind: "title" | "frame"; name: string; tier: Tier | null; ladder: "cloud" | "byom" | null; owned: boolean };
+export type Cosmetics = { items: Cosmetic[]; title: string | null; frame: string | null };
+
+export function parseCosmetics(data: unknown): Cosmetics {
+  if (!isObject(data) || !Array.isArray(data.items) || !optionalString(data.title) || !optionalString(data.frame)) throw new Error("Invalid cosmetics");
+  const items = data.items.map((item: unknown): Cosmetic => {
+    if (!isObject(item) || typeof item.id !== "string" || (item.kind !== "title" && item.kind !== "frame") || typeof item.name !== "string"
+      || typeof item.owned !== "boolean" || !(item.tier === null || isTier(item.tier)) || !(item.ladder === null || item.ladder === "cloud" || item.ladder === "byom")) {
+      throw new Error("Invalid cosmetic");
+    }
+    return { id: item.id, kind: item.kind, name: item.name, tier: item.tier, ladder: item.ladder, owned: item.owned };
+  });
+  return { items, title: data.title, frame: data.frame };
+}
+
+// Saved OpenAI-compatible endpoints (BYOK). The API key is never returned, only whether one is saved.
+export type ModelEndpoint = {
+  id: string; name: string; base_url: string; model: string; has_key: boolean;
+  last_tested_at: string | null; last_test_ok: boolean | null; created_at: string; updated_at: string;
+};
+export type EndpointCheck = { ok: boolean; code: string | null; detail: string; latency_ms: number | null };
+
+export function parseEndpoint(data: unknown): ModelEndpoint {
+  if (!isObject(data) || typeof data.id !== "string" || typeof data.name !== "string" || typeof data.base_url !== "string"
+    || typeof data.model !== "string" || typeof data.has_key !== "boolean" || !optionalString(data.last_tested_at)
+    || !(data.last_test_ok === null || typeof data.last_test_ok === "boolean") || typeof data.created_at !== "string" || typeof data.updated_at !== "string") {
+    throw new Error("Invalid endpoint");
+  }
+  return { id: data.id, name: data.name, base_url: data.base_url, model: data.model, has_key: data.has_key,
+    last_tested_at: data.last_tested_at, last_test_ok: data.last_test_ok, created_at: data.created_at, updated_at: data.updated_at };
+}
+
+export function parseEndpoints(data: unknown): ModelEndpoint[] {
+  if (!Array.isArray(data)) throw new Error("Invalid endpoints");
+  return data.map(parseEndpoint);
+}
+
+export function parseEndpointCheck(data: unknown): EndpointCheck {
+  if (!isObject(data) || typeof data.ok !== "boolean" || !optionalString(data.code) || typeof data.detail !== "string"
+    || !(data.latency_ms === null || typeof data.latency_ms === "number")) throw new Error("Invalid endpoint check");
+  return { ok: data.ok, code: data.code, detail: data.detail, latency_ms: data.latency_ms };
 }

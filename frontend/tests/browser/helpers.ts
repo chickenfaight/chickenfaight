@@ -1,6 +1,7 @@
 import { expect, request, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
 
-export const backend = "http://127.0.0.1:8765";
+// E2E_BACKEND_PORT moves the test backend off 8765 when something else uses it.
+export const backend = `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? "8765"}`;
 export const modelId = "11111111-1111-4111-8111-111111111111";
 export const failedModelId = "22222222-2222-4222-8222-222222222222";
 export const byomId = "6f1c9a52-3d8e-4b7a-9e21-b10c0000b10c";

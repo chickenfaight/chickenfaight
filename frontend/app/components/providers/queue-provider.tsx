@@ -19,6 +19,7 @@ type QueueState = {
   error: string;
   joinUnconfirmed: boolean;
 };
+// `deviceId`: for BYOM, the model source, "device:<id>" or "endpoint:<id>".
 type Join = { kind: "join"; arena: Arena; daily: boolean; deviceId: string };
 type Operation = "status" | "cancel" | Join;
 type JoinFailure = "arena" | "device" | "challenge" | null;
@@ -36,8 +37,10 @@ const QueueContext = createContext<QueueValue | null>(null);
 function joinBody(attempt: Join) {
   if (attempt.arena.id === "quick") return { model_id: null };
   if (attempt.daily) return { model_id: attempt.arena.id, daily: true };
-  return attempt.arena.kind === "byom" ? { model_id: attempt.arena.id, bilc_id: attempt.deviceId }
-    : { model_id: attempt.arena.id };
+  if (attempt.arena.kind !== "byom") return { model_id: attempt.arena.id };
+  // A BYOM source is "device:<id>" (BILC) or "endpoint:<id>" (a saved API endpoint).
+  const [kind, id] = attempt.deviceId.split(":");
+  return kind === "endpoint" ? { model_id: attempt.arena.id, endpoint_id: id } : { model_id: attempt.arena.id, bilc_id: id };
 }
 
 function waitingQueue(info: QueueInfo | null, previous: ActiveQueue | null, joined: Join | null): ActiveQueue {
@@ -160,7 +163,9 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
         } else if (submitted && error instanceof ApiError) {
           const code = error.code;
           if (submitted.arena.kind === "byom" && (code === "BILC_OFFLINE" || code === "BILC_BUSY" || code === "NOT_FOUND")) {
-            const message = code === "NOT_FOUND" ? "That device is no longer paired. Choose another one." : error.detail ?? "That device can’t play right now.";
+            const endpoint = submitted.deviceId.startsWith("endpoint:");
+            const message = code === "NOT_FOUND" ? (endpoint ? "That endpoint no longer exists. Choose another one." : "That device is no longer paired. Choose another one.")
+              : error.detail ?? "That device can’t play right now.";
             publish({ ...initial, phase: "idle", error: message });
             return "device";
           }

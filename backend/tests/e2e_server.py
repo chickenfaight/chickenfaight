@@ -4,6 +4,7 @@ Used by Playwright and the Go/Python contract test. External inference is script
 HTTP, cookies, sockets, matchmaking, engine, and persistence are real.
 """
 import asyncio
+import os
 import tempfile
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -105,4 +106,4 @@ async def test_lifespan(app):
 
 main.app.router.lifespan_context = test_lifespan
 if __name__ == "__main__":
-    uvicorn.run(main.app, host="127.0.0.1", port=8765, log_level="warning")
+    uvicorn.run(main.app, host="127.0.0.1", port=int(os.environ.get("E2E_BACKEND_PORT", "8765")), log_level="warning")

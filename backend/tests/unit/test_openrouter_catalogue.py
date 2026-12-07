@@ -9,6 +9,7 @@ from app.db.seed_models import (
     is_free_pricing,
     only_arena_models,
     parse_free_models,
+    read_arena_model_order,
     read_arena_models,
 )
 
@@ -95,6 +96,12 @@ def test_arena_list_keeps_only_listed_models(tmp_path):
         for model_id in ("lab/good:free", "lab/unvetted:free")
     ]})
     assert [model.id for model in only_arena_models(models, allowed)] == ["lab/good:free"]
+
+
+def test_arena_list_order_is_kept_without_duplicates(tmp_path):
+    listed = tmp_path / "models.txt"
+    listed.write_text("lab/b:free\n# comment\nlab/a:free\nlab/b:free\n", encoding="utf-8")
+    assert read_arena_model_order(listed) == ["lab/b:free", "lab/a:free"]
 
 
 def test_the_committed_arena_list_is_not_empty():

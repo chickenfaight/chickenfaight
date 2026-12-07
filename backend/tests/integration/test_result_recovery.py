@@ -43,13 +43,13 @@ async def test_removed_catalog_does_not_poison_recovery(db_session, rated_report
     assert first.points == 70
 
 
-@pytest.mark.parametrize("kind, opponent_elo, transfer", [("cloud", 1000, 16), ("byom", 2000, 1)])
-async def test_pending_surrender_recovers_rating_once(db_session, rated_report, tmp_path, kind, opponent_elo, transfer):
+# Unplaced players, so K is the placement 64. The 2000-rated winner still gains the minimum 15; the
+# loser loses the one point a surrender always transfers.
+@pytest.mark.parametrize("kind, opponent_elo, gain, loss", [("cloud", 1000, 32, 32), ("byom", 2000, 15, 1)])
+async def test_pending_surrender_recovers_rating_once(db_session, rated_report, tmp_path, kind, opponent_elo, gain, loss):
     value, opponent, surrendering = rated_report
     cloud = await db_session.scalar(select(Ladder).where(Ladder.slug == value.rating_ladder_slug))
-    byom = Ladder(slug="byom-arena", display_name="BYOM", kind="byom")
-    db_session.add(byom)
-    await db_session.flush()
+    byom = await db_session.scalar(select(Ladder).where(Ladder.slug == "byom-arena"))
     ladder, other = (cloud, byom) if kind == "cloud" else (byom, cloud)
     db_session.add_all([
         Rating(user_id=opponent.id, ladder_id=ladder.id, elo=opponent_elo),
@@ -61,15 +61,18 @@ async def test_pending_surrender_recovers_rating_once(db_session, rated_report, 
         rating_ladder_slug=ladder.slug, rated_surrender=True,
         result={**value.result, "status": "forfeited", "end_reason": "resigned"},
     )
-    expected = {opponent.id: (opponent_elo, opponent_elo + transfer), surrendering.id: (1000, 1000 - transfer)}
+    expected = {opponent.id: (opponent_elo, opponent_elo + gain), surrendering.id: (1000, 1000 - loss)}
+
+    def elo(changes):
+        return {user_id: (change.elo_before, change.elo_after) for user_id, change in changes.items()}
 
     async def write(report):
-        assert await record_match(db_session, report) == expected
+        assert elo(await record_match(db_session, report)) == expected
 
     box = ResultOutbox(tmp_path)
     assert not await box.record(value, AsyncMock(side_effect=OSError("database offline")))
     await ResultOutbox(tmp_path)._flush(write)
-    assert await record_match(db_session, value) == expected
+    assert elo(await record_match(db_session, value)) == expected
 
     history = await MatchHistoryService(db_session).get_match(surrendering, value.match_id)
     assert (history.status, history.end_reason, history.outcome) == ("forfeited", "resigned", "loss")

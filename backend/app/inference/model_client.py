@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 import json
 from typing import Literal, Protocol, TypedDict
+from urllib.parse import urlparse
 from uuid import UUID
 
 from openai import AsyncOpenAI
@@ -51,11 +52,19 @@ class ModelClient(ABC):
 
 
 class OpenAIModelClient(ModelClient):
-    def __init__(self, model: str):
+    """The server's own provider by default. A player's saved endpoint (BYOK) passes its own URL, key,
+    and a client that can only reach public addresses (`endpoint_client.py`)."""
+
+    def __init__(self, model: str, *, base_url: str | None = None, api_key: str | None = None,
+                 http_client=None, max_retries: int = 2):
         self.model = model
+        base_url = base_url or settings.inference_base_url
+        self.openrouter = urlparse(base_url).hostname == "openrouter.ai"
         self.client = AsyncOpenAI(
-            base_url=settings.inference_base_url,
-            api_key=settings.inference_api_key,
+            base_url=base_url,
+            api_key=api_key if api_key is not None else settings.inference_api_key,
+            http_client=http_client,
+            max_retries=max_retries,
         )
 
     async def stream(self, messages: list[Message], max_tokens: int = 200) -> AsyncIterator[str]:
@@ -65,7 +74,7 @@ class OpenAIModelClient(ModelClient):
             max_completion_tokens=max_tokens,
             stream=True,
             # Hidden reasoning must not consume the argument budget or appear in output.
-            extra_body={"reasoning": {"enabled": False, "exclude": True}} if settings.inference_is_openrouter else None,
+            extra_body={"reasoning": {"enabled": False, "exclude": True}} if self.openrouter else None,
         )
 
         async with completion:
@@ -107,7 +116,7 @@ class OpenAIModelClient(ModelClient):
             extra_body={
                 "provider": {"require_parameters": True},
                 "reasoning": {"enabled": False, "exclude": True},
-            } if settings.inference_is_openrouter else None,
+            } if self.openrouter else None,
         )
 
         if not completion.choices or completion.choices[0].message.parsed is None:
@@ -141,3 +150,11 @@ class BilcModelClient(ModelClient):
 
     def stream(self, messages: list[Message], max_tokens: int = 200) -> AsyncIterator[str]:
         return self.devices.turn(self.device_id, self.match_id, messages, max_tokens)
+
+
+class UnavailableModelClient(ModelClient):
+    """A player's saved endpoint that was deleted or can't be decrypted: its turn fails like a device's."""
+
+    async def stream(self, messages: list[Message], max_tokens: int = 200) -> AsyncIterator[str]:
+        raise DeviceTurnError("MODEL_UNAVAILABLE", "The saved endpoint is no longer available")
+        yield  # pragma: no cover - makes this an async generator

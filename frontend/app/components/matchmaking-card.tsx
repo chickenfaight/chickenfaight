@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { parseArenas, parseBilcDevices, SIZE_CLASS_LABELS, type Arena, type BilcDevice } from "../lib/protocol";
+import { parseArenas, parseBilcDevices, parseEndpoints, SIZE_CLASS_LABELS, type Arena, type BilcDevice, type ModelEndpoint } from "../lib/protocol";
 import { preferredArena, savedArena, saveSelectedArena } from "../lib/selected-arena";
 import Button, { buttonClass } from "./button";
 import ModelPicker from "./model-picker";
@@ -18,8 +18,10 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   const [catalogPhase, setCatalogPhase] = useState<"loading" | "ready" | "error" | "signed-out">("loading");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState("");
-  // The BYOM arena plays with one of the player's own BILC devices.
+  // The BYOM arena plays with one of the player's own BILC devices or saved API endpoints. The
+  // chosen source is "device:<id>" or "endpoint:<id>".
   const [devices, setDevices] = useState<BilcDevice[] | null>(null);
+  const [endpoints, setEndpoints] = useState<ModelEndpoint[] | null>(null);
   const [devicesError, setDevicesError] = useState(false);
   const [devicesAttempt, setDevicesAttempt] = useState(0);
   const [deviceId, setDeviceId] = useState("");
@@ -50,12 +52,15 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   useEffect(() => {
     if (!byomSelected) return;
     const controller = new AbortController();
-    api("/v1/bilc/devices", controller.signal).then(data => {
-      const list = parseBilcDevices(data);
+    Promise.all([api("/v1/bilc/devices", controller.signal), api("/v1/endpoints", controller.signal)]).then(([deviceData, endpointData]) => {
+      const list = parseBilcDevices(deviceData);
+      const saved = parseEndpoints(endpointData);
       if (controller.signal.aborted) return;
       setDevices(list);
+      setEndpoints(saved);
       setDevicesError(false);
-      setDeviceId(previous => list.some(device => device.id === previous && device.status === "idle") ? previous : list.find(device => device.status === "idle")?.id ?? "");
+      const ready = [...list.filter(device => device.status === "idle").map(device => `device:${device.id}`), ...saved.map(endpoint => `endpoint:${endpoint.id}`)];
+      setDeviceId(previous => ready.includes(previous) ? previous : ready[0] ?? "");
     }).catch(() => {
       if (!controller.signal.aborted) setDevicesError(true);
     });
@@ -91,7 +96,9 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   </div>;
 
   const queued = phase === "queued";
-  const deviceReady = devices?.some(device => device.id === deviceId && device.status === "idle") ?? false;
+  const deviceReady = (devices?.some(device => `device:${device.id}` === deviceId && device.status === "idle") ?? false)
+    || (endpoints?.some(endpoint => `endpoint:${endpoint.id}` === deviceId) ?? false);
+  const noSources = devices?.length === 0 && endpoints?.length === 0;
   const canJoin = catalogPhase === "ready" && arenas.some(arena => arena.id === selectedId && (arena.kind === "provided" || (byomSelected && deviceReady)));
   // The daily challenge is played on the provided models only.
   const listed = daily ? arenas.filter(arena => arena.kind === "provided") : arenas;
@@ -117,7 +124,7 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       <Button size="sm" variant={!byomSelected ? "secondary" : "ghost"} aria-pressed={!byomSelected} aria-disabled={selectionLocked} onClick={() => { if (!selectionLocked && byomSelected) { const id = arenas.find(arena => arena.kind === "provided")?.id ?? ""; setSelectedId(id); saveSelectedArena(id); } }}>Provided models</Button>
       <Button size="sm" variant={byomSelected ? "secondary" : "ghost"} aria-pressed={byomSelected} aria-disabled={selectionLocked || !arenas.some(arena => arena.kind === "byom")} onClick={() => { if (!selectionLocked) { const id = arenas.find(arena => arena.kind === "byom")?.id; if (id) { setSelectedId(id); saveSelectedArena(id); } } }}>Bring your own model</Button>
     </div>}
-    {byomSelected && !showQueue ? <p className="mb-3 text-sm text-ink-muted">Play using a model on your computer. Each player connects their own device.</p> : <ModelPicker
+    {byomSelected && !showQueue ? <p className="mb-3 text-sm text-ink-muted">Play with your own model: one on your computer through BILC, or any API with your own key.</p> : <ModelPicker
       arenas={listed.filter(arena => arena.kind === "provided")}
       value={selectedId} locked={selectionLocked}
       queueLabel={queue ? queueName(queue) : undefined}
@@ -132,21 +139,29 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       {queue?.mode === null && <p>Your queue’s model will be shown when the debate starts.</p>}
     </div>
     {byomSelected && !showQueue && <>
-      <label htmlFor="queue-device" className="eyebrow mb-2 mt-3 block">Your device</label>
-      <select id="queue-device" autoComplete="off" value={deviceId} onChange={event => setDeviceId(event.target.value)} disabled={selectionLocked || !devices?.length} className={select}>
-        {devices === null ? <option value="">{devicesError ? "Couldn’t load devices" : "Loading devices…"}</option>
-          : devices.length === 0 ? <option value="">No paired devices</option>
+      <label htmlFor="queue-device" className="eyebrow mb-2 mt-3 block">Your model</label>
+      <select id="queue-device" autoComplete="off" value={deviceId} onChange={event => setDeviceId(event.target.value)} disabled={selectionLocked || devices === null || noSources} className={select}>
+        {devices === null || endpoints === null ? <option value="">{devicesError ? "Couldn’t load your models" : "Loading your models…"}</option>
+          : noSources ? <option value="">No devices or endpoints yet</option>
           : <>
-              {!deviceId && <option value="">No device online</option>}
-              {devices.map(device => <option key={device.id} value={device.id} disabled={device.status !== "idle"}>
-                {device.name} · {device.model_name ?? "no model yet"}{device.size_class ? ` · ${SIZE_CLASS_LABELS[device.size_class]}` : ""}{device.status !== "idle" ? ` (${device.status})` : ""}
-              </option>)}
+              {!deviceId && <option value="">Nothing ready to play</option>}
+              {devices.length > 0 && <optgroup label="Devices (BILC)">
+                {devices.map(device => <option key={device.id} value={`device:${device.id}`} disabled={device.status !== "idle"}>
+                  {device.name} · {device.model_name ?? "no model yet"}{device.size_class ? ` · ${SIZE_CLASS_LABELS[device.size_class]}` : ""}{device.status !== "idle" ? ` (${device.status})` : ""}
+                </option>)}
+              </optgroup>}
+              {endpoints.length > 0 && <optgroup label="API endpoints">
+                {endpoints.map(endpoint => <option key={endpoint.id} value={`endpoint:${endpoint.id}`}>
+                  {endpoint.name} · {endpoint.model}{endpoint.last_test_ok === false ? " (last check failed)" : ""}
+                </option>)}
+              </optgroup>}
             </>}
       </select>
       <div aria-live="polite" className="mt-2 text-xs text-ink-muted">
-        {devicesError ? <p className="text-danger">Couldn’t load your devices. <button type="button" onClick={refreshDevices} className={smallLink}>Retry</button></p>
-          : devices?.length === 0 ? <p>Pair a computer running your model. <Link href="/bilc" className={smallLink}>Connect a device</Link>.</p>
-          : devices && !deviceReady ? <p>None of your devices is online. Run <span className="font-mono">bilc run</span> on one, then <button type="button" onClick={refreshDevices} className={smallLink}>refresh</button>.</p>
+        {devicesError ? <p className="text-danger">Couldn’t load your models. <button type="button" onClick={refreshDevices} className={smallLink}>Retry</button></p>
+          : noSources ? <p><Link href="/endpoints" className={smallLink}>Add an API endpoint</Link> or pair a computer running your model: <Link href="/bilc" className={smallLink}>Connect a device</Link>.</p>
+          : devices && endpoints && !deviceReady ? <p>None of your devices is online. Run <span className="font-mono">bilc run</span> on one, then <button type="button" onClick={refreshDevices} className={smallLink}>refresh</button>, or <Link href="/endpoints" className={smallLink}>add an API endpoint</Link>.</p>
+          : deviceId.startsWith("endpoint:") ? <p>Test it on <Link href="/endpoints" className={smallLink}>API endpoints</Link> first: a failed turn forfeits the debate.</p>
           : null}
       </div>
     </>}
@@ -160,6 +175,6 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       // Firefox restores native disabled state on reload, which can break hydration.
       : <Button variant={queued ? "secondary" : "primary"} size="lg" className="w-full" aria-disabled={buttonDisabled} onClick={() => { if (!buttonDisabled) { if (queued) cancel(); else void joinSelectedArena(); } }}>{queued ? "Cancel queue" : phase === "cancelling" ? "Cancelling…" : phase === "checking" ? "Checking…" : phase === "joining" ? "Joining…" : "Find match"}</Button>}
     {error && <p role="alert" className="mt-3 text-xs leading-relaxed text-danger">{error}</p>}
-    <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your debate is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? "Your device is ready." : "Connect an online device to find a match." : "Write one prompt. Your AI debates. The judge decides."}</p>
+    <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your debate is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? (deviceId.startsWith("endpoint:") ? "Your endpoint is ready." : "Your device is ready.") : "Choose a device or endpoint to find a match." : "Write one prompt. Your AI debates. The judge decides."}</p>
   </div>;
 }

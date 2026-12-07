@@ -18,13 +18,16 @@ from app.config import settings
 from app.db.session import SessionFactory
 from app.inference.model_client import *
 from app.models import Ladder, Rating, Topic, User
-from app.models.ladder_rating import DEFAULT_ELO
+from app.models.ladder_rating import BYOM_LADDER_SLUG, CLOUD_LADDER_SLUG, DEFAULT_ELO
 from app.repositories.topic import TopicRepository
 from app.services.challenge import Twist, check_prompt, topic_for, twist_for
 from app.services.rewards import MatchReport, RatingChanges, record_match
 from app.services import result_outbox
 from app.schemas.schemas import TopicRead, PromptSubmission, UserPublic
 from app.services.arena import ArenaService
+from app.services.endpoints import load_config
+from app.services.leagues import title_name
+from app.inference.endpoint_client import EndpointConfig, endpoint_client
 
 Side = Literal["pro", "con"]
 MATCH_PROTOCOL_VERSION = 1
@@ -85,6 +88,7 @@ class GameEngine:
         challenge_day: date | None = None,
         devices: dict[UUID, UUID] | None = None,
         bilc=None,
+        endpoints: dict[UUID, UUID] | None = None,
     ):
         self.players = players
         self.match_id = match_id
@@ -93,6 +97,11 @@ class GameEngine:
         # (`BilcConnections`). Their turns go to their own device instead of a cloud model.
         self.devices: dict[UUID, UUID] = devices or {}
         self.bilc = bilc
+        # BYOK: each player's saved endpoint (dict[user_id, endpoint_id]), loaded with its key decrypted
+        # when the match starts (None if it was deleted). A BYOM match can mix devices and endpoints.
+        self.endpoints: dict[UUID, UUID] = endpoints or {}
+        self.endpoint_configs: dict[UUID, EndpointConfig | None] = {}
+        self.byom = bool(self.devices or self.endpoints)
         # Set for a daily-challenge match: today's topic, and a twist every prompt must follow.
         self.challenge_day = challenge_day
         self.twist: Twist | None = twist_for(challenge_day) if challenge_day else None
@@ -110,6 +119,8 @@ class GameEngine:
         # start. Missing (null in MATCH_STATE) if they couldn't be loaded; the match plays on regardless.
         self.player_info: dict[UUID, dict] = {}
         self.starting_elo: dict[UUID, int] = {}
+        # League, equipped title (its name) and frame (its ID), for the same face-off.
+        self.player_looks: dict[UUID, dict] = {}
         # Filled once the result is committed; MATCH_RESULT reports them (null while unknown).
         self.rating_changes: RatingChanges = {}
 
@@ -144,12 +155,13 @@ class GameEngine:
         self.resigned = asyncio.Event()
         self.rated_surrender = False
         self.cloud_client: OpenAIModelClient | None = None
+        self.endpoint_clients: list[OpenAIModelClient] = []
 
 
     async def run(self):
         try:
             async with SessionFactory() as session:
-                if not self.devices:
+                if not self.byom:
                     model = await ArenaService(session).get_active(self.model_id)
                     self.api_model_id = model.api_model_id
                     self.model_display_name = model.display_name
@@ -160,6 +172,8 @@ class GameEngine:
                 if self.topic is None:
                     raise RuntimeError("No active topic found")
                 await self.load_players(session)
+                for player, endpoint_id in self.endpoints.items():
+                    self.endpoint_configs[player] = await load_config(session, player, endpoint_id)
             self.model_names = {player: self.model_name(player) for player in self.players}
 
             # An accepted resignation ends the match early, so race it against play.
@@ -198,8 +212,10 @@ class GameEngine:
                 await self.bilc.end_match(device_id, self.match_id, status)
 
             try:
-                if self.cloud_client is not None:
-                    await self.cloud_client.client.close()
+                for client in [self.cloud_client, *self.endpoint_clients]:
+                    if client is not None:
+                        with suppress(Exception):
+                            await client.client.close()
             finally:
                 await self.judge_clients.client.close()
 
@@ -267,6 +283,14 @@ class GameEngine:
         for player in self.players:
             if player in self.devices:
                 self.model_clients[player] = BilcModelClient(self.bilc, self.devices[player], self.match_id)
+            elif player in self.endpoints:
+                config = self.endpoint_configs.get(player)
+                if config is None:
+                    self.model_clients[player] = UnavailableModelClient()
+                else:
+                    client = endpoint_client(config)
+                    self.endpoint_clients.append(client)
+                    self.model_clients[player] = client
             else:
                 if self.api_model_id is None:
                     raise RuntimeError("Model has not been loaded before play")
@@ -348,39 +372,51 @@ class GameEngine:
         })
         for failure in failures:
             player = next(player for player, side in self.sides.items() if side == failure.side)
-            await self.bilc.forfeit(self.devices[player], self.match_id, failure.reason)
+            if player in self.devices:  # a saved endpoint has nothing to tell
+                await self.bilc.forfeit(self.devices[player], self.match_id, failure.reason)
 
     @property
     def ladder_slug(self) -> str:
-        return "byom-arena" if self.devices else f"ladder-{self.model_id}"
+        return BYOM_LADDER_SLUG if self.byom else CLOUD_LADDER_SLUG
 
     async def load_players(self, session) -> None:
         """Both players' public profiles and current Elo, for the arena's face-off. Display only:
         a failure leaves them unknown rather than stopping the match."""
         try:
             users = await session.scalars(select(User).where(User.id.in_(self.players)))
-            info = {user.id: UserPublic.model_validate(user).model_dump(mode="json")
-                    for user in users if isinstance(user, User)}
+            users_by_id = {user.id: user for user in users if isinstance(user, User)}
+            info = {user.id: UserPublic.model_validate(user).model_dump(mode="json") for user in users_by_id.values()}
             ratings = await session.scalars(
                 select(Rating).join(Ladder, Ladder.id == Rating.ladder_id)
                 .where(Ladder.slug == self.ladder_slug, Rating.user_id.in_(self.players))
             )
-            elo = {rating.user_id: rating.elo for rating in ratings if isinstance(rating, Rating)}
+            ratings = {rating.user_id: rating for rating in ratings if isinstance(rating, Rating)}
+            elo = {user_id: rating.elo for user_id, rating in ratings.items()}
+            looks = {user.id: {"league": ratings[user.id].league if user.id in ratings else None,
+                               "title": title_name(user.title_id), "frame": user.frame_id}
+                     for user in users_by_id.values()}
         except Exception:
             logger.exception("Match %s: couldn't load the players' profiles", self.match_id)
             return
         self.player_info = info
+        self.player_looks = looks
         # Matchmaking also treats an unrated player as DEFAULT_ELO.
         self.starting_elo = {player: elo.get(player, DEFAULT_ELO) for player in self.players if player in info}
 
     def model_name(self, player: UUID) -> str | None:
+        if player in self.endpoints:
+            config = self.endpoint_configs.get(player)
+            return config.model if config else None
         if player not in self.devices:
             return self.model_display_name
         hello = self.bilc.hello(self.devices[player])
         return hello.model.name if hello else None
 
     def display_name(self, player: UUID) -> str | None:
-        """The model shown in the player's arena; in BYOM, their own device's model."""
+        """The model shown in the player's arena; in BYOM, their own device's or endpoint's model."""
+        if player in self.endpoints:
+            config = self.endpoint_configs.get(player)
+            return f"Your model: {config.name}" if config else "Your own model"
         if player in self.devices:
             hello = self.bilc.hello(self.devices[player])
             return f"Your model: {hello.model.name}" if hello else "Your own model"
@@ -389,7 +425,7 @@ class GameEngine:
     async def send_setup_state(self, player: UUID, socket: WebSocket, kind: str = "MATCH_STATE") -> None:
         if self.connections.get(player) is not socket or self.result is not None:
             return
-        if self.topic is None or (self.model_display_name is None and not self.devices):
+        if self.topic is None or (self.model_display_name is None and not self.byom):
             raise RuntimeError("Topic has not been loaded when broadcasting")
 
         selecting = kind == "SIDE_SELECTION_OPEN"
@@ -403,7 +439,8 @@ class GameEngine:
         if not selecting:
             payload["participants"] = [
                 {"user_id": str(user_id), "user": self.player_info.get(user_id),
-                 "elo": self.starting_elo.get(user_id), "side": self.sides[user_id]}
+                 "elo": self.starting_elo.get(user_id), "side": self.sides[user_id],
+                 **self.player_looks.get(user_id, {"league": None, "title": None, "frame": None})}
                 for user_id in self.players
             ]
             payload["you"] = self.sides[player]
@@ -436,7 +473,7 @@ class GameEngine:
                 return
             if self.report is None:
                 self.report = MatchReport(
-                    match_id=self.match_id, model_id=None if self.devices else self.model_id,
+                    match_id=self.match_id, model_id=None if self.byom else self.model_id,
                     topic_id=getattr(self.topic, "id", None), challenge_day=self.challenge_day,
                     sides=dict(self.sides), result=self.result, ended_at=datetime.now(timezone.utc),
                     model_names=dict(self.model_names), truncated=frozenset(self.truncated),
@@ -504,8 +541,17 @@ class GameEngine:
         the result is committed (a database outage delays it)."""
         participants = []
         for user_id, side in self.sides.items():
-            before, after = self.rating_changes.get(user_id, (None, None))
-            participants.append({"user_id": str(user_id), "side": side, "elo_before": before, "elo_after": after})
+            change = self.rating_changes.get(user_id)
+            participants.append({
+                "user_id": str(user_id), "side": side,
+                "elo_before": change.elo_before if change else None,
+                "elo_after": change.elo_after if change else None,
+                "league_before": change.league_before if change else None,
+                "league_after": change.league_after if change else None,
+                "league_at_risk": change.at_risk if change else False,
+                "placement_left": change.placement_left if change else None,
+                "unlocks": list(change.unlocks) if change else [],
+            })
         return participants
 
     def format_game(self, player: UUID) -> list[Message]:
@@ -562,7 +608,7 @@ class GameEngine:
             raise PromptDeadlineExpired from exc
 
         side = self.sides[player]
-        if player in self.devices:
+        if player in self.devices or player in self.endpoints:
             # The player's own model: one attempt, and a failure is theirs to forfeit.
             try:
                 await self.stream_turn(player)

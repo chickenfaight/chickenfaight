@@ -11,7 +11,6 @@ from app.models import InferenceAdapter, Model, Provider
 
 async def test_seed_command_recreates_committed_arena_list_and_ladders(db_session, monkeypatch, capsys):
     from app.db import seed_models, session as database
-    from app.db.seed_ladders import cloud_ladder_slug
     from app.models import Ladder
 
     allowed = seed_models.read_arena_models()
@@ -34,7 +33,7 @@ async def test_seed_command_recreates_committed_arena_list_and_ladders(db_sessio
         assert {model.api_model_id for model in saved} == allowed
         original_ids = {model.id for model in saved}
         slugs = set(await db_session.scalars(select(Ladder.slug)))
-        assert {cloud_ladder_slug(model.id) for model in saved} <= slugs
+        assert {"cloud-arena", "byom-arena"} <= slugs  # every model shares the cloud ladder
         assert all(model.is_active and model.input_cost == model.output_cost == 0 for model in saved)
 
     await seed_models.main()

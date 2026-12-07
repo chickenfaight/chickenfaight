@@ -84,9 +84,14 @@ def parse_free_models(payload: object) -> list[OpenRouterModel]:
 ARENA_MODELS_FILE = Path(__file__).with_name("arena_models.txt")
 
 
-def read_arena_models(path: Path = ARENA_MODELS_FILE) -> set[str]:
+def read_arena_model_order(path: Path = ARENA_MODELS_FILE) -> list[str]:
+    """The listed model IDs in file order: arenas are offered in this order, the first as the default."""
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return {line for line in lines if line and not line.startswith("#")}
+    return list(dict.fromkeys(line for line in lines if line and not line.startswith("#")))
+
+
+def read_arena_models(path: Path = ARENA_MODELS_FILE) -> set[str]:
+    return set(read_arena_model_order(path))
 
 
 def only_arena_models(models: list[OpenRouterModel], allowed: set[str]) -> list[OpenRouterModel]:
