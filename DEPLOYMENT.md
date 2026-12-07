@@ -180,8 +180,10 @@ Separate `frontend/v*` and `backend/v*` tags do not trigger an app release.
 
 3. The **App release** workflow (`.github/workflows/build.yml`) reruns all CI
    suites, including Chromium, Firefox, and WebKit. Only after they pass does it
-   publish `ghcr.io/chickenfaight/backend:0.1.0` for **linux/amd64** and create the
-   shared GitHub Release with source archives and the backend image digest.
+   publish the versioned `ghcr.io/chickenfaight/backend` image for **linux/amd64**
+   and **linux/arm64** and create the shared GitHub Release with source archives
+   and the multi-platform image digest. Check the manifest before deploying an
+   older release or deploying to a new architecture.
    It leaves GitHub's global Latest release unchanged so BILC distribution stays
    independent. Other architectures need a separate image build.
 4. Build the frontend from that same tag using Node 24 and the pinned pnpm:
@@ -203,6 +205,84 @@ Do not move or reuse a published tag. A failed CI run publishes nothing. If imag
 publication succeeds but GitHub Release creation fails, inspect the published
 digest before retrying; images and GitHub Releases are separate operations.
 Keep the previous frontend build, backend digest, and configuration for recovery.
+
+### Purdue Dahj with udocker
+
+Dahj is an [ARM64 instructional host](https://cs.purdue.edu/resources/facilities/lwsnservers.html).
+Use udocker for the released backend image and run Next.js with Node on Dahj.
+Docker Compose requires a Docker Engine endpoint and cannot manage udocker
+containers. Confirm the HTTPS hostname, reverse proxy, service ports, persistent
+storage, and process supervisor with course staff. Confirm PostgreSQL is reachable
+with the required TLS settings, `pg_trgm`, and schema migration permissions.
+
+On Dahj, run `uname -m` and expect `aarch64`. Check your storage quota before
+pulling an image. Create the udocker virtual environment once and activate it in
+each deployment shell. If needed, set `UDOCKER_DIR` to course-provided persistent
+storage before running `udocker install` or pulling images.
+
+```bash
+mkdir -p "$HOME/.venvs"
+python3 -m venv "$HOME/.venvs/udocker"
+source "$HOME/.venvs/udocker/bin/activate"
+python -m pip install udocker
+udocker install
+```
+
+Set `APP_VERSION` to the published ARM64-capable release version. Use the recorded
+digest to verify the release tag in GHCR and pull that version explicitly. Use a
+new container name per version. The example uses port `18080` and assumes the
+proxy runs on Dahj. Use the port and bind address approved for your deployment.
+
+```bash
+APP_VERSION=0.1.1
+BACKEND_IMAGE="ghcr.io/chickenfaight/backend:$APP_VERSION"
+BACKEND_CONTAINER="chickenfaight-api-$APP_VERSION"
+DEPLOY_DIR="$HOME/chickenfaight-deploy"
+install -d -m 700 "$DEPLOY_DIR" "$DEPLOY_DIR/results"
+
+udocker pull --platform=linux/arm64 "$BACKEND_IMAGE"
+udocker create --name="$BACKEND_CONTAINER" "$BACKEND_IMAGE"
+udocker run "$BACKEND_CONTAINER" /app/.venv/bin/python --version
+```
+
+Create `$DEPLOY_DIR/backend.env` with mode `0600` using the runtime settings
+above. Use literal `KEY=value` entries and a fully expanded `POSTGRES_URL`.
+Stop the previous backend before using the existing journal directory. Run in
+the foreground for the first boot to see migration errors.
+
+```bash
+udocker run --env-file="$DEPLOY_DIR/backend.env" \
+  --volume="$DEPLOY_DIR/results:/srv/chickenfaight-results" \
+  --env=MATCH_RESULT_DIRECTORY=/srv/chickenfaight-results \
+  --workdir=/app "$BACKEND_CONTAINER" \
+  /app/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 18080 --workers 1
+```
+
+After migration, initialize topics and ladders as described above. To seed inside
+the container, bind-mount a reviewed copy of `topics.example.txt` from the release
+checkout and reuse `--env-file` and `--workdir=/app`. Run
+`/app/.venv/bin/python -m app.db.seed` with the mounted path. Run `app.db.seed_models` the same way when
+using OpenRouter. Build Next.js from the same release tag with the assigned public
+HTTPS origin. If the proxy is on Dahj, start Next.js with
+`pnpm start --hostname 127.0.0.1 --port 13000`, replacing the example port as
+needed. Check backend health locally and complete the launch checks through the
+assigned HTTPS URL before switching both commands to the approved supervisor.
+
+### AWS EC2 with managed PostgreSQL
+
+On a single EC2 host, use Docker Engine for the same backend image by digest and
+build Next.js from the matching app tag. Choose the EC2 architecture supported
+by that release. Use private RDS PostgreSQL and allow database ingress from the
+app host's security group. Route the public HTTPS hostname through a reverse
+proxy and keep the internal app ports private. Keep the result journal on
+persistent storage that survives container replacement and plan its retention
+if the instance is replaced.
+
+Docker Compose is optional on EC2. It can configure restart policies and attach
+the retained journal volume. If you containerize Next.js or the reverse proxy, you
+can manage them in the same Compose project. Use one backend replica and stop
+the old backend before starting its replacement. Keep RDS and secrets outside
+the Compose file. The repository currently provides a backend Dockerfile.
 
 ### BILC distribution
 
