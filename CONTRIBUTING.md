@@ -123,8 +123,9 @@ Credentials go in the system keychain, or `credentials.json` (mode 0600) in the 
 
 Production topology, configuration, release commands, rollout/recovery, and launch
 checks are maintained in [DEPLOYMENT.md](DEPLOYMENT.md).
-Frontend and backend versions move together under `app/vX.Y.Z`; update both package
-versions and `backend/uv.lock` in one PR. `bilc/vX.Y.Z` releases remain independent.
+Frontend and backend versions move together under `app/vX.Y.Z`. The release script
+pushes both package versions and `backend/uv.lock` to `main` in one commit, subject
+to the repository ruleset. `bilc/vX.Y.Z` releases remain independent.
 
 ## Design review skills
 

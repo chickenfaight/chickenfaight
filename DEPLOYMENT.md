@@ -165,14 +165,13 @@ Run it from a clean local `main` that matches GitHub's `origin/main`.
    ```
 
    The script bumps the shared version, verifies the three version files, and
-   pushes a `release/app-vX.Y.Z` branch. Open and merge a PR after all required
-   checks, including **Browser tests**, pass. If the branch push fails after the
-   commit succeeds, retry the branch push directly.
-2. Publish the version already on reviewed `main`:
+   pushes the commit directly to `origin/main`. The account running the script
+   must be allowed to push under the `protect-main` ruleset. If the push fails,
+   the bump commit stays on local `main`. Resolve the rejection before retrying
+   with `git push --no-follow-tags origin main`.
+2. Publish the version on `main` after CI passes, including **Browser tests**:
 
    ```bash
-   git switch main
-   git pull --ff-only origin main
    python3 .github/scripts/release.py app publish
    ```
 

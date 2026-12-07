@@ -66,15 +66,13 @@ def release(args):
         raise ValueError(f"{tag} must be newer than the latest tag on origin.")
 
     if args.component == "app" and args.action in BUMPS:
-        branch = f"release/app-v{version}"
-        run("git", "switch", "-c", branch)
         run("uv", "version", version, "--no-sync", cwd=ROOT / "backend")
         run("npm", "version", version, "--no-git-tag-version", "--ignore-scripts",
             cwd=ROOT / "frontend")
         run(sys.executable, str(ROOT / ".github/scripts/check-app-version.py"), "--tag", tag)
         run("git", "commit", "-m", f"Bump app version to {version}", "--", *APP_FILES)
-        run("git", "push", "--no-follow-tags", "-u", "origin", f"HEAD:refs/heads/{branch}")
-        print(f"Merge the PR for {branch}, update local main, then run this script with app publish.")
+        run("git", "push", "--no-follow-tags", "origin", "HEAD:refs/heads/main")
+        print("After CI passes on main, run this script with app publish.")
         return
 
     tag_ref = f"refs/tags/{tag}"
