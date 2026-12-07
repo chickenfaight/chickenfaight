@@ -158,24 +158,24 @@ Separate `frontend/v*` and `backend/v*` tags do not trigger an app release.
 The release script uses Git, Python 3.11+, and, for app bumps, `uv` and `npm`.
 Run it from a clean local `main` that matches GitHub's `origin/main`.
 
-1. Prepare a bump with `major`, `minor`, or `patch`:
+1. Release a bump with `major`, `minor`, or `patch`:
 
    ```bash
    python3 .github/scripts/release.py app minor
    ```
 
-   The script bumps the shared version, verifies the three version files, and
-   pushes the commit directly to `origin/main`. The account running the script
-   must be allowed to push under the `protect-main` ruleset. If the push fails,
-   the bump commit stays on local `main`. Resolve the rejection before retrying
-   with `git push --no-follow-tags origin main`.
-2. Publish the version on `main` after CI passes, including **Browser tests**:
+   The script bumps the shared version, verifies the three version files,
+   creates an annotated `app/vX.Y.Z` tag on the bump commit, and pushes
+   `main` and the tag in one atomic operation. The account running the script
+   must be allowed to push under the `protect-main` ruleset. If GitHub rejects
+   the push, both refs stay local. After resolving the rejection, retry with
+   `git push --atomic --no-follow-tags origin main refs/tags/app/vX.Y.Z`,
+   substituting the actual tag.
 
-   ```bash
-   python3 .github/scripts/release.py app publish
-   ```
+   Use `python3 .github/scripts/release.py app publish` to tag a version already
+   on `origin/main` whose CI has passed.
 
-3. The **App release** workflow (`.github/workflows/build.yml`) reruns all CI
+2. The **App release** workflow (`.github/workflows/build.yml`) runs all CI
    suites, including Chromium, Firefox, and WebKit. Only after they pass does it
    publish the versioned `ghcr.io/chickenfaight/backend` image for **linux/amd64**
    and **linux/arm64** and create the shared GitHub Release with source archives
@@ -183,7 +183,7 @@ Run it from a clean local `main` that matches GitHub's `origin/main`.
    older release or deploying to a new architecture.
    It leaves GitHub's global Latest release unchanged so BILC distribution stays
    independent. Other architectures need a separate image build.
-4. Build the frontend from that same tag using Node 24 and the pinned pnpm:
+3. Build the frontend from that same tag using Node 24 and the pinned pnpm:
 
    ```bash
    git switch --detach app/v0.1.0

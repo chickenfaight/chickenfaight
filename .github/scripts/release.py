@@ -1,4 +1,4 @@
-"""Prepare an app release or publish a release tag from main."""
+"""Bump and publish an app release or publish a release tag from main."""
 
 import argparse
 from pathlib import Path
@@ -65,25 +65,29 @@ def release(args):
     if latest is not None and target <= latest:
         raise ValueError(f"{tag} must be newer than the latest tag on origin.")
 
-    if args.component == "app" and args.action in BUMPS:
+    tag_ref = f"refs/tags/{tag}"
+    existing = git("tag", "--list", tag)
+    bump_app = args.component == "app" and args.action in BUMPS
+    if bump_app:
+        if existing:
+            raise ValueError(f"Local tag {tag} already exists.")
         run("uv", "version", version, "--no-sync", cwd=ROOT / "backend")
         run("npm", "version", version, "--no-git-tag-version", "--ignore-scripts",
             cwd=ROOT / "frontend")
         run(sys.executable, str(ROOT / ".github/scripts/check-app-version.py"), "--tag", tag)
         run("git", "commit", "-m", f"Bump app version to {version}", "--", *APP_FILES)
-        run("git", "push", "--no-follow-tags", "origin", "HEAD:refs/heads/main")
-        print("After CI passes on main, run this script with app publish.")
-        return
 
-    tag_ref = f"refs/tags/{tag}"
-    existing = git("tag", "--list", tag)
     if existing:
         if git("rev-parse", f"{tag_ref}^{{commit}}") != head:
             raise ValueError(f"Local tag {tag} points to another commit.")
     else:
         title = "App" if args.component == "app" else "BILC"
         run("git", "tag", "-a", tag, "-m", f"{title} {version}")
-    run("git", "push", "--no-follow-tags", "origin", f"{tag_ref}:{tag_ref}")
+    if bump_app:
+        run("git", "push", "--atomic", "--no-follow-tags", "origin",
+            "HEAD:refs/heads/main", f"{tag_ref}:{tag_ref}")
+    else:
+        run("git", "push", "--no-follow-tags", "origin", f"{tag_ref}:{tag_ref}")
 
 
 if __name__ == "__main__":
