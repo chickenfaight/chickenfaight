@@ -38,7 +38,7 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 - **Frontend web app** (`frontend/`): all player UI — login, game selection, live debate view, leaderboard, profile, BILC pairing. Talks to the server over REST and one WebSocket per match.
 - **API server** (`backend/`): accounts, Google OAuth, sessions, matchmaking, Elo, leagues and cosmetics, persistence, BILC pairing/tokens, saved endpoints (BYOK). Spawns one game engine per match.
 - **Game engine** (`backend/app/engine/`, partially built): runs one match — connects both players, collects prompts, alternates model turns, streams output, calls the judge, extracts the verdict, reports the result. Built so far: opening turns (cloud, or each player's own BILC device or saved endpoint in the BYOM arena), judging, retries and void on cloud model failure, forfeit on device failure or resign, saving results and Elo; rebuttal/closing phases remain PLANNED. Lives in the server process but is kept separate from general platform code.
-- **BILC** (`bilc/`, partially built): Go CLI on the user's machine. Holds a persistent WebSocket to the server and forwards turn requests to the user's local OpenAI-compatible model. Built so far: pairing, token rotation, the connection, and playing opening turns from local Ollama.
+- **BILC** (`bilc/`, partially built): Go CLI on the user's machine. Holds a persistent WebSocket to the server and forwards turn requests to the user's local OpenAI-compatible model. Built so far: pairing, token rotation, the connection, and playing opening turns from local Ollama, with several models offered per device. The **BILC app** (`bilc/app/`) is a small Fyne window whose buttons run those same commands and show their output.
 - **Database**: PostgreSQL, accessed only through the backend.
 - **External services**: Google OAuth; an OpenAI-compatible inference provider chosen by env: OpenRouter (the default) or Purdue GenAI Studio for development; players' own saved endpoints (BYOK).
 
@@ -71,6 +71,8 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 | Match concurrency | One asyncio task per match (the design doc's "thread") | No OS threads in an async server |
 | Live output | Provider → server via SSE; server → browser/BILC via WebSocket | Players watch the debate stream |
 | BILC language | Go, static binaries | Goroutines/timeouts, cross-platform |
+| BILC app | Fyne (cgo) in its own module, a thin shell over the CLI's commands; unsigned per-OS builds | One native window on all three OSes without a web stack; the CLI stays static and remains the only code that talks to the server |
+| Chickens | Each device model and saved endpoint has a name and a chicken (color, shape, hat), shown on profiles; devices have none | Players recognize their models at a glance; nothing but names and model IDs is public |
 | BILC auth | One-time pairing code → device with a rotating refresh token (hash stored; reuse revokes) → 15-min HS256 access JWT for the socket | Revocable per device; a leaked token is caught when either copy is reused |
 | App releases | Frontend and backend share a version and `app/v*` tag; CI gates the backend image and shared GitHub Release; build the frontend from the same tag | Keeps deployed components paired; see DEPLOYMENT.md |
 | BILC releases | `bilc/v*` tag → GoReleaser builds + SHA-256 `checksums.txt` → GitHub Release; `install.sh` verifies and installs | No infrastructure of our own; signing PLANNED |
@@ -88,7 +90,8 @@ Use these terms exactly, in code and docs.
 - **league** — a player's tier on a ladder (`bronze` … `champion`), from their Elo with placement and a demotion buffer.
 - **endpoint** — a player's saved OpenAI-compatible URL, model, and optional key, for the BYOM arena (BYOK).
 - **judge** — the server-chosen model that returns the verdict.
-- **BILC** — the BYOM Interface Layer Client. Not "proxy", "runner", or "desktop app".
+- **BILC** — the BYOM Interface Layer Client. Not "proxy" or "runner". Its GUI is the **BILC app**.
+- **device model** — one local model a device offers (`bilc_device_models`); with saved endpoints, these are a player's "models", each drawn as a **chicken**.
 - **engine** — the game engine for one match.
 
 ## Guardrails (do not)

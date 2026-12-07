@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -211,6 +212,9 @@ is reachable and still accepts this device.`)
 		fmt.Fprintln(c.stdout, "Model:   not set (run bilc model set --model <name>)")
 	} else {
 		fmt.Fprintf(c.stdout, "Model:   %s at %s\n", cfg.Model.Name, cfg.Model.BaseURL)
+		if len(cfg.Offered()) > 1 {
+			fmt.Fprintf(c.stdout, "Also:    %s\n", strings.Join(cfg.Offered()[1:], ", "))
+		}
 	}
 	return nil
 }
@@ -253,5 +257,120 @@ Flags:
 		return err
 	}
 	fmt.Fprintf(c.stdout, "Model set to %s at %s.\n", modelName, modelURL)
+	return nil
+}
+
+// modelName parses the --model flag shared by model add and model remove.
+func (c *cli) modelName(command, usage string, args []string) (string, bool, error) {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	name := flags.String("model", "", "Model name")
+	positional, done, err := c.parseFlags(flags, args, usage)
+	if done || err != nil {
+		return "", done, err
+	}
+	if len(positional) == 1 && *name == "" {
+		*name = positional[0] // bilc model add qwen3:1.7b
+	} else if len(positional) != 0 {
+		return "", false, fmt.Errorf("%s takes one model name; use bilc %s --help", command, command)
+	}
+	modelName := strings.TrimSpace(*name)
+	if modelName == "" || len(modelName) > 128 {
+		return "", false, fmt.Errorf("--model is required (at most 128 characters); use bilc %s --help", command)
+	}
+	return modelName, false, nil
+}
+
+func (c *cli) modelAdd(args []string) error {
+	name, done, err := c.modelName("model add", `Usage: bilc model add --model <name>
+
+Offer another local model from the same model server as the default. On Play,
+you pick which of this device's models debates. Restart bilc run to offer it.
+
+Flags:
+  --model NAME  Model name, as your model server names it (e.g. qwen3:1.7b)
+  -h, --help    Show this help`, args)
+	if done || err != nil {
+		return err
+	}
+	cfg, path, err := c.loadConfig()
+	if err != nil {
+		return err
+	}
+	if cfg.Model.Name == "" {
+		cfg.Model = config.Model{BaseURL: cfg.Model.BaseURL, Name: name}
+		if cfg.Model.BaseURL == "" {
+			cfg.Model.BaseURL = config.DefaultModelURL
+		}
+	} else if slices.Contains(cfg.Offered(), name) {
+		fmt.Fprintf(c.stdout, "%s is already offered.\n", name)
+		return nil
+	} else if len(cfg.Offered()) >= config.MaxModels {
+		return fmt.Errorf("a device offers at most %d models; remove one first", config.MaxModels)
+	} else {
+		cfg.Models = append(cfg.Models, name)
+	}
+	if err := config.Save(path, cfg); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.stdout, "Now offering %s. Restart bilc run to use it.\n", name)
+	return nil
+}
+
+func (c *cli) modelRemove(args []string) error {
+	name, done, err := c.modelName("model remove", `Usage: bilc model remove --model <name>
+
+Stop offering a model. Removing the default makes the next one the default.
+
+Flags:
+  --model NAME  Model name
+  -h, --help    Show this help`, args)
+	if done || err != nil {
+		return err
+	}
+	cfg, path, err := c.loadConfig()
+	if err != nil {
+		return err
+	}
+	offered := cfg.Offered()
+	if !slices.Contains(offered, name) {
+		return fmt.Errorf("%s isn't offered; see bilc model list", name)
+	}
+	rest := slices.DeleteFunc(offered, func(n string) bool { return n == name })
+	cfg.Model.Name, cfg.Models = "", nil
+	if len(rest) > 0 {
+		cfg.Model.Name, cfg.Models = rest[0], rest[1:]
+	}
+	if err := config.Save(path, cfg); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.stdout, "Stopped offering %s. Restart bilc run to update the server.\n", name)
+	return nil
+}
+
+func (c *cli) modelList(args []string) error {
+	flags := flag.NewFlagSet("model list", flag.ContinueOnError)
+	positional, done, err := c.parseFlags(flags, args, `Usage: bilc model list
+
+Show the models this device offers, default first.`)
+	if done || err != nil {
+		return err
+	}
+	if len(positional) != 0 {
+		return errors.New("model list does not accept arguments")
+	}
+	cfg, _, err := c.loadConfig()
+	if err != nil {
+		return err
+	}
+	for i, name := range cfg.Offered() {
+		if i == 0 {
+			fmt.Fprintf(c.stdout, "%s (default)\n", name)
+		} else {
+			fmt.Fprintln(c.stdout, name)
+		}
+	}
+	if len(cfg.Offered()) == 0 {
+		fmt.Fprintln(c.stdout, "No models yet; run bilc model set --model <name>.")
+	}
 	return nil
 }

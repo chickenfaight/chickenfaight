@@ -38,9 +38,11 @@ function joinBody(attempt: Join) {
   if (attempt.arena.id === "quick") return { model_id: null };
   if (attempt.daily) return { model_id: attempt.arena.id, daily: true };
   if (attempt.arena.kind !== "byom") return { model_id: attempt.arena.id };
-  // A BYOM source is "device:<id>" (BILC) or "endpoint:<id>" (a saved API endpoint).
+  // A BYOM source is "model:<id>" (one model on a BILC device), "device:<id>" (a device's default
+  // model), or "endpoint:<id>" (a saved API endpoint).
   const [kind, id] = attempt.deviceId.split(":");
-  return kind === "endpoint" ? { model_id: attempt.arena.id, endpoint_id: id } : { model_id: attempt.arena.id, bilc_id: id };
+  if (kind === "endpoint") return { model_id: attempt.arena.id, endpoint_id: id };
+  return kind === "model" ? { model_id: attempt.arena.id, bilc_model_id: id } : { model_id: attempt.arena.id, bilc_id: id };
 }
 
 function waitingQueue(info: QueueInfo | null, previous: ActiveQueue | null, joined: Join | null): ActiveQueue {

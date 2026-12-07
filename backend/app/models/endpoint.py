@@ -5,9 +5,10 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, LargeBinary, String, Uuid,
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.chicken import ChickenLook
 
 
-class ModelEndpoint(Base):
+class ModelEndpoint(ChickenLook, Base):
     """A player's own OpenAI-compatible endpoint for the BYOM arena (BYOK). The API key is stored only
     encrypted (`app/services/endpoint_secrets.py`) and is never returned by any route."""
     __tablename__ = "model_endpoints"

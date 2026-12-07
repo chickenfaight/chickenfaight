@@ -39,7 +39,7 @@ export default function Modal({ open, title, onClose, children, busy = false, bl
     return (
       <dialog ref={dialog} aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}
         onCancel={(event) => { if (busy || blocking) event.preventDefault(); }} onClose={onClose}
-        className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden overscroll-contain bg-transparent p-0 text-ink backdrop:bg-canvas/95 backdrop:animate-fade">
+        className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden overscroll-contain bg-transparent p-0 text-ink backdrop:bg-canvas/[0.97] backdrop:backdrop-blur-md backdrop:animate-fade">
         <h2 id={titleId} className="sr-only">{title}</h2>
         {description && <p id={descriptionId} className="sr-only">{description}</p>}
         {open && children}

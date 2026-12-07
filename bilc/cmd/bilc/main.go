@@ -66,10 +66,19 @@ func (c *cli) run(args []string) error {
 	case "status":
 		return c.status(args[1:])
 	case "model":
-		if len(args) < 2 || args[1] != "set" {
-			return errors.New("use bilc model set --model <name>; see bilc model set --help")
+		if len(args) >= 2 {
+			switch args[1] {
+			case "set":
+				return c.modelSet(args[2:])
+			case "add":
+				return c.modelAdd(args[2:])
+			case "remove":
+				return c.modelRemove(args[2:])
+			case "list":
+				return c.modelList(args[2:])
+			}
 		}
-		return c.modelSet(args[2:])
+		return errors.New("use bilc model set|add|remove|list; see bilc model set --help")
 	default:
 		return fmt.Errorf("unknown command %q; use bilc --help", args[0])
 	}
@@ -133,7 +142,10 @@ Usage: bilc <command> [flags]
 
 Commands:
   pair <code>  Pair this machine with your account, using a code from the BILC page
-  model set    Choose the local model to play with
+  model set    Choose the default local model to play with
+  model add    Offer another local model (pick it on Play)
+  model remove Stop offering a model
+  model list   Show the models this device offers
   run          Connect to the server and serve matches until Ctrl-C
   status       Show pairing, server, and model status
   unpair       Delete this machine's credentials
@@ -151,5 +163,6 @@ Environment:
 Examples:
   bilc pair ABCD-EFGH
   bilc model set --model llama3.2:3b
+  bilc model add --model qwen3:1.7b
   bilc run`)
 }

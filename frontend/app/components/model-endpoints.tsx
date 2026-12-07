@@ -5,6 +5,8 @@ import { api, ApiError } from "../lib/api";
 import { MAX_ENDPOINTS, PROVIDERS } from "../lib/endpoints";
 import { parseEndpoint, parseEndpointCheck, parseEndpoints, type EndpointCheck, type ModelEndpoint } from "../lib/protocol";
 import Button from "./button";
+import Chicken from "./chicken";
+import ChickenEditor, { type ChickenSave } from "./chicken-editor";
 import EmptyState from "./empty-state";
 import ErrorState from "./error-state";
 import Modal from "./modal";
@@ -128,6 +130,7 @@ export default function ModelEndpoints() {
   const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState<ModelEndpoint | "new" | null>(null);
   const [deleting, setDeleting] = useState<ModelEndpoint | null>(null);
+  const [dressing, setDressing] = useState<ModelEndpoint | null>(null);
   const [deleteState, setDeleteState] = useState<"idle" | "busy" | "error">("idle");
   const [checks, setChecks] = useState<Record<string, EndpointCheck | "checking">>({});
 
@@ -181,6 +184,11 @@ export default function ModelEndpoints() {
     }
   }
 
+  async function saveLook(endpoint: ModelEndpoint, { name, chicken }: ChickenSave) {
+    const updated = parseEndpoint(await api(`/v1/endpoints/${encodeURIComponent(endpoint.id)}`, undefined, "PATCH", { name, chicken }));
+    setEndpoints(previous => previous?.map(item => item.id === updated.id ? updated : item) ?? null);
+  }
+
   const full = (endpoints?.length ?? 0) >= MAX_ENDPOINTS;
   const current = editing === "new" ? null : editing;
   return <section aria-labelledby="endpoints-title" className="panel p-panel">
@@ -204,6 +212,8 @@ export default function ModelEndpoints() {
             const result = checks[endpoint.id];
             return <li key={endpoint.id} className="well p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                <Chicken chicken={endpoint.chicken} size={48} />
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2">
                     <span className="font-bold">{endpoint.name}</span>
@@ -213,8 +223,10 @@ export default function ModelEndpoints() {
                   <p className="mt-0.5 wrap-anywhere font-mono text-xs text-ink-faint">{endpoint.base_url}</p>
                   <p className="mt-1 text-xs text-ink-muted">{endpoint.has_key ? "API key saved (hidden)" : "No API key"}</p>
                 </div>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" aria-disabled={result === "checking"} onClick={() => void check(endpoint)}>{result === "checking" ? "Testing…" : "Test connection"}</Button>
+                  <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={() => setDressing(endpoint)}>Customize</Button>
                   <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={() => setEditing(endpoint)}>Edit</Button>
                   <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={() => { setDeleteState("idle"); setDeleting(endpoint); }}>Delete</Button>
                 </div>
@@ -235,6 +247,9 @@ export default function ModelEndpoints() {
         Your key is encrypted before it’s stored and is only ever sent to this URL. Nobody can view it, you included; you can replace or remove it. A key with a spending limit is a good idea.
       </p>
     </Modal>
+
+    {dressing && <ChickenEditor title="Customize endpoint" name={dressing.name} chicken={dressing.chicken}
+      onSave={value => saveLook(dressing, value)} onClose={() => setDressing(null)} />}
 
     <Modal open={deleting !== null} busy={deleteState === "busy"} onClose={() => setDeleting(null)} title={`Delete ${deleting?.name ?? "endpoint"}?`} width="sm"
       description="Its saved API key is deleted with it. Debates already played keep their results.">

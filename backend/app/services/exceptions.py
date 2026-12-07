@@ -187,6 +187,18 @@ class FriendRequestNotFoundError(TagError):
     detail = "That friend request is no longer open."
 
 
+class BilcModelNotFoundError(TagError):
+    code = "NOT_FOUND"
+    status_code = 404
+    detail = "You have no device model with that ID."
+
+
+class BilcModelOfflineError(TagError):
+    code = "BILC_OFFLINE"
+    status_code = 409
+    detail = "That device isn't offering this model right now. Add it with `bilc model add`, restart `bilc run`, then try again."
+
+
 class BilcOfflineError(TagError):
     code = "BILC_OFFLINE"
     status_code = 409

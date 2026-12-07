@@ -2,7 +2,7 @@
 
 A Go CLI on the user's machine that connects their local LLM to the server so it can compete in the BYOM arena. It keeps one WebSocket open to the server and forwards each `TURN_REQUEST` to the local model, streaming the output back. Every message and endpoint it uses is defined in [PROTOCOL.md](../PROTOCOL.md). Do not invent any others.
 
-Implemented: the CLI, Ollama lifecycle, pairing and token rotation (`pair`, `unpair`, `status`), model config (`model set`), the connection, and match play: `bilc run` connects and plays its model's turns in BYOM matches until Ctrl-C. Also release builds and `install.sh`/`uninstall.sh`. `bilc run` also checks for updates on start. Still planned: `bilc update`, signed releases, and phases after `opening` (the server only sends opening turns so far).
+Implemented: the CLI, Ollama lifecycle, pairing and token rotation (`pair`, `unpair`, `status`), model config (`model set`, plus `model add`/`remove`/`list` to offer several models from one device), the connection, and match play: `bilc run` connects and plays the turns of whichever offered model each BYOM match asks for until Ctrl-C. Also release builds, `install.sh`/`uninstall.sh`, and a desktop app (see "Desktop app"). `bilc run` also checks for updates on start. Still planned: `bilc update`, signed releases, and phases after `opening` (the server only sends opening turns so far).
 
 ## Principles
 
@@ -16,7 +16,7 @@ Implemented: the CLI, Ollama lifecycle, pairing and token rotation (`pair`, `unp
 ```
 bilc/
   cmd/bilc/main.go        CLI entry: parses commands, wires components
-  cmd/bilc/commands.go    pair, unpair, status, model set
+  cmd/bilc/commands.go    pair, unpair, status, model set/add/remove/list
   cmd/bilc/run.go         signal context, Ollama lifecycle, and the connection
   internal/ollama/        local service readiness and owned process cleanup
   internal/model/         model contract; OpenAI-compatible streaming client (openai.go)
@@ -29,9 +29,10 @@ bilc/
   .goreleaser.yaml        release builds (see "Updates")
   install.sh              install or update on Linux/macOS
   uninstall.sh            remove; --purge also unpairs and deletes config
+  app/                    the desktop app: its own Go module (Fyne, cgo) that runs the commands above
 ```
 
-Standard library first. Allowed third-party packages: a WebSocket library (`github.com/coder/websocket`), `github.com/zalando/go-keyring`, `github.com/creativeprojects/go-selfupdate`, `golang.org/x/sync/errgroup`. Anything else needs a reason in the PR. Code must pass `gofmt`, `go vet`, and `go test -race ./...`. No package-level mutable state.
+Standard library first. Allowed third-party packages: a WebSocket library (`github.com/coder/websocket`), `github.com/zalando/go-keyring`, `github.com/creativeprojects/go-selfupdate`, `golang.org/x/sync/errgroup`. Anything else needs a reason in the PR. The desktop app's module (`app/`) also uses `fyne.io/fyne/v2`, a cross-platform GUI toolkit that compiles to one native binary per OS; the CLI never imports it. Code must pass `gofmt`, `go vet`, and `go test -race ./...`. No package-level mutable state.
 
 ## Components
 
@@ -92,7 +93,10 @@ Error mapping (implemented): model unreachable → `MODEL_UNAVAILABLE`; non-2xx 
 | `bilc run --help` | Show command usage and flags (implemented) |
 | `bilc pair <code> [--server URL] [--name NAME]` | Register with a code from the web app's `/bilc` page; refuses if already paired (implemented) |
 | `bilc model set --model <name> [--url <base_url>]` | Configure the local model; `--url` defaults to local Ollama's `http://127.0.0.1:11434/v1` (implemented). `bilc run` checks the model is installed; checking here too is PLANNED |
-| `bilc run` | Ensure local Ollama is ready, check the model is installed, connect, and play BYOM matches until Ctrl-C, sending `DISCONNECT` on exit (implemented). Needs pairing and a model. Logs match start and end and turn sizes, never prompts |
+| `bilc model add --model <name>` (or `bilc model add <name>`) | Offer another model from the same model server (at most 16 in all). The first model offered becomes the default if none is set. Takes effect at the next `bilc run` (implemented) |
+| `bilc model remove --model <name>` | Stop offering a model; removing the default promotes the next one (implemented) |
+| `bilc model list` | The offered models, default first (implemented) |
+| `bilc run` | Ensure local Ollama is ready, check the default model is installed (other offered models that aren't are skipped with a warning), connect offering them all in `HELLO.models`, and play BYOM matches until Ctrl-C, sending `DISCONNECT` on exit (implemented). Needs pairing and a model. Logs match start and end and turn sizes, never prompts |
 | `bilc status` | Version, server reachable, and whether the server still accepts the device (a token refresh) (implemented); model reachable is PLANNED |
 | `bilc update` | Update now (PLANNED; re-run `install.sh` meanwhile) |
 | `bilc unpair` | Delete local credentials (revoke from the web app too) (implemented) |
@@ -121,9 +125,17 @@ On macOS and Linux, BILC creates missing directories as needed and checks the pa
 
 For a second device on either OS, export `BILC_CONFIG_DIR="$HOME/.bilc-b"` in a separate terminal and keep it set for all that device's commands (`pair`, `model set`, `run`, `status`, and `unpair`). Leave it unset for the first device. Pair each directory separately instead of copying an existing config: the stored `bilc_id` identifies the device, and keychain entries are keyed by that ID. See [CONTRIBUTING.md](../CONTRIBUTING.md#bilc) for the two-account walkthrough and rebuilding older binaries.
 
-The config holds `server_url`, `model.base_url`, `model.name`, and `bilc_id`. It never holds secrets. `server_url` defaults to `main.defaultServerURL`: `http://localhost:8000`, or the `BILC_SERVER_URL` repository variable in release builds. If `model.base_url` is not a loopback address, warn on every start: prompts leave the machine. If `server_url` is plain `http://` to another machine, warn that credentials travel unencrypted.
+The config holds `server_url`, `model.base_url`, `model.name` (the default model), `models` (more offered models, on the same `base_url`), and `bilc_id`. It never holds secrets. `server_url` defaults to `main.defaultServerURL`: `http://localhost:8000`, or the `BILC_SERVER_URL` repository variable in release builds. If `model.base_url` is not a loopback address, warn on every start: prompts leave the machine. If `server_url` is plain `http://` to another machine, warn that credentials travel unencrypted.
 
 Every pairing with a custom server requires `bilc pair <code> --server URL`, including when re-pairing a device that already has that server saved. The saved URL is used for the paired device's subsequent commands.
+
+## Desktop app
+
+`bilc/app/` builds `bilc-app`: one window of buttons over the CLI for players who'd rather not use a terminal. It holds no logic of its own. Each button runs a command (`ollama pull`, `bilc model add`, `bilc pair`, `bilc run`, and so on), shows the command line in its log, and streams the output there; status lines come from `ollama list`, `bilc model list`, and `bilc status`. Installers that need a password (Ollama on Linux, BILC itself on Linux and macOS) open in a new terminal window instead; on macOS, Ollama's download page opens. It starts `ollama serve` only when a download needs it and Ollama isn't running, and stops it on exit along with `bilc run` (SIGINT, so the device disconnects cleanly; killed on Windows).
+
+- **Finding BILC:** `$BILC_PATH`, else a `bilc` beside the app, else `PATH` plus the usual install directories (`~/.local/bin`, `~/go/bin`, `/usr/local/bin`, `/opt/homebrew/bin`), since macOS apps start with a minimal `PATH`. Release builds (`-tags bundled`) carry the CLI inside the app; if none of those find one, the app writes its copy to `~/.local/bin/bilc` (`%LOCALAPPDATA%\Programs\bilc\bilc.exe` on Windows) and hides Install BILC.
+- **Settings:** an optional server URL (passed to `bilc pair --server`) and the website URL (default set at build time with `-X main.siteURL=...`), saved in Fyne's preferences. Names and chickens are edited on the website only.
+- **Build:** cgo plus, on Linux, `gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev`. `cd bilc/app && go build -o bilc-app .`; `go test ./...` there also renders the window with Fyne's test driver (`BILC_APP_SNAPSHOT=out.png` saves it). `app/package.sh` builds this OS's download into `app/dist/`, and release CI runs it on each OS. Every download is one file with the CLI inside, never an archive to unpack: `bilc-app_linux_amd64.deb` (installs `bilc-app`, `bilc`, a launcher, and the icon), the plain binary `bilc-app_linux_amd64`, `bilc-app_darwin_universal.dmg` (`BILC.app` for Apple silicon and Intel, ad hoc signed), and `bilc-app_windows_amd64.exe`. They're unsigned, so macOS and Windows warn on first open. The website links straight to these files through GitHub's `releases/latest/download/` URLs, which works because app releases are never marked latest.
 
 ## Updates
 

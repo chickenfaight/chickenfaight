@@ -195,3 +195,13 @@ jobs:
 
       - name: Build
         run: go build ./...
+
+      # The desktop app (bilc/app) is its own module: Fyne needs cgo and the X11/GL headers.
+      - name: Install the desktop app's build headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev
+
+      - name: Vet and test the desktop app
+        working-directory: bilc/app
+        run: |
+          go vet ./...
+          go test -count=1 -timeout=10m ./...

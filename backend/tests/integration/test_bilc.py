@@ -288,7 +288,7 @@ async def test_devices_lists_only_callers_active_devices(client, log_in, make_us
     assert (await client.delete(f"{DEVICES}/{revoked['bilc_id']}")).status_code == 204
     devices = (await client.get(DEVICES)).json()
     assert [device["id"] for device in devices] == [mine["bilc_id"]]
-    assert set(devices[0]) == {"id", "name", "platform", "client_version", "model_name", "size_class", "online",
+    assert set(devices[0]) == {"id", "name", "platform", "client_version", "model_name", "models", "size_class", "online",
                                "status", "last_seen_at", "created_at"}
     assert devices[0]["online"] is False and devices[0]["status"] == "offline"
     assert devices[0]["model_name"] is None and devices[0]["size_class"] is None

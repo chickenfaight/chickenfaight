@@ -151,7 +151,32 @@ export type Rating = {
 // A pending friend request between the caller and a player: "sent" by the caller, or "received" from them.
 export type FriendRequestState = "sent" | "received" | null;
 // `title` is the equipped title's name; `frame` the equipped avatar frame's ID (drawn by `avatar-frame.tsx`).
-export type UserProfile = UserPublic & { ratings: Rating[]; read_blocked: boolean; is_blocked: boolean; is_friend: boolean; friend_request: FriendRequestState; points: number; streak: number; rank: number | null; score_averages: ScoreAverages | null; title: string | null; frame: string | null };
+export type UserProfile = UserPublic & { ratings: Rating[]; read_blocked: boolean; is_blocked: boolean; is_friend: boolean; friend_request: FriendRequestState; points: number; streak: number; rank: number | null; score_averages: ScoreAverages | null; title: string | null; frame: string | null; models: ProfileModel[] };
+
+// Chickens (PROTOCOL.md, "Chickens"): each device model and saved endpoint has one.
+export const CHICKEN_COLORS = ["sunny", "snow", "cocoa", "ember", "mint", "sky", "lilac", "night"] as const;
+export const CHICKEN_SHAPES = ["round", "tall", "chonk", "tiny"] as const;
+export const CHICKEN_HATS = ["none", "top", "cap", "crown", "party", "cowboy", "beanie", "flower"] as const;
+export type Chicken = { color: typeof CHICKEN_COLORS[number]; shape: typeof CHICKEN_SHAPES[number]; hat: typeof CHICKEN_HATS[number] };
+export const DEFAULT_CHICKEN: Chicken = { color: "sunny", shape: "round", hat: "none" };
+
+// Unknown values (a newer server) fall back to the default look rather than failing the whole response.
+export function parseChicken(data: unknown): Chicken {
+  if (!isObject(data)) return DEFAULT_CHICKEN;
+  const pick = <T extends string>(values: readonly T[], value: unknown, fallback: T): T => values.includes(value as T) ? value as T : fallback;
+  return { color: pick(CHICKEN_COLORS, data.color, "sunny"), shape: pick(CHICKEN_SHAPES, data.shape, "round"), hat: pick(CHICKEN_HATS, data.hat, "none") };
+}
+
+// A player's BYOM model on their profile: never a URL or machine detail. `id` is the device model's or
+// endpoint's, for its owner's Customize and Remove.
+export type ProfileModel = { id: string; kind: "device" | "endpoint"; name: string; model: string; chicken: Chicken; device_name: string | null };
+
+function parseProfileModels(data: unknown): ProfileModel[] {
+  if (!Array.isArray(data)) return [];
+  return data.flatMap((item) => isObject(item) && typeof item.id === "string" && (item.kind === "device" || item.kind === "endpoint") && typeof item.name === "string" && typeof item.model === "string"
+    ? [{ id: item.id, kind: item.kind, name: item.name, model: item.model, chicken: parseChicken(item.chicken), device_name: typeof item.device_name === "string" ? item.device_name : null }]
+    : []);
+}
 
 function isFriendRequestState(value: unknown): value is FriendRequestState {
   return value === null || value === "sent" || value === "received";
@@ -204,7 +229,8 @@ export function parseUserProfile(data: unknown): UserProfile {
   // When `read_blocked`, only `id`, `tag`, and `is_blocked` describe the player; the rest are blanks.
   return { ...parseUserPublic(data), ratings: data.ratings.map(parseRating), read_blocked: data.read_blocked, is_friend: data.is_friend, friend_request: data.friend_request, points: data.points, streak: data.streak, rank: data.rank, is_blocked: data.is_blocked,
     score_averages: data.read_blocked ? null : parseScoreAverages(data.score_averages),
-    title: typeof data.title === "string" ? data.title : null, frame: typeof data.frame === "string" ? data.frame : null };
+    title: typeof data.title === "string" ? data.title : null, frame: typeof data.frame === "string" ? data.frame : null,
+    models: data.read_blocked ? [] : parseProfileModels(data.models) };
 }
 
 // The daily challenge's twist, as announced in MATCH_STATE and GET /v1/challenge/today.
@@ -411,7 +437,20 @@ export type DeviceStatus = "offline" | "idle" | "busy";
 export type BilcDevice = {
   id: string; name: string; platform: string; client_version: string; model_name: string | null;
   size_class: SizeClass | null; online: boolean; status: DeviceStatus; last_seen_at: string | null; created_at: string;
+  models: BilcModel[];
 };
+// One model a device offers; `name` is the player's name for it, else `local_name`. A `hidden` model
+// was removed by its owner: it's off their profile and Play until restored.
+export type BilcModel = { id: string; name: string; local_name: string; chicken: Chicken; size_class: SizeClass; hidden: boolean };
+
+export function parseBilcModel(item: unknown): BilcModel {
+  if (!isObject(item) || [item.id, item.name, item.local_name].some((value) => typeof value !== "string")
+    || !["small", "medium", "large"].includes(item.size_class as string)) {
+    throw new Error("Invalid device model");
+  }
+  return { id: item.id as string, name: item.name as string, local_name: item.local_name as string, chicken: parseChicken(item.chicken),
+    size_class: item.size_class as SizeClass, hidden: item.hidden === true };
+}
 
 // PROTOCOL.md, "BYOM arena": classes by the model's parameter count.
 export const SIZE_CLASS_LABELS: Record<SizeClass, string> = { small: "under 8B", medium: "8B–30B", large: "over 30B" };
@@ -426,7 +465,7 @@ export function parseBilcDevices(data: unknown): BilcDevice[] {
       || !(item.last_seen_at === null || typeof item.last_seen_at === "string")) {
       throw new Error("Invalid device");
     }
-    return item as BilcDevice;
+    return { ...item, models: Array.isArray(item.models) ? item.models.map(parseBilcModel) : [] } as BilcDevice;
   });
 }
 
@@ -535,7 +574,7 @@ export function parseCosmetics(data: unknown): Cosmetics {
 // Saved OpenAI-compatible endpoints (BYOK). The API key is never returned, only whether one is saved.
 export type ModelEndpoint = {
   id: string; name: string; base_url: string; model: string; has_key: boolean;
-  last_tested_at: string | null; last_test_ok: boolean | null; created_at: string; updated_at: string;
+  last_tested_at: string | null; last_test_ok: boolean | null; created_at: string; updated_at: string; chicken: Chicken;
 };
 export type EndpointCheck = { ok: boolean; code: string | null; detail: string; latency_ms: number | null };
 
@@ -546,7 +585,8 @@ export function parseEndpoint(data: unknown): ModelEndpoint {
     throw new Error("Invalid endpoint");
   }
   return { id: data.id, name: data.name, base_url: data.base_url, model: data.model, has_key: data.has_key,
-    last_tested_at: data.last_tested_at, last_test_ok: data.last_test_ok, created_at: data.created_at, updated_at: data.updated_at };
+    last_tested_at: data.last_tested_at, last_test_ok: data.last_test_ok, created_at: data.created_at, updated_at: data.updated_at,
+    chicken: parseChicken(data.chicken) };
 }
 
 export function parseEndpoints(data: unknown): ModelEndpoint[] {

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -38,7 +39,7 @@ func TestMissingFileGivesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg != (Config{ServerURL: "http://server", Model: Model{BaseURL: DefaultModelURL}}) {
+	if !reflect.DeepEqual(cfg, Config{ServerURL: "http://server", Model: Model{BaseURL: DefaultModelURL}}) {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 }
@@ -50,7 +51,7 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := Load(path, "http://ignored")
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Load = %+v, %v", got, err)
 	}
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {

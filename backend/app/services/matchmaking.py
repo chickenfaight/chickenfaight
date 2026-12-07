@@ -35,6 +35,7 @@ class ByomEntry:
     size_class: SizeClass
     joined_at: float  # time.monotonic()
     endpoint_id: UUID | None = None  # a saved endpoint (BYOK), which is always ready and counts as large
+    device_model: str | None = None  # which of the device's offered models plays (`HELLO.models`)
 
 
 @dataclass
@@ -160,7 +161,7 @@ class Matchmaker:
             reserved = []
             for entry in (first, second):
                 if entry.device_id is not None:
-                    if not self.bilc.reserve(entry.device_id, match_id):
+                    if not self.bilc.reserve(entry.device_id, match_id, entry.device_model):
                         break
                     reserved.append(entry.device_id)
             else:
@@ -175,8 +176,9 @@ class Matchmaker:
                 self.assignments[entry.user_id] = match_id
             devices = {entry.user_id: entry.device_id for entry in (first, second) if entry.device_id is not None}
             endpoints = {entry.user_id: entry.endpoint_id for entry in (first, second) if entry.endpoint_id is not None}
+            device_models = {entry.user_id: entry.device_model for entry in (first, second) if entry.device_model is not None}
             self.start(GameEngine(match_id, (first.user_id, second.user_id), BYOM_ARENA_ID,
-                                  devices=devices, bilc=self.bilc, endpoints=endpoints))
+                                  devices=devices, bilc=self.bilc, endpoints=endpoints, device_models=device_models))
 
     def start(self, game: GameEngine) -> None:
         self.engines[game.match_id] = game
@@ -237,11 +239,11 @@ class Matchmaker:
             self.queued_users[user_id] = QueueEntry(key, "daily" if challenge_day else "model", joined_at, model_display_name)
 
     def register_byom(self, user_id: UUID, device_id: UUID | None, size_class: SizeClass,
-                      endpoint_id: UUID | None = None) -> None:
+                      endpoint_id: UUID | None = None, device_model: str | None = None) -> None:
         """Queue for the BYOM arena with one of the user's devices (the route checked it's idle) or
         saved endpoints."""
         self.check_free(user_id)
-        self.byom_queue.append(ByomEntry(user_id, device_id, size_class, time.monotonic(), endpoint_id))
+        self.byom_queue.append(ByomEntry(user_id, device_id, size_class, time.monotonic(), endpoint_id, device_model))
         self.queued_users[user_id] = QueueEntry(BYOM_KEY, "byom", time.time(), BYOM_ARENA.display_name)
 
     def check_free(self, user_id: UUID) -> None:

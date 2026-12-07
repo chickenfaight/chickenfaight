@@ -68,6 +68,7 @@ class Assignment:
     match_id: UUID
     side: str | None = None
     topic: str | None = None
+    model: str | None = None  # the offered model that plays, or None for the device's default
 
 
 @dataclass
@@ -207,11 +208,11 @@ class BilcConnections:
 
     # Matches
 
-    def reserve(self, device_id: UUID, match_id: UUID) -> bool:
+    def reserve(self, device_id: UUID, match_id: UUID, model: str | None = None) -> bool:
         """Mark an idle, connected device busy for a match; False if it's offline or busy."""
         if self.status(device_id) != "idle":
             return False
-        self.assignments[device_id] = Assignment(match_id)
+        self.assignments[device_id] = Assignment(match_id, model=model)
         return True
 
     def release(self, device_id: UUID, match_id: UUID) -> None:
@@ -292,7 +293,10 @@ class BilcConnections:
 
     @staticmethod
     def assign_payload(assignment: Assignment) -> dict[str, Any]:
-        return {"match_id": str(assignment.match_id), "side": assignment.side, "topic": assignment.topic}
+        payload = {"match_id": str(assignment.match_id), "side": assignment.side, "topic": assignment.topic}
+        if assignment.model is not None:
+            payload["model"] = assignment.model
+        return payload
 
     # Sockets
 

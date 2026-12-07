@@ -2,11 +2,12 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Uuid, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, UniqueConstraint, Uuid, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.chicken import ChickenLook
 
 
 class BilcDevice(Base):
@@ -34,6 +35,26 @@ class BilcDevice(Base):
         DateTime(timezone=True),
         server_default=func.now(),
     )
+
+
+class BilcDeviceModel(ChickenLook, Base):
+    """One local model a device offers (`HELLO.models`). Rows are kept when the device stops offering
+    a model, so its name and chicken come back if it's offered again; `offered` tracks the last HELLO."""
+    __tablename__ = "bilc_device_models"
+    __table_args__ = (UniqueConstraint("device_id", "local_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bilc_devices.id", ondelete="CASCADE"), index=True)
+    # The model's name on the device, as its model server knows it (e.g. "llama3.2:3b").
+    local_name: Mapped[str] = mapped_column(String(128))
+    # The player's name for it; null shows `local_name`.
+    display_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # This model's `HELLO.models[]` entry; capped at 4 KB like the device's.
+    model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    offered: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Removed by its owner: off their profile and Play until restored, even while still offered.
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class BilcSpentRefreshToken(Base):

@@ -114,6 +114,17 @@ go run ./cmd/bilc model set --model llama3.2:3b
 go run ./cmd/bilc run       # leave running; the BILC page shows the device online
 ```
 
+To offer more than one model from this device, add each (`go run ./cmd/bilc model add qwen3:1.7b`) and restart `run`; Play then lists every model under the device. Name and dress each model's chicken on the BILC page or your profile.
+
+**Desktop app.** `bilc/app/` is a Fyne window over these same commands. It needs cgo and, on Ubuntu, `sudo apt install gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev` once. Then build the CLI and run the app with it:
+
+```bash
+cd bilc && go build -o bilc ./cmd/bilc
+cd app && BILC_PATH="$PWD/../bilc" go run .
+```
+
+The app opens http://localhost:3000 for pairing codes unless built with `-ldflags "-X main.siteURL=..."`, and can be pointed elsewhere under Advanced. To build the one-file download players get (with the CLI inside), run `bilc/app/package.sh`; on Ubuntu it writes a `.deb` and a plain binary to `bilc/app/dist/`.
+
 **Two sessions on one machine (macOS and Linux).** A BYOM match needs two players, each with a separately paired device. `BILC_CONFIG_DIR` overrides the entire BILC config directory with an absolute path. On macOS, the default is `~/Library/Application Support/chickenfaight/bilc`; `XDG_CONFIG_HOME` has no effect. Use `BILC_CONFIG_DIR` for the second device on either OS.
 
 Sign up a second account in a private window, get a fresh pairing code there, and in a second terminal run from the repository root:

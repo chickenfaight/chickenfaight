@@ -7,6 +7,7 @@ import BlockedPlayers from "../../components/blocked-players";
 import FriendRequests from "../../components/friend-requests";
 import Avatar from "../../components/avatar";
 import AvatarFrame from "../../components/avatar-frame";
+import ProfileModels from "../../components/profile-models";
 import CosmeticsChooser from "../../components/cosmetics-chooser";
 import LeagueBadge from "../../components/league-badge";
 import { linkClass } from "../../components/button";
@@ -243,6 +244,7 @@ function Profile({ profile, me, friends, incoming, outgoing, blocked }: ProfileP
         </div>
       </section>
       <Leagues ratings={profile.ratings} />
+      <ProfileModels models={profile.models} own={meId === profile.id} />
       <section aria-labelledby="record-title" className="panel p-panel animate-rise [animation-delay:60ms]">
         <div className="mb-6 flex items-baseline justify-between gap-3">
           <h2 id="record-title" className="text-sm font-bold">Record</h2>

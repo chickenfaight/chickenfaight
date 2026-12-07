@@ -5,11 +5,11 @@ from app.models.friend import FriendRequest, Friendship
 from app.models.session import UserSession
 from app.models.avatar import Avatar
 from app.models.match import ChallengeCompletion, Match, MatchCategoryScore, MatchParticipant, Turn
-from app.models.bilc import BilcDevice, BilcPairingCode, BilcSpentRefreshToken
+from app.models.bilc import BilcDevice, BilcDeviceModel, BilcPairingCode, BilcSpentRefreshToken
 from app.models.ladder_rating import Ladder, Rating
 from app.models.block import UserBlock
 from app.models.cosmetics import UserCosmetic
 from app.models.endpoint import ModelEndpoint
 
-__all__ = ["User", "Topic", "Model", "Provider", "InferenceAdapter", "Friendship", "FriendRequest", "UserSession", "Avatar", "Match", "MatchCategoryScore", "MatchParticipant", "ChallengeCompletion", "Turn", "BilcDevice", "BilcPairingCode", "BilcSpentRefreshToken", "Ladder", "Rating", "UserBlock", "UserCosmetic", "ModelEndpoint"]
+__all__ = ["User", "Topic", "Model", "Provider", "InferenceAdapter", "Friendship", "FriendRequest", "UserSession", "Avatar", "Match", "MatchCategoryScore", "MatchParticipant", "ChallengeCompletion", "Turn", "BilcDevice", "BilcDeviceModel", "BilcPairingCode", "BilcSpentRefreshToken", "Ladder", "Rating", "UserBlock", "UserCosmetic", "ModelEndpoint"]
 

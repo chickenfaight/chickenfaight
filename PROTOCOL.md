@@ -110,7 +110,7 @@ Rate limits apply per signed-in user on routes that read other users' data or ch
 UserRead         { id: uuid, email: str|null, tag: str|null, username: str|null, avatar_url: str|null, is_admin: bool }   (implemented; `is_admin`: the tag is in the backend's fixed admin list, see "REST — admin")
 UserPublic       { id: uuid, tag: str|null, username: str|null, avatar_url: str|null }   (implemented)
                  `tag` is the permanent unique identifier, null until set and never changed. `username` is the changeable display name: not unique, null until set; clients show it, falling back to the tag.
-UserProfile      UserPublic + { ratings: [Rating], read_blocked: bool, is_friend: bool, friend_request: "sent"|"received"|null, is_blocked: bool, points: int, streak: int, rank: int|null, score_averages: ScoreAverages|null, title: str|null, frame: str|null }   (implemented; `title` is the name of the player's equipped title and `frame` the ID of their equipped avatar frame, both null when none (see "Leagues"); `read_blocked` is whether this player has blocked the caller; when true, only `id`, `tag`, and `is_blocked` are real and the rest are blanks (`username` and `avatar_url` null, no ratings, zero points); `is_blocked` is whether the caller has blocked this player; `ratings` contains the player's per-ladder ratings; `is_friend` is whether this player and the caller are friends; `friend_request` is any pending request between them, "sent" by the caller or "received" from this player; `streak` is already 0 if 48 h passed without a finished match; `rank` is the 1-based position by points among tagged players, ties sharing a rank)
+UserProfile      UserPublic + { ratings: [Rating], read_blocked: bool, is_friend: bool, friend_request: "sent"|"received"|null, is_blocked: bool, points: int, streak: int, rank: int|null, score_averages: ScoreAverages|null, title: str|null, frame: str|null, models: [ProfileModel] }   (implemented; `models` are the player's BYOM models, see "Chickens"; `title` is the name of the player's equipped title and `frame` the ID of their equipped avatar frame, both null when none (see "Leagues"); `read_blocked` is whether this player has blocked the caller; when true, only `id`, `tag`, and `is_blocked` are real and the rest are blanks (`username` and `avatar_url` null, no ratings, zero points); `is_blocked` is whether the caller has blocked this player; `ratings` contains the player's per-ladder ratings; `is_friend` is whether this player and the caller are friends; `friend_request` is any pending request between them, "sent" by the caller or "received" from this player; `streak` is already 0 if 48 h passed without a finished match; `rank` is the 1-based position by points among tagged players, ties sharing a rank)
                  `score_averages` is null if there are no scored matches or `read_blocked` is true.
 ScoreAverages    { match_count: int, total: float, categories: { argument_quality: float, support_for_claims: float,
                    weighing_and_persuasiveness: float, clarity_and_structure: float } }
@@ -121,7 +121,13 @@ Tier             "bronze" | "silver" | "gold" | "platinum" | "diamond" | "champi
 Ladder           { slug: str, display_name: str, kind: "cloud"|"byom" }   (implemented; two ladders: `cloud-arena`, shared by every cloud model, and `byom-arena`, shared by BILC devices and saved endpoints)
 Cosmetic         { id: str, kind: "title"|"frame", name: str, tier: Tier|null, ladder: "cloud"|"byom"|null, owned: bool }   (implemented; `tier` null for starters; `ladder` set for tier titles only)
 EndpointRead     { id: uuid, name: str, base_url: str, model: str, has_key: bool, last_tested_at: str|null, last_test_ok: bool|null,
-                   created_at: str, updated_at: str }   (implemented; owner only; the API key itself is never returned)
+                   chicken: Chicken, created_at: str, updated_at: str }   (implemented; owner only; the API key itself is never returned)
+Chicken          { color: "sunny"|"snow"|"cocoa"|"ember"|"mint"|"sky"|"lilac"|"night", shape: "round"|"tall"|"chonk"|"tiny",
+                   hat: "none"|"top"|"cap"|"crown"|"party"|"cowboy"|"beanie"|"flower" }   (implemented; see "Chickens")
+BilcModel        { id: uuid, name: str, local_name: str, chicken: Chicken, size_class: "small"|"medium"|"large", hidden: bool }   (implemented;
+                   one model a device offers; `name` is the player's name for it, else `local_name`; `hidden` means its owner removed it)
+ProfileModel     { id: uuid, kind: "device"|"endpoint", name: str, model: str, chicken: Chicken, device_name: str|null }   (implemented;
+                   `id` is the device model's or endpoint's; `model` is its local name or model ID; `device_name` is set for kind "device")
 EndpointCheck    { ok: bool, code: str|null, detail: str, latency_ms: int|null }   (implemented; see "Saved endpoints (BYOK)")
 ArenaRead        { id: uuid, display_name: str, kind: "provided"|"byom", provider_slug: str|null, model_slug: str|null } (implemented; for "provided", id is the model's UUID, provider_slug is the database provider slug and model_slug is its exact API model ID, independent of display names; these optional identity fields default to null when omitted. They are presentation metadata, never routing instructions. The one "byom" arena, listed last, has both identity fields null and the fixed id in "BYOM arena" below)
 Side             "pro" | "con"
@@ -139,9 +145,9 @@ Scorecard        { argument_quality: CategoryScore, support_for_claims: Category
                    weighing_and_persuasiveness: CategoryScore, clarity_and_structure: CategoryScore }
 MatchRead        MatchSummary + { pro_position: str|null, con_position: str|null, verdict_reasoning: str|null,
                    scorecard: Scorecard|null, turns: [Turn] } (implemented; never includes player prompts)
-BilcDevice       { id: uuid, name: str, platform: str, client_version: str, model_name: str|null,
+BilcDevice       { id: uuid, name: str, platform: str, client_version: str, model_name: str|null, models: [BilcModel],
                    size_class: "small"|"medium"|"large"|null, online: bool, status: "offline"|"idle"|"busy",
-                   last_seen_at: str|null, created_at: str }   (implemented; `model_name` is `HELLO.model.name`, null until the device first connects; `size_class` is from the live connection's `HELLO`, else the last one stored (see "BYOM arena"); `online` means its socket finished `HELLO`; `status` is `busy` while reserved for a match, which outlasts a dropped socket; `last_seen_at` is the last pairing, token refresh, or `HELLO`)
+                   last_seen_at: str|null, created_at: str }   (implemented; `models` are the models it offered in its last `HELLO`, default first, removed ones included; `model_name` is `HELLO.model.name`, null until the device first connects; `size_class` is from the live connection's `HELLO`, else the last one stored (see "BYOM arena"); `online` means its socket finished `HELLO`; `status` is `busy` while reserved for a match, which outlasts a dropped socket; `last_seen_at` is the last pairing, token refresh, or `HELLO`)
 ```
 
 Player prompts are never returned by any endpoint or message except to their author.
@@ -171,7 +177,7 @@ Player prompts are never returned by any endpoint or message except to their aut
 | PUT | `/v1/users/me/cosmetics` | session | `{ title?: str\|null, frame?: str\|null }` (IDs ≤ 64; supply at least one; null shows none) | Same as GET; 422 `COSMETIC_NOT_OWNED` (implemented) |
 | GET | `/v1/endpoints` | session | — | `[EndpointRead]`: the caller's own saved endpoints, oldest first (implemented) |
 | POST | `/v1/endpoints` | session | `{ name: str, base_url: str, model: str, api_key?: str\|null }` | 201 `EndpointRead`; `ENDPOINT_INVALID`, `ENDPOINT_LIMIT`, `BYOK_UNAVAILABLE` (implemented) |
-| PATCH | `/v1/endpoints/{id}` | session | `{ name?, base_url?, model?: str, api_key?: str\|null }`; `api_key: null` removes the key | `EndpointRead`, untested again; `ENDPOINT_INVALID`, `ENDPOINT_KEY_REQUIRED`, `BYOK_UNAVAILABLE`; 404 `NOT_FOUND` for anyone else's (implemented) |
+| PATCH | `/v1/endpoints/{id}` | session | `{ name?, base_url?, model?: str, api_key?: str\|null, chicken?: Chicken }`; `api_key: null` removes the key | `EndpointRead`, untested again unless only `chicken` changed; `ENDPOINT_INVALID`, `ENDPOINT_KEY_REQUIRED`, `BYOK_UNAVAILABLE`; 404 `NOT_FOUND` for anyone else's (implemented) |
 | DELETE | `/v1/endpoints/{id}` | session | `{id}: uuid` | 204; deletes it with its key; 404 `NOT_FOUND` for anyone else's (implemented) |
 | POST | `/v1/endpoints/{id}/test` | session | `{id}: uuid` | `EndpointCheck` after one short streamed completion; the result is saved as `last_test_ok` (implemented) |
 | GET | `/v1/users/{id}` | session | `{id}: uuid` | `UserProfile` |
@@ -199,6 +205,7 @@ Player prompts are never returned by any endpoint or message except to their aut
 | POST | `/v1/bilc/pairing-codes` | session | — | `{ code: str (8 chars, A–Z 2–9), expires_at }`; also deletes the caller's used and expired codes (implemented) |
 | GET | `/v1/bilc/devices` | session | — | `[BilcDevice]` (caller's only, not revoked, newest first; implemented) |
 | DELETE | `/v1/bilc/devices/{id}` | session | `{id}: uuid` | 204; revokes tokens, closes its socket 4403; 404 `NOT_FOUND` for another user's, revoked, or unknown device (implemented) |
+| PATCH | `/v1/bilc/models/{id}` | session | `{ name?: str (1–64)\|null, chicken?: Chicken, hidden?: bool }`; `name: null` goes back to the local name | `BilcModel`; 404 `NOT_FOUND` for anyone else's or a revoked device's; 30 burst, 60/min per user (implemented) |
 
 `/health` and `/auth/*` stay unversioned: the OAuth redirect URI is registered with Google.
 
@@ -208,10 +215,10 @@ The six `public` rows above, plus `POST /v1/bilc/register` and `POST /v1/bilc/to
 
 The BYOM arena is `ArenaRead { id: "6f1c9a52-3d8e-4b7a-9e21-b10c0000b10c", display_name: "Bring your own model", kind: "byom" }`, always listed last by `GET /v1/arenas`. Each player plays with their own model, from a BILC device or a saved endpoint (BYOK), so it has no `models` row, and matches record `model_id` null. Devices and endpoints share one queue and the `byom-arena` ladder.
 
-- **Queueing:** `POST /v1/match/queue` with that `model_id` and exactly one of `bilc_id` or `endpoint_id`. `bilc_id`: one of the caller's own unrevoked devices (else 404 `NOT_FOUND`), connected (else 409 `BILC_OFFLINE`, whose `detail` says to run `bilc run`) and idle (else 409 `BILC_BUSY`). `endpoint_id`: one of the caller's own saved endpoints (else 404 `NOT_FOUND`). Neither, both, or `daily: true` is 422 `VALIDATION_ERROR`: the daily challenge isn't played here.
+- **Queueing:** `POST /v1/match/queue` with that `model_id` and exactly one of `bilc_id`, `bilc_model_id`, or `endpoint_id`. `bilc_id`: one of the caller's own unrevoked devices (else 404 `NOT_FOUND`), connected (else 409 `BILC_OFFLINE`, whose `detail` says to run `bilc run`) and idle (else 409 `BILC_BUSY`); its default model plays. `bilc_model_id`: one of that device's models, not removed (else 404 `NOT_FOUND`), that its live `HELLO` still offers (else 409 `BILC_OFFLINE`); that model plays and sets the size class. `endpoint_id`: one of the caller's own saved endpoints (else 404 `NOT_FOUND`). Neither, both, or `daily: true` is 422 `VALIDATION_ERROR`: the daily challenge isn't played here.
 - **Size classes:** from `HELLO.model.metadata.parameter_size` (Ollama's format, e.g. `"8.0B"`): `small` under 8B parameters, `medium` 8B–30B, `large` over 30B. The size is self-reported. An unknown size counts as `large`, so hiding a size can't place a big model among small ones. An endpoint's size is unknown, so it is `large`.
 - **Pairing:** every second, longest-waiting players first, each is paired with the oldest queued player of the same class; once either of the two has waited 30 s, a neighboring class (small–medium, medium–large) is allowed too, never small–large. Players whose device is offline or busy at that moment stay queued but aren't paired. Pairing reserves both devices (`busy`) until the match ends.
-- **In the match:** `MATCH_STATE.model_display_name` is `"Your model: <HELLO.model.name>"` for a device and `"Your model: <endpoint name>"` for an endpoint, each player's own; match history records the device's model name or the endpoint's model ID. Each side's turns go to its player's device or endpoint; failures follow the BYOM row of "Failure outcomes". An endpoint deleted or unreadable by the time the match starts forfeits that side.
+- **In the match:** `MATCH_STATE.model_display_name` is `"Your model: <the chosen model's local name>"` for a device and `"Your model: <endpoint name>"` for an endpoint, each player's own; match history records the device's model name or the endpoint's model ID. Each side's turns go to its player's device or endpoint; failures follow the BYOM row of "Failure outcomes". An endpoint deleted or unreadable by the time the match starts forfeits that side.
 
 ### Saved endpoints (BYOK) (implemented)
 
@@ -221,6 +228,14 @@ A player can save up to 10 OpenAI-compatible endpoints and play the BYOM arena w
 - **Keys:** encrypted at rest with AES-256-GCM under `BYOK_ENCRYPTION_KEYS` and bound to their endpoint and owner, so a copied ciphertext fails to decrypt; never returned, logged, or shown, only replaced or removed. Changing the URL of an endpoint with a saved key needs the key again (`ENDPOINT_KEY_REQUIRED`), so a stolen session can't send a saved key to a new server. Any change marks the endpoint untested.
 - **Requests:** every call to an endpoint resolves its host and connects only if every address is public, checked again on each connection (no DNS rebinding); redirects aren't followed, proxy settings are ignored, and a response over 1 MiB is cut off. `BYOK_ALLOW_PRIVATE_NETWORKS=true` lifts the address rules and allows `http` for local development only. A turn is the same streamed chat completion a cloud turn uses, with no SDK retries.
 - **Test:** `POST /v1/endpoints/{id}/test` asks for a reply of at most 16 tokens within 20 s. `code` is null on success, else one of `ENDPOINT_BLOCKED`, `ENDPOINT_UNAUTHORIZED`, `ENDPOINT_NOT_FOUND`, `ENDPOINT_RATE_LIMITED`, `ENDPOINT_TIMEOUT`, `ENDPOINT_ERROR`, `ENDPOINT_UNREACHABLE`, `ENDPOINT_BAD_RESPONSE`. `detail` is a fixed message per code (with the HTTP status for `ENDPOINT_ERROR`), never the endpoint's own text, which is untrusted.
+
+### Chickens (implemented)
+
+Every model a player brings to the BYOM arena is a little chicken with a name: each model a device offers (`BilcModel`) and each saved endpoint. Devices have none; their models are listed under them.
+
+- **Look:** a `Chicken` is a color, a body shape, and a hat from the fixed lists in "Shared types"; anything else is 422. New ones get a random color, round, no hat.
+- **Device models:** `HELLO.models` creates one row per local name on that device; a model the device stops offering leaves the lists but keeps its name and chicken for when it's offered again. Its owner renames it, dresses it, or removes it (`hidden: true`) with `PATCH /v1/bilc/models/{id}`. A removed model stays off the profile and Play, even while still offered, until restored with `hidden: false`; it stays in `GET /v1/bilc/devices` so it can be.
+- **Profiles:** `UserProfile.models` lists the player's offered, unremoved device models (newest device first), then their saved endpoints, to anyone who can see the profile: each `name`, `model`, chicken, and the device's name, never a URL, key, platform, or size. Only the owner can change them; everyone else gets 404 `NOT_FOUND`.
 
 ### Leagues (implemented)
 
@@ -246,7 +261,7 @@ The floors assume an established pool spread with a standard deviation of about 
 
 Quick Queue first fills odd regular model queues (never daily-challenge or BYOM queues). After all arena queues are processed, remaining Quick Queue players pair in join order, with a random active cloud model with an active cloud ladder chosen independently for each pair. An odd player stays queued. If no eligible model is available or the catalogue lookup fails, players stay queued for the next pass (implemented).
 
-The session-authenticated `POST /v1/match/queue` requires `{ model_id: uuid|null, daily?: bool, bilc_id?: uuid, endpoint_id?: uuid }`. Use a UUID from `GET /v1/arenas` for a specific arena or `null` for Quick Queue. Exactly one of `bilc_id` or `endpoint_id` is required for the BYOM arena; either is refused (422 `VALIDATION_ERROR`) otherwise. `daily: true` requires a specific cloud model and joins today's separate challenge queue for that model. A player who has completed today's challenge gets 409 `CHALLENGE_ALREADY_COMPLETED`. An unknown or inactive model returns 404 `NOT_FOUND`, malformed input returns 422, and a caller without a tag gets 403 `TAG_REQUIRED`. `POST` returns 202 and `GET /v1/match/status` returns 200 with the same response shape:
+The session-authenticated `POST /v1/match/queue` requires `{ model_id: uuid|null, daily?: bool, bilc_id?: uuid, bilc_model_id?: uuid, endpoint_id?: uuid }`. Use a UUID from `GET /v1/arenas` for a specific arena or `null` for Quick Queue. Exactly one of `bilc_id`, `bilc_model_id`, or `endpoint_id` is required for the BYOM arena; any is refused (422 `VALIDATION_ERROR`) otherwise. `daily: true` requires a specific cloud model and joins today's separate challenge queue for that model. A player who has completed today's challenge gets 409 `CHALLENGE_ALREADY_COMPLETED`. An unknown or inactive model returns 404 `NOT_FOUND`, malformed input returns 422, and a caller without a tag gets 403 `TAG_REQUIRED`. `POST` returns 202 and `GET /v1/match/status` returns 200 with the same response shape:
 
 - `{ status: "none" }`
 - `{ status: "queued", queue: { mode: "quick"|"model"|"daily"|"byom", model_id: uuid|null, model_display_name: str|null, joined_at: datetime, elapsed_seconds: int } }`
@@ -340,9 +355,9 @@ Matches: once sides are locked, each device gets `MATCH_ASSIGN`; a device that r
 
 | Type | Direction | Payload |
 |---|---|---|
-| `HELLO` | BILC → server | `{ protocol_version, client_version, platform, model: { name: str, context_length: int|null, metadata: object } }` — must be first. `metadata` may carry Ollama's `parameter_size`, `quantization_level`, and `family` (strings) |
+| `HELLO` | BILC → server | `{ protocol_version, client_version, platform, model: { name: str, context_length: int|null, metadata: object }, models?: [same] }` — must be first. `metadata` may carry Ollama's `parameter_size`, `quantization_level`, and `family` (strings). `models` lists every model the device offers, default (`model`) first, at most 16, each capped at 4 KB like `model`; without it, `model` is the only one (implemented) |
 | `HELLO_ACK` | server → BILC | `{ protocol_version, heartbeat_interval_s }` |
-| `MATCH_ASSIGN` | server → BILC | `{ match_id: uuid, side: Side, topic: str }` |
+| `MATCH_ASSIGN` | server → BILC | `{ match_id: uuid, side: Side, topic: str, model?: str }`; `model` is which offered model plays, when the player chose one; BILC plays only models in its own config, and answers turns for any other with `MODEL_UNAVAILABLE` (implemented) |
 | `TURN_REQUEST` | server → BILC | `{ turn_id: uuid, match_id: uuid, phase, messages: [{ role: "system"|"user"|"assistant", content: str }], max_tokens: int, deadline: str }` |
 | `MATCH_RESPONSE` | BILC → server | `{ turn_id: uuid, delta: str, done: bool, finish_reason: str|null }` — stream of chunks; last has `done: true` |
 | `MATCH_END` | server → BILC | `{ match_id: uuid, status: MatchStatus }` — cancel anything in flight |

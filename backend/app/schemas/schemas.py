@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator
 
 from app.auth.admins import is_admin_tag
+from app.schemas.bilc import Chicken
 from app.schemas.profile import ScoreAverages
 
 
@@ -91,6 +92,22 @@ class UserProfile(UserPublic):
     # Equipped cosmetics: the title's name, and the avatar frame's ID (the frontend draws it).
     title: str | None = None
     frame: str | None = None
+    # Their BYOM models, each as its chicken: models on their devices, then saved endpoints.
+    models: list["ProfileModel"] = []
+
+
+class ProfileModel(BaseModel):
+    """A player's own model as anyone sees it on their profile: never a URL, key, or machine detail.
+    `id` is the device model's or endpoint's, for its owner's Customize and Remove."""
+    id: UUID
+    kind: Literal["device", "endpoint"]
+    name: str
+    model: str
+    chicken: Chicken
+    device_name: str | None = None  # the device it runs on, for kind "device"
+
+
+UserProfile.model_rebuild()
 
 
 class UserSearchPage(BaseModel):
@@ -188,8 +205,10 @@ class TipsTip(BaseModel):
 class QueueRequest(BaseModel):
     model_id: UUID | None
     daily: bool = False  # join today's daily-challenge queue for this model
-    # The BYOM arena needs exactly one: a BILC device or a saved endpoint (BYOK); other arenas neither.
+    # The BYOM arena needs exactly one: a BILC device (its default model), one model on a device, or a
+    # saved endpoint (BYOK); other arenas none.
     bilc_id: UUID | None = None
+    bilc_model_id: UUID | None = None
     endpoint_id: UUID | None = None
 
 
@@ -272,6 +291,7 @@ class EndpointRead(BaseModel):
     has_key: bool
     last_tested_at: datetime | None
     last_test_ok: bool | None
+    chicken: Chicken
     created_at: datetime
     updated_at: datetime
 
@@ -279,7 +299,7 @@ class EndpointRead(BaseModel):
     def of(cls, endpoint) -> Self:
         return cls(
             id=endpoint.id, name=endpoint.name, base_url=endpoint.base_url, model=endpoint.model,
-            has_key=endpoint.api_key_encrypted is not None, last_tested_at=endpoint.last_tested_at,
+            has_key=endpoint.api_key_encrypted is not None, chicken=Chicken.of(endpoint), last_tested_at=endpoint.last_tested_at,
             last_test_ok=endpoint.last_test_ok, created_at=endpoint.created_at, updated_at=endpoint.updated_at,
         )
 
@@ -298,12 +318,13 @@ class EndpointUpdate(BaseModel):
     base_url: str | None = Field(default=None, max_length=2048)
     model: str | None = Field(default=None, max_length=400)
     api_key: str | None = Field(default=None, max_length=1024)
+    chicken: Chicken | None = None
 
     @model_validator(mode="after")
     def validate_update(self) -> Self:
         if not self.model_fields_set:
             raise ValueError("Supply at least one field.")
-        for field in ("name", "base_url", "model"):
+        for field in ("name", "base_url", "model", "chicken"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null.")
         return self

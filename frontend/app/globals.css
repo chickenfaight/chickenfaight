@@ -211,8 +211,11 @@ body {
   background: oklch(0.6 0.2 22 / 0.45);
 }
 
-dialog::backdrop {
-  background: oklch(0.12 0.005 275 / 0.72);
+/* In the base layer so a dialog's own backdrop: utilities (the league takeover's) can override it. */
+@layer base {
+  dialog::backdrop {
+    background: oklch(0.12 0.005 275 / 0.72);
+  }
 }
 
 /*
@@ -375,4 +378,25 @@ dialog::backdrop {
 @keyframes stage-color {
   from { transform: translateX(-4%); opacity: .45; }
   to { transform: translateX(4%); }
+}
+
+/* Chickens (chicken.tsx): a gentle bob and an occasional blink. Both rest at their first frame, so
+   reduced motion, which ends animations at once, leaves a still chicken. */
+.chick-bob {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: chick-bob 2.6s var(--ease-in-out-soft) infinite;
+}
+@keyframes chick-bob {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-1.5px) scaleY(1.025); }
+}
+.chick-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chick-blink 4.4s linear infinite;
+}
+@keyframes chick-blink {
+  0%, 93%, 100% { transform: scaleY(1); }
+  96.5% { transform: scaleY(0.1); }
 }

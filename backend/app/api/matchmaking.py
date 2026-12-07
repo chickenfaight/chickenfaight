@@ -14,11 +14,14 @@ from app.services.arena import BYOM_ARENA_ID, ArenaService
 from app.services.bilc import BilcService
 from app.services.endpoints import EndpointService
 from app.services.bilc_connections import BilcConnections
+from app.services.bilc_rules import size_class
 from app.services.matchmaking import Matchmaker
 from app.services.challenge import today
 from app.services.exceptions import (
     ArenaNotFoundError,
     BilcBusyError,
+    BilcModelNotFoundError,
+    BilcModelOfflineError,
     BilcOfflineError,
     ChallengeAlreadyCompletedError,
     QueueInvalidError,
@@ -46,7 +49,7 @@ async def queue_match(
     if body.model_id == BYOM_ARENA_ID:
         await queue_byom(body, request, user, session)
         return matchmaker.get_status(user.id)
-    if body.bilc_id is not None or body.endpoint_id is not None:
+    if body.bilc_id is not None or body.bilc_model_id is not None or body.endpoint_id is not None:
         raise QueueInvalidError("Only the BYOM arena takes a device or endpoint.")
     if body.daily and body.model_id is None:
         raise QueueInvalidError("Choose a cloud model for the daily challenge.")
@@ -80,24 +83,35 @@ async def queue_byom(body: QueueRequest, request: Request, user: User, session: 
     of their saved endpoints."""
     if body.daily:
         raise QueueInvalidError("The daily challenge isn't played in the BYOM arena.")
-    if (body.bilc_id is None) == (body.endpoint_id is None):
+    if [body.bilc_id, body.bilc_model_id, body.endpoint_id].count(None) != 2:
         raise QueueInvalidError("Choose one of your BILC devices or saved endpoints to play with.")
     if body.endpoint_id is not None:
         endpoint = await EndpointService(session).get_owned(user, body.endpoint_id)
         # Its size is unknown, and an unknown size counts as large (PROTOCOL.md, "BYOM arena").
         request.app.state.matchmaker.register_byom(user.id, None, "large", endpoint_id=endpoint.id)
         return
-    device = await BilcService(session).get_owned(user, body.bilc_id)
+    service = BilcService(session)
+    local_name = None
+    if body.bilc_model_id is not None:
+        device, model = await service.get_owned_model(user, body.bilc_model_id)
+        if model.hidden:
+            raise BilcModelNotFoundError()
+        local_name = model.local_name
+    else:
+        device = await service.get_owned(user, body.bilc_id)
     bilc: BilcConnections = request.app.state.bilc_connections
     match bilc.status(device.id):
         case "offline":
             raise BilcOfflineError()
         case "busy":
             raise BilcBusyError()
-    size_class = bilc.size_class(device.id)
-    if size_class is None:  # disconnected since the status check
+    hello = bilc.hello(device.id)
+    if hello is None:  # disconnected since the status check
         raise BilcOfflineError()
-    request.app.state.matchmaker.register_byom(user.id, device.id, size_class)
+    played = hello.offered_model(local_name)
+    if played is None:
+        raise BilcModelOfflineError()
+    request.app.state.matchmaker.register_byom(user.id, device.id, size_class(played.model_dump()), device_model=played.name)
 
 @router.delete("/queue", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_queue(request: Request, user: CurrentUserDependency) -> Response:

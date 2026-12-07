@@ -1,3 +1,7 @@
 # GoReleaser output and local builds
 /dist/
 /bilc
+/app/bilc-app
+/app/bilc-app.exe
+/app/bundled/
+/app/dist/

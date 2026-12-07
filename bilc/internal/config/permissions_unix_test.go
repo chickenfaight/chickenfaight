@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -62,7 +63,7 @@ func TestLoadAllowsPrivateConfigUnderStickyParent(t *testing.T) {
 	if err := Save(file, want); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Load(file, ""); err != nil || got != want {
+	if got, err := Load(file, ""); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Load = %+v, %v", got, err)
 	}
 }

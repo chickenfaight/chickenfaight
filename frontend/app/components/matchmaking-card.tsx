@@ -5,12 +5,23 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { parseArenas, parseBilcDevices, parseEndpoints, SIZE_CLASS_LABELS, type Arena, type BilcDevice, type ModelEndpoint } from "../lib/protocol";
 import { preferredArena, savedArena, saveSelectedArena } from "../lib/selected-arena";
+import { AppDownloadLink } from "./app-download";
 import Button, { buttonClass } from "./button";
 import ModelPicker from "./model-picker";
 import { queueName, showQueueIndicator, useQueue } from "./providers/queue-provider";
 import { QueueElapsed, QueueSearchRing } from "./queue-status-indicator";
 
 // `daily` joins today's daily-challenge queue for the chosen model instead of a regular match.
+// A device's choices on Play: each model it offers (except removed ones), or the device itself before
+// it reports any.
+function playable(device: BilcDevice) {
+  return device.models.filter(model => !model.hidden);
+}
+
+function deviceSources(device: BilcDevice): string[] {
+  return device.models.length > 0 ? playable(device).map(model => `model:${model.id}`) : [`device:${device.id}`];
+}
+
 export default function MatchmakingCard({ daily = false, onChallengeDone }: { daily?: boolean; onChallengeDone?: () => void }) {
   const queueState = useQueue();
   const { phase, queue, error, join, cancel, retry } = queueState;
@@ -19,7 +30,8 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState("");
   // The BYOM arena plays with one of the player's own BILC devices or saved API endpoints. The
-  // chosen source is "device:<id>" or "endpoint:<id>".
+  // chosen source is "model:<id>" (one model on a device), "device:<id>" (a device that hasn't
+  // reported its models), or "endpoint:<id>".
   const [devices, setDevices] = useState<BilcDevice[] | null>(null);
   const [endpoints, setEndpoints] = useState<ModelEndpoint[] | null>(null);
   const [devicesError, setDevicesError] = useState(false);
@@ -59,7 +71,7 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       setDevices(list);
       setEndpoints(saved);
       setDevicesError(false);
-      const ready = [...list.filter(device => device.status === "idle").map(device => `device:${device.id}`), ...saved.map(endpoint => `endpoint:${endpoint.id}`)];
+      const ready = [...list.filter(device => device.status === "idle").flatMap(deviceSources), ...saved.map(endpoint => `endpoint:${endpoint.id}`)];
       setDeviceId(previous => ready.includes(previous) ? previous : ready[0] ?? "");
     }).catch(() => {
       if (!controller.signal.aborted) setDevicesError(true);
@@ -96,7 +108,7 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   </div>;
 
   const queued = phase === "queued";
-  const deviceReady = (devices?.some(device => `device:${device.id}` === deviceId && device.status === "idle") ?? false)
+  const deviceReady = (devices?.some(device => deviceSources(device).includes(deviceId) && device.status === "idle") ?? false)
     || (endpoints?.some(endpoint => `endpoint:${endpoint.id}` === deviceId) ?? false);
   const noSources = devices?.length === 0 && endpoints?.length === 0;
   const canJoin = catalogPhase === "ready" && arenas.some(arena => arena.id === selectedId && (arena.kind === "provided" || (byomSelected && deviceReady)));
@@ -146,9 +158,13 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
           : <>
               {!deviceId && <option value="">Nothing ready to play</option>}
               {devices.length > 0 && <optgroup label="Devices (BILC)">
-                {devices.map(device => <option key={device.id} value={`device:${device.id}`} disabled={device.status !== "idle"}>
-                  {device.name} · {device.model_name ?? "no model yet"}{device.size_class ? ` · ${SIZE_CLASS_LABELS[device.size_class]}` : ""}{device.status !== "idle" ? ` (${device.status})` : ""}
-                </option>)}
+                {devices.flatMap(device => device.models.length > 0
+                  ? playable(device).map(model => <option key={model.id} value={`model:${model.id}`} disabled={device.status !== "idle"}>
+                      {model.name}{model.name !== model.local_name ? ` (${model.local_name})` : ""} · {device.name} · {SIZE_CLASS_LABELS[model.size_class]}{device.status !== "idle" ? ` (${device.status})` : ""}
+                    </option>)
+                  : [<option key={device.id} value={`device:${device.id}`} disabled={device.status !== "idle"}>
+                      {device.name} · {device.model_name ?? "no model yet"}{device.size_class ? ` · ${SIZE_CLASS_LABELS[device.size_class]}` : ""}{device.status !== "idle" ? ` (${device.status})` : ""}
+                    </option>])}
               </optgroup>}
               {endpoints.length > 0 && <optgroup label="API endpoints">
                 {endpoints.map(endpoint => <option key={endpoint.id} value={`endpoint:${endpoint.id}`}>
@@ -159,8 +175,8 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       </select>
       <div aria-live="polite" className="mt-2 text-xs text-ink-muted">
         {devicesError ? <p className="text-danger">Couldn’t load your models. <button type="button" onClick={refreshDevices} className={smallLink}>Retry</button></p>
-          : noSources ? <p><Link href="/endpoints" className={smallLink}>Add an API endpoint</Link> or pair a computer running your model: <Link href="/bilc" className={smallLink}>Connect a device</Link>.</p>
-          : devices && endpoints && !deviceReady ? <p>None of your devices is online. Run <span className="font-mono">bilc run</span> on one, then <button type="button" onClick={refreshDevices} className={smallLink}>refresh</button>, or <Link href="/endpoints" className={smallLink}>add an API endpoint</Link>.</p>
+          : noSources ? <p><Link href="/endpoints" className={smallLink}>Add an API endpoint</Link> or pair a computer running your model: <Link href="/bilc" className={smallLink}>Connect a device</Link>. <AppDownloadLink className={smallLink} suffix=" to do it with a few clicks." /></p>
+          : devices && endpoints && !deviceReady ? <p>None of your devices is online. Press Start in the BILC app (or run <span className="font-mono">bilc run</span>) on one, then <button type="button" onClick={refreshDevices} className={smallLink}>refresh</button>, or <Link href="/endpoints" className={smallLink}>add an API endpoint</Link>.</p>
           : deviceId.startsWith("endpoint:") ? <p>Test it on <Link href="/endpoints" className={smallLink}>API endpoints</Link> first: a failed turn forfeits the debate.</p>
           : null}
       </div>

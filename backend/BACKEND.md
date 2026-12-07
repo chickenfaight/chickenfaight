@@ -160,7 +160,7 @@ Postgres. Constraint and index names come from the naming convention in `app/db/
 | `ladders` | `id` UUID, `slug` unique, `display_name`, `kind` (`cloud`/`byom`), `provider_model_id?`, `is_active`, `provider_metadata` JSONB | Two rows: `cloud-arena` and `byom-arena` |
 | `ratings` (implemented) | PK(`user_id`, `ladder_id`), both FKs (`CASCADE`), `elo` = 1000, `games_played`, `wins`, `losses`, `league?`, `league_at_risk` = false, `peak_league?`, `updated_at` | Created when a completed match first updates the player’s rating on the ladder. League columns use `Tier` (VARCHAR + CHECK); null while placing |
 | `user_cosmetics` (implemented) | PK(`user_id`, `cosmetic_id`), `user_id` FK (`CASCADE`), `match_id?` FK (`SET NULL`), `created_at` | Unlocked titles and frames; starters aren't stored. `users.title_id?` and `users.frame_id?` hold the equipped IDs |
-| `model_endpoints` (implemented) | `id` UUID, `user_id` FK (`CASCADE`), `name`, `base_url`, `model`, `api_key_encrypted?` (bytes), `last_tested_at?`, `last_test_ok?`, `updated_at` | A player's saved BYOK endpoints, at most 10; the key is encrypted, see "Saved endpoints (BYOK)" |
+| `model_endpoints` (implemented) | `id` UUID, `user_id` FK (`CASCADE`), `name`, `base_url`, `model`, `api_key_encrypted?` (bytes), `last_tested_at?`, `last_test_ok?`, `chicken_color`/`chicken_shape`/`chicken_hat`, `updated_at` | A player's saved BYOK endpoints, at most 10; the key is encrypted, see "Saved endpoints (BYOK)" |
 | `avatars` (implemented) | `user_id` PK, FK to `users` with `ON DELETE CASCADE`; `image` (256×256 WebP bytes) | Uploaded pictures, kept out of `users` so loading a user never loads image bytes. `process_avatar()` (`app/services/avatars.py`, Pillow) decodes, checks format and pixel count, applies EXIF rotation, crops, and re-encodes every upload, which strips metadata and anything disguised as an image. Google sign-in only updates `avatar_url` while there's no upload |
 | `sessions` (implemented) | `token_hash` PK (SHA-256 hex of the cookie token), `user_id` FK to `users` with `ON DELETE CASCADE`, `expires_at` | One row per signed-in browser |
 | `friendships` (implemented) | PK(`user_id`, `friend_id`), both FKs to `users` with `ON DELETE CASCADE`, CHECK `user_id <> friend_id` | Two rows per friendship, one each way; see "Friends". Replaced the unused `friends` table |
@@ -174,6 +174,7 @@ Postgres. Constraint and index names come from the naming convention in `app/db/
 | `turns` (implemented, without `usage`) | `id` UUID, `match_id` (`CASCADE`), `index` (unique with `match_id`), `side`, `phase`, `content`, `truncated` | Written with the match result, in play order. `usage` JSONB remains PLANNED |
 | `votes` | PK(`match_id`, `user_id`), `side` | Community opinion; never affects Elo |
 | `bilc_devices` (implemented) | `id` UUID, `user_id` (`CASCADE`), `name`, `platform`, `client_version`, `model_metadata?` JSONB, `refresh_token_hash?`, `refresh_token_expires_at?`, `last_seen_at?`, `revoked_at?` | Revoking keeps the device row and clears its current refresh credential |
+| `bilc_device_models` (implemented) | `id` UUID, `device_id` FK (`CASCADE`), `local_name`, `display_name?`, `model_metadata?` JSONB, `offered`, `hidden`, `chicken_color`/`chicken_shape`/`chicken_hat`; unique (`device_id`, `local_name`) | One row per model a device has offered (`HELLO.models`); `offered` tracks the last `HELLO`, `hidden` is its owner's Remove. Chicken values are checked by the API's `Chicken` schema (`app/models/chicken.py` lists them) |
 | `bilc_spent_refresh_tokens` (implemented) | PK(`device_id`, `token_hash`), `device_id` FK (`CASCADE`), `expires_at` | Tracks consumed SHA-256 hashes until their original expiry. Rotation prunes expired hashes for the device and revocation clears all its hashes. The migration keeps the previously stored hash through the current token's expiry |
 | `bilc_pairing_codes` (implemented) | `code_hash` PK, `user_id` (`CASCADE`), `expires_at`, `used_at?` | Used with one `UPDATE … WHERE used_at IS NULL AND expires_at > now() RETURNING`, so a code works once even under concurrent requests |
 
@@ -190,6 +191,7 @@ Postgres. Constraint and index names come from the naming convention in `app/db/
 | `ladders.provider_metadata` | `{ provider: str, context_length?: int }` |
 | `models.provider_metadata` | Provider-specific object, validated with `ModelProviderMetadata`; pricing and token limits use dedicated columns |
 | `bilc_devices.model_metadata` | `HELLO.model` from PROTOCOL.md |
+| `bilc_device_models.model_metadata` | That model's `HELLO.models[]` entry |
 | `turns.usage` | `{ latency_ms: int, first_token_ms: int, prompt_tokens?: int, completion_tokens?: int, finish_reason?: str }` |
 | `matches.judge_metadata` | `{ model: str, attempts: int, raw_output: str, usage: <turns.usage shape> }` |
 

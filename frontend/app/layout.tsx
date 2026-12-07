@@ -34,7 +34,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${barlowCondensed.variable} dark h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col bg-canvas text-ink">
+      {/* Browser extensions (e.g. ColorZilla's cz-shortcut-listen) add attributes to <body> before React
+          loads. This only ignores <body>'s own attributes; mismatches inside it still warn. */}
+      <body className="flex min-h-full flex-col bg-canvas text-ink" suppressHydrationWarning>
         <SessionProvider>
           <FriendRequestsProvider>
             <QueueProvider>

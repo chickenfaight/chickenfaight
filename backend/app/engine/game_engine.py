@@ -89,6 +89,7 @@ class GameEngine:
         devices: dict[UUID, UUID] | None = None,
         bilc=None,
         endpoints: dict[UUID, UUID] | None = None,
+        device_models: dict[UUID, str] | None = None,
     ):
         self.players = players
         self.match_id = match_id
@@ -96,6 +97,8 @@ class GameEngine:
         # BYOM: each player's BILC device (dict[user_id, device_id]) and the registry that reaches it
         # (`BilcConnections`). Their turns go to their own device instead of a cloud model.
         self.devices: dict[UUID, UUID] = devices or {}
+        # Which of a device's offered models plays, by local name; absent means the device's default.
+        self.device_models: dict[UUID, str] = device_models or {}
         self.bilc = bilc
         # BYOK: each player's saved endpoint (dict[user_id, endpoint_id]), loaded with its key decrypted
         # when the match starts (None if it was deleted). A BYOM match can mix devices and endpoints.
@@ -409,6 +412,11 @@ class GameEngine:
             return config.model if config else None
         if player not in self.devices:
             return self.model_display_name
+        return self.device_model_name(player)
+
+    def device_model_name(self, player: UUID) -> str | None:
+        if player in self.device_models:
+            return self.device_models[player]
         hello = self.bilc.hello(self.devices[player])
         return hello.model.name if hello else None
 
@@ -418,8 +426,8 @@ class GameEngine:
             config = self.endpoint_configs.get(player)
             return f"Your model: {config.name}" if config else "Your own model"
         if player in self.devices:
-            hello = self.bilc.hello(self.devices[player])
-            return f"Your model: {hello.model.name}" if hello else "Your own model"
+            name = self.device_model_name(player)
+            return f"Your model: {name}" if name else "Your own model"
         return self.model_display_name
 
     async def send_setup_state(self, player: UUID, socket: WebSocket, kind: str = "MATCH_STATE") -> None:

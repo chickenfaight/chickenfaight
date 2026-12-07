@@ -4,14 +4,14 @@ from uuid import UUID
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.bilc import BilcDevice, BilcPairingCode, BilcSpentRefreshToken
+from app.models.bilc import BilcDevice, BilcDeviceModel, BilcPairingCode, BilcSpentRefreshToken
 
 
 class BilcRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    def add(self, row: BilcDevice | BilcPairingCode | BilcSpentRefreshToken) -> None:
+    def add(self, row: BilcDevice | BilcDeviceModel | BilcPairingCode | BilcSpentRefreshToken) -> None:
         self.session.add(row)
 
     async def get(self, device_id: UUID) -> BilcDevice | None:
@@ -43,6 +43,19 @@ class BilcRepository:
             .order_by(BilcDevice.created_at.desc(), BilcDevice.id)
         )
         return list(await self.session.scalars(statement))
+
+    async def list_models(
+        self, device_ids: list[UUID], *, offered_only: bool = True, include_hidden: bool = False,
+    ) -> list[BilcDeviceModel]:
+        statement = select(BilcDeviceModel).where(BilcDeviceModel.device_id.in_(device_ids))
+        if offered_only:
+            statement = statement.where(BilcDeviceModel.offered.is_(True))
+        if not include_hidden:
+            statement = statement.where(BilcDeviceModel.hidden.is_(False))
+        return list(await self.session.scalars(statement.order_by(BilcDeviceModel.created_at, BilcDeviceModel.local_name)))
+
+    async def get_model(self, model_id: UUID) -> BilcDeviceModel | None:
+        return await self.session.get(BilcDeviceModel, model_id)
 
     async def use_pairing_code(self, code_hash: str, now: datetime) -> UUID | None:
         """Mark an unused, unexpired code used and return its user. One statement, so a code works once."""

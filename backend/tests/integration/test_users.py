@@ -248,6 +248,7 @@ async def test_profile_by_tag(client, log_in, make_user, db_session):
         "score_averages": None,
         "title": None,
         "frame": None,
+        "models": [],
     }
     assert "secret@example.com" not in response.text
 

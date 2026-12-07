@@ -23,8 +23,26 @@ type Model struct {
 
 type Config struct {
 	ServerURL string `json:"server_url"`
-	Model     Model  `json:"model"`
-	BilcID    string `json:"bilc_id,omitempty"`
+	// The default model; Models are more models offered from the same server.
+	Model  Model    `json:"model"`
+	Models []string `json:"models,omitempty"`
+	BilcID string   `json:"bilc_id,omitempty"`
+}
+
+// MaxModels is the most models one device offers (PROTOCOL.md, HELLO.models).
+const MaxModels = 16
+
+// Offered is every model name this device plays with, default first, each once.
+func (c Config) Offered() []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, name := range append([]string{c.Model.Name}, c.Models...) {
+		if name != "" && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // DirEnv overrides the config directory, on every OS, so one machine can run

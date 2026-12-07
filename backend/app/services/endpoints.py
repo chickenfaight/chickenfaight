@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.inference.endpoint_client import CheckResult, EndpointConfig, check_endpoint, is_public_address
 from app.models import ModelEndpoint, User
+from app.schemas.bilc import apply_chicken
 from app.schemas.schemas import EndpointCreate, EndpointUpdate
 from app.services import endpoint_secrets
 from app.services.exceptions import (
@@ -149,8 +150,11 @@ class EndpointService:
                 if not endpoint_secrets.available():
                     raise ByokUnavailableError()
                 endpoint.api_key_encrypted = endpoint_secrets.encrypt(key, endpoint_id=endpoint.id, user_id=user.id)
-        # A changed endpoint hasn't been checked yet.
-        endpoint.last_tested_at = endpoint.last_test_ok = None
+        if body.chicken is not None:
+            apply_chicken(endpoint, body.chicken)
+        # A changed endpoint hasn't been checked yet; a new chicken changes nothing it calls.
+        if fields - {"chicken"}:
+            endpoint.last_tested_at = endpoint.last_test_ok = None
         await self.session.commit()
         await self.session.refresh(endpoint)
         return endpoint

@@ -303,3 +303,43 @@ func TestMalformedMatchMessages(t *testing.T) {
 		t.Fatal("non-match message reported as handled")
 	}
 }
+
+func TestMatchAssignPicksAnOfferedModel(t *testing.T) {
+	fallback, small := &fakeModel{deltas: []string{"default"}}, &fakeModel{deltas: []string{"small"}}
+	h := &Handler{Model: fallback, DefaultName: "llama3.2:3b", Models: map[string]model.Model{"qwen3:1.7b": small}}
+	w := newWire()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); h.Wait() })
+
+	h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: "m1", Side: "pro", Model: "qwen3:1.7b"}), w.send)
+	h.Handle(ctx, turnRequest("t1", "m1", time.Minute), w.send)
+	h.Wait()
+	if len(small.got) != 1 || len(fallback.got) != 0 {
+		t.Fatalf("small got %d turns, default got %d", len(small.got), len(fallback.got))
+	}
+
+	// Naming the default, or no model, plays the default.
+	h.Handle(ctx, envelope(protocol.TypeMatchEnd, protocol.MatchEnd{MatchID: "m1", Status: "completed"}), w.send)
+	h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: "m2", Side: "con", Model: "llama3.2:3b"}), w.send)
+	h.Handle(ctx, turnRequest("t2", "m2", time.Minute), w.send)
+	h.Wait()
+	if len(fallback.got) != 1 {
+		t.Fatalf("default got %d turns", len(fallback.got))
+	}
+}
+
+func TestAModelThatIsNotOfferedNeverPlays(t *testing.T) {
+	fallback := &fakeModel{deltas: []string{"default"}}
+	h := &Handler{Model: fallback, DefaultName: "llama3.2:3b"}
+	w := newWire()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); h.Wait() })
+	h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: "m1", Side: "pro", Model: "../../etc/passwd"}), w.send)
+	h.Handle(ctx, turnRequest("t1", "m1", time.Minute), w.send)
+	if code := errorCode(t, w.waitFor(t, protocol.TypeError)).Code; code != protocol.CodeModelUnavailable {
+		t.Fatalf("code = %q", code)
+	}
+	if len(fallback.got) != 0 {
+		t.Fatal("the default played instead")
+	}
+}

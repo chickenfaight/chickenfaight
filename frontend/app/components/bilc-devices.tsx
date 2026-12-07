@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { parseBilcDevices, parsePairingCode, SIZE_CLASS_LABELS, type BilcDevice, type PairingCode } from "../lib/protocol";
+import { parseBilcDevices, parsePairingCode, SIZE_CLASS_LABELS, type BilcDevice, type BilcModel, type PairingCode } from "../lib/protocol";
+import AppDownload from "./app-download";
 import Button, { linkClass } from "./button";
+import Chicken from "./chicken";
+import ChickenEditor, { type ChickenSave } from "./chicken-editor";
 import EmptyState from "./empty-state";
 import ErrorState from "./error-state";
 import Skeleton from "./skeleton";
@@ -78,7 +81,9 @@ function PairPanel({ code, error, creating, onCreate }: { code: PairingCode | nu
   return <section aria-labelledby="pair-title" className="panel p-panel">
     <h2 id="pair-title" className="text-sm font-bold">Pair a device</h2>
     <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-muted">BILC connects a model running on your computer to the BYOM arena.</p>
-    <ol className="mt-6 grid gap-6 text-sm">
+    <div className="mt-4"><AppDownload /></div>
+    <p className="mt-6 max-w-2xl text-sm font-semibold text-ink-muted">Or use a terminal:</p>
+    <ol className="mt-4 grid gap-6 text-sm">
       <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-4"><span className="stat text-3xl text-accent-ink">1</span><div><p className="mb-2 text-ink-muted">Install <a href="https://ollama.com" target="_blank" rel="noreferrer" className={linkClass}>Ollama</a> and get a model:</p><CommandBlock command={`ollama pull ${MODEL}`} /></div></li>
       <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-4"><span className="stat text-3xl text-accent-ink">2</span><div><p className="mb-2 text-ink-muted">Install or update BILC (Linux and macOS). Skip this if you run it from source.</p><CommandBlock command={INSTALL} /></div></li>
       <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-4"><span className="stat text-3xl text-accent-ink">3</span><div>
@@ -102,20 +107,42 @@ function PairPanel({ code, error, creating, onCreate }: { code: PairingCode | nu
   </section>;
 }
 
-function DeviceRow({ device, onRevoke }: { device: BilcDevice; onRevoke: (id: string) => Promise<void> }) {
+function ModelRow({ model, onEdit, onHide }: { model: BilcModel; onEdit: () => void; onHide: (hidden: boolean) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const toggle = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await onHide(!model.hidden); } finally { setBusy(false); }
+  };
+  return <li className={`flex items-center gap-3 py-1.5 ${model.hidden ? "opacity-60" : ""}`}>
+    <Chicken chicken={model.chicken} size={36} still={model.hidden} />
+    <div className="min-w-0 flex-1">
+      <p className="wrap-anywhere text-sm font-semibold">{model.name}{model.hidden && <span className="ml-2 text-xs font-normal text-ink-faint">Removed</span>}</p>
+      <p className="wrap-anywhere font-mono text-xs text-ink-muted">{model.local_name} <span className="font-sans text-ink-faint">({SIZE_CLASS_LABELS[model.size_class]})</span></p>
+    </div>
+    {!model.hidden && <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={onEdit}>Customize</Button>}
+    <Button size="sm" variant="ghost" aria-disabled={busy} onClick={() => void toggle()}>{model.hidden ? "Restore" : "Remove"}</Button>
+  </li>;
+}
+
+function DeviceRow({ device, onRevoke, onEdit, onHide }: { device: BilcDevice; onRevoke: (id: string) => Promise<void>; onEdit: (model: BilcModel) => void; onHide: (model: BilcModel, hidden: boolean) => Promise<void> }) {
   const [confirming, setConfirming] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const status = STATUS[device.status];
   return <li className="flex min-w-0 flex-wrap items-center justify-between gap-4 border-b border-line py-4 last:border-0">
     <div className="flex min-w-0 flex-1 basis-72 items-start gap-3">
-      <span className={`stat w-24 shrink-0 rounded-control border py-1 text-center text-sm uppercase ${status.tone}`}>{status.label}</span>
-      <div className="min-w-0">
-        <p className="wrap-anywhere text-sm font-semibold">{device.name}</p>
-        <p className="mt-1 wrap-anywhere text-xs text-ink-muted">{device.model_name ?? "no model reported yet"}{device.size_class && ` (${SIZE_CLASS_LABELS[device.size_class]})`}</p>
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-2">
+          <span className="wrap-anywhere text-sm font-semibold">{device.name}</span>
+          <span className={`stat rounded-control border px-2 py-0.5 text-xs uppercase ${status.tone}`}>{status.label}</span>
+        </p>
         <p className="mt-1 wrap-anywhere text-xs text-ink-faint">
           {device.platform} · BILC {device.client_version}
           {device.last_seen_at && ` · last seen ${new Date(device.last_seen_at).toLocaleString()}`}
         </p>
+        {device.models.length > 0
+          ? <ul aria-label={`Models on ${device.name}`} className="mt-2">{device.models.map(model => <ModelRow key={model.id} model={model} onEdit={() => onEdit(model)} onHide={hidden => onHide(model, hidden)} />)}</ul>
+          : <p className="mt-1 text-xs text-ink-muted">No models reported yet. Start it with <span className="font-mono">bilc run</span>.</p>}
       </div>
     </div>
     {confirming
@@ -134,6 +161,7 @@ export default function BilcDevices() {
   const [codeError, setCodeError] = useState("");
   const [creating, setCreating] = useState(false);
   const [revokeError, setRevokeError] = useState("");
+  const [editing, setEditing] = useState<BilcModel | null>(null);
   // Aborted on unmount. Created in the effect, not once per component: dev Strict Mode runs the
   // cleanup and the effect again right after mounting, which would leave an already-aborted one.
   const mounted = useRef<AbortController | null>(null);
@@ -179,6 +207,24 @@ export default function BilcDevices() {
     }
   }
 
+  async function saveLook({ name, chicken }: ChickenSave) {
+    if (editing === null) return;
+    await api(`/v1/bilc/models/${encodeURIComponent(editing.id)}`, signal(), "PATCH", { name, chicken });
+    await load();
+  }
+
+  // Removing a model hides it from the profile and Play; it stays listed here to restore.
+  async function hide(model: BilcModel, hidden: boolean) {
+    const current = signal();
+    setRevokeError("");
+    try {
+      await api(`/v1/bilc/models/${encodeURIComponent(model.id)}`, current, "PATCH", { hidden });
+      await load();
+    } catch {
+      if (!current.aborted) setRevokeError(hidden ? "Couldn’t remove that model. Try again." : "Couldn’t restore that model. Try again.");
+    }
+  }
+
   async function revoke(id: string) {
     const current = signal();
     setRevokeError("");
@@ -191,6 +237,8 @@ export default function BilcDevices() {
   }
 
   return <div className="grid gap-stack">
+    {editing && <ChickenEditor title="Customize model" name={editing.name === editing.local_name ? "" : editing.name}
+      defaultName={editing.local_name} chicken={editing.chicken} onSave={saveLook} onClose={() => setEditing(null)} />}
     <PairPanel code={code} error={codeError} creating={creating} onCreate={createCode} />
     <section aria-labelledby="devices-title" className="panel p-panel">
       <div className="flex items-center justify-between">
@@ -204,8 +252,8 @@ export default function BilcDevices() {
           ? (listError ? <ErrorState message={listError} onRetry={() => void load()} /> : <EmptyState title="No devices yet.">Pair one above, and it shows up here.</EmptyState>)
           : <>
               {listError && <ErrorState compact message={listError} onRetry={() => void load()} />}
-              <ul>{devices.map((device) => <DeviceRow key={device.id} device={device} onRevoke={revoke} />)}</ul>
-              <p className="mt-3 text-xs text-ink-faint">Revoking disconnects the device and stops it from connecting again. Only you can see this list.</p>
+              <ul>{devices.map((device) => <DeviceRow key={device.id} device={device} onRevoke={revoke} onEdit={setEditing} onHide={hide} />)}</ul>
+              <p className="mt-3 text-xs text-ink-faint">Revoking disconnects the device and stops it from connecting again. Your models’ names and chickens show on your profile; removing one takes it off your profile and Play until you restore it. Offer more models on one device with <span className="font-mono">bilc model add --model &lt;name&gt;</span> or the BILC app.</p>
             </>}
     </section>
   </div>;

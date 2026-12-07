@@ -48,6 +48,8 @@ type Hello struct {
 	ClientVersion   string     `json:"client_version"`
 	Platform        string     `json:"platform"`
 	Model           HelloModel `json:"model"`
+	// Every model this device offers, default (Model) first.
+	Models []HelloModel `json:"models,omitempty"`
 }
 
 type HelloAck struct {
@@ -69,6 +71,8 @@ type MatchAssign struct {
 	MatchID string `json:"match_id"`
 	Side    string `json:"side"`
 	Topic   string `json:"topic"`
+	// Which offered model plays; empty means the default.
+	Model string `json:"model,omitempty"`
 }
 
 type Message struct {

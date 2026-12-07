@@ -24,6 +24,9 @@ from .topic import AdminTopic, AdminTopicsPage, TopicUpload, TopicUploadResult
 from .match import MatchHistoryPage, MatchRead, MatchSummary, ParticipantRead, TurnRead
 from .bilc import (
     BilcDeviceRead,
+    BilcModelRead,
+    BilcModelUpdate,
+    Chicken,
     BilcRegister,
     BilcRegistered,
     BilcRelease,
@@ -35,6 +38,9 @@ from .bilc import (
 )
 
 __all__ = [
+    "BilcModelRead",
+    "BilcModelUpdate",
+    "Chicken",
     "ArenaStats",
     "FriendshipStatus",
     "FriendsPage",

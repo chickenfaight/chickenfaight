@@ -28,17 +28,24 @@ type Warmer interface {
 // never retries a failed turn: the server decides what a failure means.
 type Handler struct {
 	Model model.Model
-	Log   io.Writer // nil discards progress messages
+	// More offered models by name, for a MATCH_ASSIGN that names one; the
+	// default Model plays when it names none (or names the default).
+	Models map[string]model.Model
+	// The default model's name, so a MATCH_ASSIGN naming it finds it.
+	DefaultName string
+	Log         io.Writer // nil discards progress messages
 
 	mu      sync.Mutex
-	matchID string // the assigned match, or ""
-	turn    *turn  // the turn in progress, or nil
+	matchID string      // the assigned match, or ""
+	playing model.Model // this match's model; nil if it named one not offered
+	turn    *turn       // the turn in progress, or nil
 	workers sync.WaitGroup
 }
 
 type turn struct {
 	id     string
 	cancel context.CancelFunc
+	model  model.Model
 }
 
 // Handle processes one frame and reports whether it was a match message.
@@ -105,8 +112,18 @@ func (h *Handler) assign(ctx context.Context, assign protocol.MatchAssign, send 
 		return // re-sent after a reconnect
 	}
 	h.matchID = assign.MatchID
-	h.logf("Match started: your model argues %s.\n", assign.Side)
-	if warmer, ok := h.Model.(Warmer); ok {
+	h.playing = h.choose(assign.Model)
+	if h.playing == nil {
+		// Only offered models play: the server can't pick anything else on this machine.
+		h.logf("Match started, but it asked for %q, which this device doesn't offer.\n", assign.Model)
+		return
+	}
+	if assign.Model != "" {
+		h.logf("Match started: %s argues %s.\n", assign.Model, assign.Side)
+	} else {
+		h.logf("Match started: your model argues %s.\n", assign.Side)
+	}
+	if warmer, ok := h.playing.(Warmer); ok {
 		// Load the model while the players write their prompts.
 		h.workers.Go(func() {
 			warmCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -125,6 +142,11 @@ func (h *Handler) startTurn(ctx context.Context, request protocol.TurnRequest, s
 	if h.matchID == "" {
 		// Restarted mid-match before the server re-sent MATCH_ASSIGN.
 		h.matchID = request.MatchID
+		h.playing = h.Model
+	}
+	if h.playing == nil {
+		fail(protocol.CodeModelUnavailable, "That model isn't offered by this device")
+		return
 	}
 	if request.MatchID != h.matchID {
 		fail(protocol.CodeBusy, "Already playing another match")
@@ -140,7 +162,7 @@ func (h *Handler) startTurn(ctx context.Context, request protocol.TurnRequest, s
 		return
 	}
 	turnCtx, cancel := context.WithDeadline(ctx, deadline)
-	current := &turn{id: request.TurnID, cancel: cancel}
+	current := &turn{id: request.TurnID, cancel: cancel, model: h.playing}
 	h.turn = current
 	messages := make([]model.Message, len(request.Messages))
 	for i, m := range request.Messages {
@@ -148,13 +170,13 @@ func (h *Handler) startTurn(ctx context.Context, request protocol.TurnRequest, s
 	}
 	h.workers.Go(func() {
 		defer h.endTurn(current)
-		h.play(turnCtx, ctx, request.TurnID, model.TurnRequest{Messages: messages, MaxTokens: request.MaxTokens}, send)
+		h.play(turnCtx, ctx, current.model, request.TurnID, model.TurnRequest{Messages: messages, MaxTokens: request.MaxTokens}, send)
 	})
 }
 
 // play streams one turn. Once the turn is cancelled (match over, connection
 // lost), nothing more is sent for it; a passed deadline is MODEL_TIMEOUT.
-func (h *Handler) play(turnCtx, connCtx context.Context, turnID string, request model.TurnRequest, send Send) {
+func (h *Handler) play(turnCtx, connCtx context.Context, local model.Model, turnID string, request model.TurnRequest, send Send) {
 	fail := func(err error) {
 		if turnCtx.Err() != nil && !errors.Is(turnCtx.Err(), context.DeadlineExceeded) || connCtx.Err() != nil {
 			return // cancelled on purpose
@@ -169,7 +191,7 @@ func (h *Handler) play(turnCtx, connCtx context.Context, turnID string, request 
 		h.logf("Turn failed: %s.\n", code)
 		send(protocol.TypeError, protocol.Error{Code: code, Message: "Local model turn failed", TurnID: turnID})
 	}
-	chunks, err := h.Model.Stream(turnCtx, request)
+	chunks, err := local.Stream(turnCtx, request)
 	if err != nil {
 		fail(err)
 		return
@@ -207,7 +229,16 @@ func (h *Handler) finish(matchID string) bool {
 	}
 	h.stopTurn()
 	h.matchID = ""
+	h.playing = nil
 	return true
+}
+
+// choose is the offered model named name ("" for the default), or nil.
+func (h *Handler) choose(name string) model.Model {
+	if name == "" || name == h.DefaultName {
+		return h.Model
+	}
+	return h.Models[name]
 }
 
 // stopTurn cancels the turn in progress; h.mu must be held.

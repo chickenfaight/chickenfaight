@@ -13,14 +13,19 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.bilc import BilcIdentity, issue_access_token
-from app.models.bilc import BilcDevice, BilcPairingCode, BilcSpentRefreshToken
+from app.models.bilc import BilcDevice, BilcDeviceModel, BilcPairingCode, BilcSpentRefreshToken
 from app.models.user import User
 from app.repositories.bilc import BilcRepository
-from app.schemas import BilcDeviceRead, BilcRegister, BilcRegistered, BilcTokens, Hello, PairingCodeRead
+from app.schemas import (
+    BilcDeviceRead, BilcModelRead, BilcModelUpdate, BilcRegister, BilcRegistered, BilcTokens,
+    Chicken, Hello, PairingCodeRead,
+)
+from app.schemas.bilc import apply_chicken
 from app.services.auth_session import hash_token
 from app.services.bilc_rules import size_class
 from app.services.exceptions import (
     BilcDeviceNotFoundError,
+    BilcModelNotFoundError,
     PairingCodeInvalidError,
     TokenInvalidError,
     TokenReusedError,
@@ -120,27 +125,52 @@ class BilcService:
         self,
         user: User,
         status: Callable[[UUID], str],
-        live_size_class: Callable[[UUID], str | None],
+        live_hello: Callable[[UUID], Hello | None],
     ) -> list[BilcDeviceRead]:
-        """The caller's devices, with each one's live offline/idle/busy state, and its size class
-        from its current connection if it has one, else from what it last reported."""
+        """The caller's devices, with each one's live offline/idle/busy state and offered models. Size
+        classes come from the current connection if there is one, else from what was last reported."""
         devices = await self.devices.list_active(user.id)
+        models = await self.devices.list_models([device.id for device in devices], include_hidden=True)
         await self.session.commit()
-        return [
-            BilcDeviceRead(
+        reads = []
+        for device in devices:
+            hello = live_hello(device.id)
+            default = hello.model.name if hello else (device.model_metadata or {}).get("name")
+            own = sorted((m for m in models if m.device_id == device.id), key=lambda m: m.local_name != default)
+            reads.append(BilcDeviceRead(
                 id=device.id,
                 name=device.name,
                 platform=device.platform,
                 client_version=device.client_version,
                 model_name=(device.model_metadata or {}).get("name"),
-                size_class=live_size_class(device.id) or (size_class(device.model_metadata) if device.model_metadata else None),
+                models=[model_read(m, hello) for m in own],
+                size_class=(size_class(hello.model.model_dump()) if hello
+                            else size_class(device.model_metadata) if device.model_metadata else None),
                 online=status(device.id) != "offline",
                 status=status(device.id),
                 last_seen_at=device.last_seen_at,
                 created_at=device.created_at,
-            )
-            for device in devices
-        ]
+            ))
+        return reads
+
+    async def get_owned_model(self, user: User, model_id: UUID) -> tuple[BilcDevice, BilcDeviceModel]:
+        """One of the caller's device models, with its unrevoked device; anyone else's looks missing."""
+        model = await self.devices.get_model(model_id)
+        device = await self.devices.get(model.device_id) if model is not None else None
+        if model is None or device is None or device.user_id != user.id or device.revoked_at is not None:
+            raise BilcModelNotFoundError()
+        return device, model
+
+    async def update_model(self, user: User, model_id: UUID, body: BilcModelUpdate, live_hello: Callable[[UUID], Hello | None]) -> BilcModelRead:
+        device, model = await self.get_owned_model(user, model_id)
+        if "name" in body.model_fields_set:
+            model.display_name = body.name
+        if body.chicken is not None:
+            apply_chicken(model, body.chicken)
+        if body.hidden is not None:
+            model.hidden = body.hidden
+        await self.session.commit()
+        return model_read(model, live_hello(device.id))
 
     async def get_owned(self, user: User, device_id: UUID) -> BilcDevice:
         """The caller's unrevoked device; anyone else's looks missing."""
@@ -174,4 +204,21 @@ class BilcService:
             device.platform = hello.platform
             device.model_metadata = hello.model.model_dump()
             device.last_seen_at = datetime.now(timezone.utc)
+            offered = {model.name: model.model_dump() for model in hello.offered()}
+            for row in await self.devices.list_models([device.id], offered_only=False, include_hidden=True):
+                row.offered = row.local_name in offered
+                if row.offered:
+                    row.model_metadata = offered.pop(row.local_name)
+            for name, metadata in offered.items():
+                self.devices.add(BilcDeviceModel(device_id=device.id, local_name=name, model_metadata=metadata))
         return True
+
+
+def model_read(model: BilcDeviceModel, hello: Hello | None) -> BilcModelRead:
+    live = hello.offered_model(model.local_name) if hello else None
+    return BilcModelRead(
+        id=model.id, name=model.display_name or model.local_name, local_name=model.local_name,
+        chicken=Chicken.of(model),
+        size_class=size_class(live.model_dump() if live else model.model_metadata),
+        hidden=model.hidden,
+    )
