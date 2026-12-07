@@ -155,27 +155,25 @@ that `frontend/package.json`, `backend/pyproject.toml`, and the backend entry in
 `backend/uv.lock` agree; release CI also requires an exact match with the tag.
 Separate `frontend/v*` and `backend/v*` tags do not trigger an app release.
 
-1. On a release-preparation branch, set both packages to the intended version
-   (example from the repository root; for the first release these are already
-   `0.1.0`):
+The release script uses Git, Python 3.11+, and, for app bumps, `uv` and `npm`.
+Run it from a clean local `main` that matches GitHub's `origin/main`.
+
+1. Prepare a bump with `major`, `minor`, or `patch`:
 
    ```bash
-   (cd backend && uv version 0.1.0 --no-sync)
-   (cd frontend && npm version 0.1.0 --no-git-tag-version --allow-same-version)
-   python3 .github/scripts/check-app-version.py --tag app/v0.1.0
+   python3 .github/scripts/release.py app minor
    ```
 
-   Commit `frontend/package.json`, `backend/pyproject.toml`, and `backend/uv.lock`
-   together. Use a new version for each later release. Merge the PR after all
-   required checks, including **Browser tests**, pass.
-2. Tag the reviewed commit on `main`, then push that tag:
+   The script bumps the shared version, verifies the three version files, and
+   pushes a `release/app-vX.Y.Z` branch. Open and merge a PR after all required
+   checks, including **Browser tests**, pass. If the branch push fails after the
+   commit succeeds, retry the branch push directly.
+2. Publish the version already on reviewed `main`:
 
    ```bash
    git switch main
    git pull --ff-only origin main
-   python3 .github/scripts/check-app-version.py --tag app/v0.1.0
-   git tag -a app/v0.1.0 -m "App 0.1.0"
-   git push origin app/v0.1.0
+   python3 .github/scripts/release.py app publish
    ```
 
 3. The **App release** workflow (`.github/workflows/build.yml`) reruns all CI
@@ -291,9 +289,12 @@ HTTPS base URL before release; otherwise binaries default to localhost. From a
 reviewed commit on `main` that passed CI:
 
 ```bash
-git tag bilc/v0.1.0
-git push origin bilc/v0.1.0
+python3 .github/scripts/release.py bilc minor
 ```
+
+Use `major`, `minor`, or `patch` to bump the highest stable BILC tag on
+`origin`. With no BILC tags, the script starts from `0.0.0`, so a first minor
+bump publishes `bilc/v0.1.0`.
 
 The BILC release workflow tests and publishes OS/architecture archives and
 `checksums.txt` through GitHub Releases. Confirm the installer and backend
