@@ -113,7 +113,7 @@ class GameEngine:
 
         self.connections: dict[UUID, WebSocket] = {} # dict[user_id, WebSocket]
         self.model_clients: dict[UUID, ModelClient] = {}
-        self.judge_clients: OpenAIModelClient = OpenAIModelClient(model=settings.inference_judge_model, judge_prompt=game_type.judge_prompt)
+        self.judge_clients: OpenAIModelClient = OpenAIModelClient(model=settings.inference_judge_model, game_type=self.game_type)
 
         self.prompts: dict[UUID, str] = {}
         self.prompt_received = {player: asyncio.Event() for player in players}
@@ -216,7 +216,7 @@ class GameEngine:
                 if self.api_model_id is None:
                     raise RuntimeError("Model has not been loaded before play")
                 if self.cloud_client is None:
-                    self.cloud_client = OpenAIModelClient(model=self.api_model_id)
+                    self.cloud_client = OpenAIModelClient(model=self.api_model_id, game_type=self.game_type)
                 self.model_clients[player] = self.cloud_client
 
         prompt_expired = model_failed = False
@@ -364,7 +364,7 @@ class GameEngine:
                 async with SessionFactory() as session:
                     await record_match(session, report)
 
-            self.reported = await result_outbox.pending_results.record(self.report, write)
+            #self.reported = await result_outbox.pending_results.record(self.report, write)
 
     def resign(self, player: UUID) -> None:
         """Forfeit `player`'s side, from `RESIGN` or account deletion. Ignored once a result is

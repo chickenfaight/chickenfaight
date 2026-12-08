@@ -23,13 +23,13 @@ def parse_topics(text: str, source: str | None = None) -> list[ParsedTopic]:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         fields = [field.strip() for field in line.split("|")]
-        if len(fields) != 4 or any(not field or len(field) > 255 for field in fields):
+        if len(fields) != 5 or any(not field or len(field) > 255 for field in fields):
             where = f"{source}:{line_number}:" if source else f"Line {line_number}:"
             raise ValueError(
-                f"{where} expected category | topic | pro position | con position; "
+                f"{where} expected category | game | topic | pro position | con position; "
                 "each field must contain 1–255 characters."
             )
-        topics.append((fields[0], fields[1], fields[2], fields[3]))
+        topics.append((fields[0], fields[1], fields[2], fields[3], fields[4]))
     return topics
 
 
@@ -38,11 +38,12 @@ async def add_topics(session: AsyncSession, topics: list[ParsedTopic], *, is_act
     within `topics`. Returns how many were added. The caller owns the transaction."""
     repository = TopicRepository(session)
     added = 0
-    for category, topic, pro_position, con_position in dict.fromkeys(topics):
+    for category, game, topic, pro_position, con_position in dict.fromkeys(topics):
         if await repository.get_by_content(topic, pro_position, con_position, category):
             continue
         repository.add(Topic(
             category=category,
+            game=game,
             topic=topic,
             pro_position=pro_position,
             con_position=con_position,

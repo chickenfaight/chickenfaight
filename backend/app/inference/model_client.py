@@ -7,6 +7,7 @@ from uuid import UUID
 from openai import AsyncOpenAI
 
 from app.config import settings
+from app.engine.game_types import *
 from app.models import Topic
 from app.schemas.schemas import Verdict
 
@@ -34,13 +35,15 @@ class ModelClient(ABC):
 
 
 class OpenAIModelClient(ModelClient):
-    def __init__(self, model: str, judge_prompt: str):
+    def __init__(self, model: str, game_type: BaseGameType):
         self.model = model
         self.client = AsyncOpenAI(
             base_url=settings.inference_base_url,
             api_key=settings.inference_api_key,
         )
-        self.judge_prompt = judge_prompt
+        self.game_type = game_type
+        self.judge_prompt = self.game_type.judge_prompt
+
 
     async def stream(self, messages: list[Message], max_tokens: int = 200) -> AsyncIterator[str]:
         completion = await self.client.chat.completions.create(
@@ -68,6 +71,7 @@ class OpenAIModelClient(ModelClient):
         raise ValueError("Cloud inference stream is incomplete: missing finish_reason")
 
     async def judge(self, topic: Topic, pro: str, con: str) -> Verdict:
+
         completion = await self.client.chat.completions.parse(
             model=self.model,
             messages=[
@@ -77,13 +81,7 @@ class OpenAIModelClient(ModelClient):
                 },
                 {
                     "role": "user",
-                    "content": json.dumps({
-                        "topic": topic.topic,
-                        "pro_position": topic.pro_position,
-                        "con_position": topic.con_position,
-                        "pro": pro,
-                        "con": con,
-                    }, ensure_ascii=False),
+                    "content": self.game_type.format_json(topic, pro, con),
                 },
             ],
             response_format=Verdict,

@@ -39,7 +39,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         allow_reset=settings.app_env == "development",
     )
 
-    await result_outbox.pending_results._io(result_outbox.pending_results._prepare)
+    #await result_outbox.pending_results._io(result_outbox.pending_results._prepare)
 
     bilc_connections = BilcConnections()
     app.state.bilc_connections = bilc_connections
@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with SessionFactory() as session:
             await record_match(session, report)
 
-    recovery = asyncio.create_task(result_outbox.pending_results.run(write_result))
+    #recovery = asyncio.create_task(result_outbox.pending_results.run(write_result))
     task = asyncio.create_task(matchmaker.run())
 
     try:
@@ -65,8 +65,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             try:
                 await matchmaker.close()
             finally:
-                recovery.cancel()
-                await asyncio.gather(recovery, return_exceptions=True)
+                #recovery.cancel()
+                #await asyncio.gather(recovery, return_exceptions=True)
                 await engine.dispose()
 
 

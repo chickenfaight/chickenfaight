@@ -142,4 +142,4 @@ class ResultOutbox:
             await asyncio.sleep(self.RETRY_SECONDS)
 
 
-pending_results = ResultOutbox(settings.match_result_directory)
+#pending_results = ResultOutbox(settings.match_result_directory)

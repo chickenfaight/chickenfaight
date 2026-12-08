@@ -7,6 +7,7 @@ Compared ignoring case, like tag uniqueness. No imports, so schemas can use it w
 
 ADMIN_TAGS: frozenset[str] = frozenset({
     "Jacky720",
+    "dev_1",
     # Admins may add more here.
 })
 
