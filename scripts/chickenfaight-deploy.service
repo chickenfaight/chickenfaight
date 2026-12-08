@@ -1,0 +1,8 @@
+[Unit]
+Description=Deploy the newest published Chicken fAIght app release
+
+[Service]
+Type=oneshot
+Environment=DAHJ_AUTOMATED=1
+ExecStart=/u/scratch2/%u/cs407-deploy/scripts/deploy-dahj.sh
+TimeoutStartSec=30min

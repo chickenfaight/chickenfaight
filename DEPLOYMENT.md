@@ -198,7 +198,7 @@ Run it from a clean local `main` that matches GitHub's `origin/main`.
    Replace the URL with the actual deployment origin. Configure registry pull
    access and deploy the backend by its recorded digest. Deploy both components
    from the same app release using the rollout procedure below; the workflow
-   does not deploy either component or publish a frontend image.
+   does not deploy either component directly or publish a frontend image.
 
 Do not move or reuse a published tag. A failed CI run publishes nothing. If image
 publication succeeds but GitHub Release creation fails, inspect the published
@@ -207,65 +207,91 @@ Keep the previous frontend build, backend digest, and configuration for recovery
 
 ### Purdue Dahj with udocker
 
-Dahj is an [ARM64 instructional host](https://cs.purdue.edu/resources/facilities/lwsnservers.html).
-Use udocker for the released backend image and run Next.js with Node on Dahj.
-Docker Compose requires a Docker Engine endpoint and cannot manage udocker
-containers. Confirm the HTTPS hostname, reverse proxy, service ports, persistent
-storage, and process supervisor with course staff. Confirm PostgreSQL is reachable
-with the required TLS settings, `pg_trgm`, and schema migration permissions.
+Dahj runs ARM64 backend and PostgreSQL containers with udocker, and builds
+Next.js from the matching release tag with Node 24 and the release's pinned
+pnpm. The deployment root is `/u/scratch2/$USER/cs407-deploy`. PostgreSQL and
+the match journal are reused across deployments. A fresh installation creates an
+empty database. Moving from the previous deployment in `/tmp` requires a
+database restore if you need the old accounts or match history.
 
-On Dahj, run `uname -m` and expect `aarch64`. Check your storage quota before
-pulling an image. Create the udocker virtual environment once and activate it in
-each deployment shell. If needed, set `UDOCKER_DIR` to course-provided persistent
-storage before running `udocker install` or pulling images.
+| Directory | Contents |
+|---|---|
+| `scripts/` | Deploy script and systemd unit templates |
+| `config/` | Private `backend.env` and optional `deploy.conf` |
+| `tools/`, `cache/` | Node, udocker, and build caches |
+| `releases/` | Tagged app checkouts and frontend builds |
+| `data/` | PostgreSQL files and credentials, plus the match journal |
+| `logs/`, `run/` | Service logs and deployment state |
 
-```bash
-mkdir -p "$HOME/.venvs"
-python3 -m venv "$HOME/.venvs/udocker"
-source "$HOME/.venvs/udocker/bin/activate"
-python -m pip install udocker
-udocker install
-```
+Scratch is a shared NFS mount. Its retention and backup policy are unverified.
+Keep a copy of your configuration, database backups, and journal off scratch
+if you need to recover them after storage loss.
 
-Set `APP_VERSION` to the published ARM64-capable release version. Use the recorded
-digest to verify the release tag in GHCR and pull that version explicitly. Use a
-new container name per version. The example uses port `18080` and assumes the
-proxy runs on Dahj. Use the port and bind address approved for your deployment.
+#### One-time setup
 
-```bash
-APP_VERSION=0.1.1
-BACKEND_IMAGE="ghcr.io/chickenfaight/backend:$APP_VERSION"
-BACKEND_CONTAINER="chickenfaight-api-$APP_VERSION"
-DEPLOY_DIR="$HOME/chickenfaight-deploy"
-install -d -m 700 "$DEPLOY_DIR" "$DEPLOY_DIR/results"
-
-udocker pull --platform=linux/arm64 "$BACKEND_IMAGE"
-udocker create --name="$BACKEND_CONTAINER" "$BACKEND_IMAGE"
-udocker run "$BACKEND_CONTAINER" /app/.venv/bin/python --version
-```
-
-Create `$DEPLOY_DIR/backend.env` with mode `0600` using the runtime settings
-above. Use literal `KEY=value` entries and a fully expanded `POSTGRES_URL`.
-Stop the previous backend before using the existing journal directory. Run in
-the foreground for the first boot to see migration errors.
+On Dahj, create the deployment directories and copy an ARM64 Node 24
+installation with Corepack to `tools/node/`. You can copy the contents of
+an existing NVM version directory, including its `bin` and `lib` directories.
 
 ```bash
-udocker run --env-file="$DEPLOY_DIR/backend.env" \
-  --volume="$DEPLOY_DIR/results:/srv/chickenfaight-results" \
-  --env=MATCH_RESULT_DIRECTORY=/srv/chickenfaight-results \
-  --workdir=/app "$BACKEND_CONTAINER" \
-  /app/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 18080 --workers 1
+root="/u/scratch2/$USER/cs407-deploy"
+install -d -m 700 "$root" "$root/scripts" "$root/config" "$root/tools/node"
 ```
 
-After migration, initialize topics and ladders as described above. To seed inside
-the container, bind-mount a reviewed copy of `topics.example.txt` from the release
-checkout and reuse `--env-file` and `--workdir=/app`. Run
-`/app/.venv/bin/python -m app.db.seed` with the mounted path. Run `app.db.seed_models` the same way when
-using OpenRouter. Build Next.js from the same release tag with the assigned public
-HTTPS origin. If the proxy is on Dahj, start Next.js with
-`pnpm start --hostname 127.0.0.1 --port 13000`, replacing the example port as
-needed. Check backend health locally and complete the launch checks through the
-assigned HTTPS URL before switching both commands to the approved supervisor.
+Copy [the three deployment files](scripts/) from the repository into
+`$root/scripts/` on Dahj and make `deploy-dahj.sh` executable. Put the backend
+settings in `$root/config/backend.env` with mode `0600`. The script generates
+the PostgreSQL password and connection URL and sets the match journal path.
+The defaults are `http://10.168.32.155:13000` for the frontend,
+`http://10.168.32.155:18080` for the backend, and `127.0.0.1:15432` for PostgreSQL.
+Keep `FRONTEND_URL`, the Google OAuth callback, and cookie settings aligned
+with the actual public origins. Set `BIND_HOST`, `FRONTEND_PORT`, `BACKEND_PORT`,
+`POSTGRES_PORT`, `NEXT_PUBLIC_BACKEND_URL`, or `NODE_BIN` in
+`$root/config/deploy.conf` to override the defaults before building.
+
+#### Deploy or recover manually
+
+```bash
+/u/scratch2/"$USER"/cs407-deploy/scripts/deploy-dahj.sh
+```
+
+The script selects the highest stable, published `app/vX.Y.Z` GitHub Release.
+It installs udocker, pulls the ARM64 images, builds Next.js, starts PostgreSQL,
+applies migrations, and seeds topics, models, and ladders. It launches both app
+services under the systemd user manager and waits for their HTTP checks.
+Rerunning an already healthy release leaves the services running. On a release
+upgrade, the frontend build and image pull happen before the app is stopped
+for migration, seeding, and restart. A failed upgrade can require operator
+attention because the database may have advanced to a newer schema.
+Append `--prepare` to fetch the images and build the frontend without starting
+or stopping services.
+
+Stop any old manually started services using the deployment ports before
+the first run. The API, web, and PostgreSQL service logs are in
+`$root/logs/chickenfaight-*.log`.
+
+#### Automatic release deployment
+
+The user timer checks every five minutes for a published app release. The
+release workflow publishes after CI and the backend image build pass. With
+user lingering enabled, the timer also starts the app after Dahj reboots.
+Check lingering with `loginctl show-user "$USER" -p Linger` and enable it with
+`loginctl enable-linger "$USER"` if needed.
+
+```bash
+root="/u/scratch2/$USER/cs407-deploy"
+install -d "$HOME/.config/systemd/user"
+install -m 644 "$root"/scripts/chickenfaight-deploy.{service,timer} "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now chickenfaight-deploy.timer
+```
+
+| Action | Command on Dahj |
+|---|---|
+| Run the release check now | `systemctl --user start chickenfaight-deploy.service` |
+| Check the timer | `systemctl --user list-timers chickenfaight-deploy.timer` |
+| Check app services | `systemctl --user status chickenfaight-{api,web,postgres}.service` |
+| Read the automatic deployment log | `tail -n 100 /u/scratch2/"$USER"/cs407-deploy/logs/deploy.log` |
 
 ### AWS EC2 with managed PostgreSQL
 

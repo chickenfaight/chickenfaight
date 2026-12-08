@@ -9,3 +9,6 @@
 
 # Impeccable downloaded engine/cache
 .agents/skills/impeccable/scripts/bin/
+
+__pycache__/
+
