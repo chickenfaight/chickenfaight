@@ -11,4 +11,6 @@ Inspect the rendered page at desktop widths and with keyboard navigation. Check 
 
 Use the isolated browser harness for screenshots and automated checks. Never run browser tests alongside backend pytest. Review screenshot changes rather than accepting new baselines solely to make tests pass. Automated accessibility checks supplement keyboard and screen-reader review.
 
+Flag copy and type that read as machine-written: all-caps text (`uppercase`, letter-spaced labels), slogans and clipped fragment triplets ("One prompt. Two sides. One winner.", "Your words. Your strategy. Your AI."), and decorative filler lines. Rewrite them as plain sentence-case sentences that say what the screen does (FRONTEND.md, "Usability").
+
 Report prioritized actionable findings with file/line, user impact, and a concrete fix. Include screenshot artifact paths, checks performed, and untested states. For a review-only request, report findings before changing behavior. For an implementation request, fix issues within scope and verify the affected states.

@@ -47,7 +47,7 @@ function Corner({ player, align, presentation }: { player: FaceOffPlayer; align:
         {!compact && player.league && <span className="sr-only">{TIER_LABEL[player.league]} league</span>}
         {compact ? <p className="mt-0.5 text-xs text-ink-muted">{player.you ? "You" : "Opponent"}{player.elo !== null && <> · {player.elo} Elo</>}</p> :
         <p className={`mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 ${statsAlignment}`}>
-          {player.side && <span className={`stat rounded-control border px-2 py-0.5 text-sm uppercase tracking-wider ${SIDE_TEXT[player.side]} ${SIDE_BORDER[player.side]}`}>{SIDE_LABEL[player.side]}</span>}
+          {player.side && <span className={`stat rounded-control border px-2 py-0.5 text-sm ${SIDE_TEXT[player.side]} ${SIDE_BORDER[player.side]}`}>{SIDE_LABEL[player.side]}</span>}
           {player.elo !== null && (change === null
             ? <span className="text-sm text-ink-muted"><span className="stat text-xl text-ink">{player.elo}</span> Elo</span>
             : <span className="text-sm text-ink-muted">

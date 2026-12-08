@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // DefaultModelURL is local Ollama's OpenAI-compatible endpoint.
@@ -31,6 +32,20 @@ type Config struct {
 
 // MaxModels is the most models one device offers (PROTOCOL.md, HELLO.models).
 const MaxModels = 16
+
+// Remove stops offering a model, making the next one the default if it was; false if it wasn't offered.
+func (c *Config) Remove(name string) bool {
+	offered := c.Offered()
+	if !slices.Contains(offered, name) {
+		return false
+	}
+	rest := slices.DeleteFunc(offered, func(n string) bool { return n == name })
+	c.Model.Name, c.Models = "", nil
+	if len(rest) > 0 {
+		c.Model.Name, c.Models = rest[0], rest[1:]
+	}
+	return true
+}
 
 // Offered is every model name this device plays with, default first, each once.
 func (c Config) Offered() []string {

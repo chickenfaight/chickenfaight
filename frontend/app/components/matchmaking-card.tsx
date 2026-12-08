@@ -12,10 +12,9 @@ import { queueName, showQueueIndicator, useQueue } from "./providers/queue-provi
 import { QueueElapsed, QueueSearchRing } from "./queue-status-indicator";
 
 // `daily` joins today's daily-challenge queue for the chosen model instead of a regular match.
-// A device's choices on Play: each model it offers (except removed ones), or the device itself before
-// it reports any.
+// A device's choices on Play: each model it offers, or the device itself before it reports any.
 function playable(device: BilcDevice) {
-  return device.models.filter(model => !model.hidden);
+  return device.models;
 }
 
 function deviceSources(device: BilcDevice): string[] {
@@ -191,6 +190,6 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       // Firefox restores native disabled state on reload, which can break hydration.
       : <Button variant={queued ? "secondary" : "primary"} size="lg" className="w-full" aria-disabled={buttonDisabled} onClick={() => { if (!buttonDisabled) { if (queued) cancel(); else void joinSelectedArena(); } }}>{queued ? "Cancel queue" : phase === "cancelling" ? "Cancelling…" : phase === "checking" ? "Checking…" : phase === "joining" ? "Joining…" : "Find match"}</Button>}
     {error && <p role="alert" className="mt-3 text-xs leading-relaxed text-danger">{error}</p>}
-    <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your debate is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? (deviceId.startsWith("endpoint:") ? "Your endpoint is ready." : "Your device is ready.") : "Choose a device or endpoint to find a match." : "Write one prompt. Your AI debates. The judge decides."}</p>
+    <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your debate is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? (deviceId.startsWith("endpoint:") ? "Your endpoint is ready." : "Your device is ready.") : "Choose a device or endpoint to find a match." : "You write one prompt, your model argues, and an AI judge picks the winner."}</p>
   </div>;
 }

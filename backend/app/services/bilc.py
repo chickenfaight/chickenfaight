@@ -6,7 +6,7 @@ Pairing codes and refresh tokens are random strings from `secrets`; only their S
 import hmac
 import secrets
 import string
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -130,7 +130,7 @@ class BilcService:
         """The caller's devices, with each one's live offline/idle/busy state and offered models. Size
         classes come from the current connection if there is one, else from what was last reported."""
         devices = await self.devices.list_active(user.id)
-        models = await self.devices.list_models([device.id for device in devices], include_hidden=True)
+        models = await self.devices.list_models([device.id for device in devices])
         await self.session.commit()
         reads = []
         for device in devices:
@@ -167,10 +167,18 @@ class BilcService:
             model.display_name = body.name
         if body.chicken is not None:
             apply_chicken(model, body.chicken)
-        if body.hidden is not None:
-            model.hidden = body.hidden
         await self.session.commit()
         return model_read(model, live_hello(device.id))
+
+    async def remove_model(self, user: User, model_id: UUID, withdraw: Callable[[UUID, str], Awaitable[bool]]) -> None:
+        """Stop the device offering one of its models (PROTOCOL.md, "Chickens"): off every list now,
+        and `withdraw` tells the device if it's connected; otherwise it's told after its next HELLO."""
+        device, model = await self.get_owned_model(user, model_id)
+        model.offered, model.remove_pending = False, True
+        await self.session.commit()
+        if await withdraw(device.id, model.local_name):
+            model.remove_pending = False
+            await self.session.commit()
 
     async def get_owned(self, user: User, device_id: UUID) -> BilcDevice:
         """The caller's unrevoked device; anyone else's looks missing."""
@@ -194,24 +202,30 @@ class BilcService:
         device.refresh_token_expires_at = None
         await self.devices.delete_spent_tokens(device.id)
 
-    async def record_hello(self, identity: BilcIdentity, hello: Hello) -> bool:
-        """Record HELLO only while the device is still active and owned by this identity."""
+    async def record_hello(self, identity: BilcIdentity, hello: Hello) -> list[str] | None:
+        """Record HELLO only while the device is still active and owned by this identity; None if it
+        isn't. Returns the offered models removed on the website meanwhile, for `MODEL_REMOVE`."""
+        removed: list[str] = []
         async with self.session.begin():
             device = await self.devices.get_for_update(identity.device_id)
             if device is None or device.revoked_at is not None or device.user_id != identity.user_id:
-                return False
+                return None
             device.client_version = hello.client_version
             device.platform = hello.platform
             device.model_metadata = hello.model.model_dump()
             device.last_seen_at = datetime.now(timezone.utc)
             offered = {model.name: model.model_dump() for model in hello.offered()}
-            for row in await self.devices.list_models([device.id], offered_only=False, include_hidden=True):
+            for row in await self.devices.list_models([device.id], offered_only=False):
+                if row.remove_pending and row.local_name in offered:
+                    del offered[row.local_name]
+                    removed.append(row.local_name)
+                row.remove_pending = False
                 row.offered = row.local_name in offered
                 if row.offered:
                     row.model_metadata = offered.pop(row.local_name)
             for name, metadata in offered.items():
                 self.devices.add(BilcDeviceModel(device_id=device.id, local_name=name, model_metadata=metadata))
-        return True
+        return removed
 
 
 def model_read(model: BilcDeviceModel, hello: Hello | None) -> BilcModelRead:
@@ -220,5 +234,4 @@ def model_read(model: BilcDeviceModel, hello: Hello | None) -> BilcModelRead:
         id=model.id, name=model.display_name or model.local_name, local_name=model.local_name,
         chicken=Chicken.of(model),
         size_class=size_class(live.model_dump() if live else model.model_metadata),
-        hidden=model.hidden,
     )

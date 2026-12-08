@@ -1,6 +1,7 @@
 // A player's model as a little chicken (PROTOCOL.md, "Chickens"): a color, a body shape, and a hat.
 // Pure SVG with one gentle bob (`chick-bob` in globals.css), which reduced motion stops.
 import type { Chicken as Look } from "../lib/protocol";
+export { robotChicken } from "../lib/protocol";
 
 // Body and wing fills; `ink` is the eyes, light on the dark "night" chicken.
 const COLORS: Record<Look["color"], { body: string; wing: string; ink: string }> = {
@@ -82,34 +83,56 @@ function Hat({ hat, x, top, rx }: { hat: Look["hat"]; x: number; top: number; rx
   }
 }
 
-type Props = { chicken: Look; size?: number; still?: boolean; label?: string; className?: string };
+const METAL = "#A7AFBE";
+const VISOR = "#1C2030";
+const GLOW = "#7CF7E4";
+
+type Props = {
+  chicken: Look; size?: number; still?: boolean; label?: string; className?: string;
+  // A robot (cloud model) rather than a hen; `peck` replays a quick peck each time it changes.
+  robot?: boolean; peck?: number;
+};
 
 // Decorative unless `label` is given; next to a name, leave it unlabeled.
-export default function Chicken({ chicken, size = 48, still = false, label, className = "" }: Props) {
+export default function Chicken({ chicken, size = 48, still = false, label, className = "", robot = false, peck = 0 }: Props) {
   const color = COLORS[chicken.color] ?? COLORS.sunny;
   const { rx, ry } = SHAPES[chicken.shape] ?? SHAPES.round;
   const cx = 32, cy = GROUND - 4 - ry, top = cy - ry;
   const eyeY = cy - ry * 0.3, eyeDx = Math.min(6, rx * 0.36);
   // Combs show unless a hat covers the top of the head.
-  const comb = chicken.hat === "none" || chicken.hat === "flower";
+  const comb = !robot && (chicken.hat === "none" || chicken.hat === "flower");
   return <svg viewBox="0 0 64 64" width={size} height={size} className={`shrink-0 overflow-visible ${className}`}
     role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
     <ellipse cx={cx} cy={GROUND + 1} rx={rx * 0.8} ry={2} fill="black" opacity={0.18} />
-    <g className={still ? undefined : "chick-bob"}>
-      <path d={`M${cx - 5} ${GROUND - 5} v4 m0 0 h-3 m3 0 h3 M${cx + 5} ${GROUND - 5} v4 m0 0 h-3 m3 0 h3`} stroke={ORANGE} strokeWidth={1.8} strokeLinecap="round" fill="none" />
+    <g key={peck} className={peck ? "chick-peck" : undefined}><g className={still ? undefined : "chick-bob"}>
+      <path d={`M${cx - 5} ${GROUND - 5} v4 m0 0 h-3 m3 0 h3 M${cx + 5} ${GROUND - 5} v4 m0 0 h-3 m3 0 h3`} stroke={robot ? METAL : ORANGE} strokeWidth={1.8} strokeLinecap="round" fill="none" />
+      {robot && <g><line x1={cx} y1={top + 1} x2={cx} y2={top - 6} stroke={METAL} strokeWidth={1.6} strokeLinecap="round" /><circle cx={cx} cy={top - 7.5} r={2.4} fill={COMB} /></g>}
       {comb && <g fill={COMB}><circle cx={cx - 3} cy={top + 0.5} r={2.6} /><circle cx={cx} cy={top - 1} r={3} /><circle cx={cx + 3} cy={top + 0.5} r={2.6} /></g>}
       <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill={color.body} />
       <ellipse cx={cx + rx * 0.55} cy={cy + ry * 0.2} rx={rx * 0.34} ry={ry * 0.3} fill={color.wing} transform={`rotate(-18 ${cx + rx * 0.55} ${cy + ry * 0.2})`} />
-      <g className={still ? undefined : "chick-blink"}>
-        <circle cx={cx - eyeDx} cy={eyeY} r={2.1} fill={color.ink} />
-        <circle cx={cx + eyeDx} cy={eyeY} r={2.1} fill={color.ink} />
-        <circle cx={cx - eyeDx + 0.7} cy={eyeY - 0.8} r={0.7} fill="white" />
-        <circle cx={cx + eyeDx + 0.7} cy={eyeY - 0.8} r={0.7} fill="white" />
-      </g>
-      <circle cx={cx - eyeDx - 3.5} cy={eyeY + 4} r={2.2} fill="#FF8FA3" opacity={0.55} />
-      <circle cx={cx + eyeDx + 3.5} cy={eyeY + 4} r={2.2} fill="#FF8FA3" opacity={0.55} />
-      <path d={`M${cx - 2.6} ${eyeY + 2.2} L${cx + 2.6} ${eyeY + 2.2} L${cx} ${eyeY + 5.6} z`} fill={ORANGE} strokeLinejoin="round" />
-      <Hat hat={chicken.hat} x={cx} top={top} rx={rx} />
-    </g>
+      {robot ? <>
+        {/* A visor with two glowing eyes, a belly panel, and rivets. */}
+        <rect x={cx - eyeDx - 4} y={eyeY - 3.4} width={2 * eyeDx + 8} height={6.8} rx={3.4} fill={VISOR} />
+        <g className={still ? undefined : "chick-blink"}>
+          <circle cx={cx - eyeDx} cy={eyeY} r={1.7} fill={GLOW} />
+          <circle cx={cx + eyeDx} cy={eyeY} r={1.7} fill={GLOW} />
+        </g>
+        <rect x={cx - 4.5} y={cy + ry * 0.22} width={9} height={5.5} rx={1.4} fill={color.wing} />
+        <circle cx={cx - rx * 0.62} cy={cy + ry * 0.05} r={1.1} fill={color.wing} />
+        <circle cx={cx - rx * 0.5} cy={cy + ry * 0.5} r={1.1} fill={color.wing} />
+        <path d={`M${cx - 2.6} ${eyeY + 4} L${cx + 2.6} ${eyeY + 4} L${cx} ${eyeY + 7} z`} fill={METAL} strokeLinejoin="round" />
+      </> : <>
+        <g className={still ? undefined : "chick-blink"}>
+          <circle cx={cx - eyeDx} cy={eyeY} r={2.1} fill={color.ink} />
+          <circle cx={cx + eyeDx} cy={eyeY} r={2.1} fill={color.ink} />
+          <circle cx={cx - eyeDx + 0.7} cy={eyeY - 0.8} r={0.7} fill="white" />
+          <circle cx={cx + eyeDx + 0.7} cy={eyeY - 0.8} r={0.7} fill="white" />
+        </g>
+        <circle cx={cx - eyeDx - 3.5} cy={eyeY + 4} r={2.2} fill="#FF8FA3" opacity={0.55} />
+        <circle cx={cx + eyeDx + 3.5} cy={eyeY + 4} r={2.2} fill="#FF8FA3" opacity={0.55} />
+        <path d={`M${cx - 2.6} ${eyeY + 2.2} L${cx + 2.6} ${eyeY + 2.2} L${cx} ${eyeY + 5.6} z`} fill={ORANGE} strokeLinejoin="round" />
+      </>}
+      {!robot && <Hat hat={chicken.hat} x={cx} top={top} rx={rx} />}
+    </g></g>
   </svg>;
 }

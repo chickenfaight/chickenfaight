@@ -24,13 +24,13 @@ export default function ProfileModels({ models, own }: { models: ProfileModel[];
     router.refresh();
   }
 
-  // A device model is hidden (its device still offers it; restore it on Local models); an endpoint is deleted.
+  // A device model stops being offered (its device is told; Add it again in the BILC app); an endpoint is deleted.
   async function remove() {
     if (!removing || removeState === "busy") return;
     setRemoveState("busy");
     try {
-      if (removing.kind === "device") await api(`/v1/bilc/models/${encodeURIComponent(removing.id)}`, undefined, "PATCH", { hidden: true });
-      else await api(`/v1/endpoints/${encodeURIComponent(removing.id)}`, undefined, "DELETE");
+      const path = removing.kind === "device" ? `/v1/bilc/models/${encodeURIComponent(removing.id)}` : `/v1/endpoints/${encodeURIComponent(removing.id)}`;
+      await api(path, undefined, "DELETE");
       setRemoving(null);
       setRemoveState("idle");
       router.refresh();
@@ -63,7 +63,7 @@ export default function ProfileModels({ models, own }: { models: ProfileModel[];
     <Modal open={removing !== null} busy={removeState === "busy"} onClose={() => setRemoving(null)} width="sm"
       title={`Remove ${removing?.name ?? "model"}?`}
       description={removing?.kind === "device"
-        ? "It leaves your profile and Play. Its computer still has it; restore it any time on Local models."
+        ? `${removing.device_name ?? "Its computer"} stops offering it, here and in the BILC app. It stays downloaded; press Add in the BILC app to offer it again.`
         : "This deletes the saved endpoint and its API key. Debates already played keep their results."}>
       {removeState === "error" && <p role="alert" className="mt-3 text-sm text-danger">Couldn’t remove it. Try again.</p>}
       <div className="mt-6 flex justify-end gap-2">

@@ -19,7 +19,7 @@ class FakeClient:
         self.client = type("Http", (), {"close": staticmethod(lambda: _done())})()
         FakeClient.instances.append(self)
 
-    async def stream(self, messages, max_tokens=400):
+    async def stream(self, messages, max_tokens=400, **kwargs):
         self.calls.append((messages, max_tokens))
         for step in FakeClient.script:
             if isinstance(step, BaseException):

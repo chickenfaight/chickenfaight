@@ -28,6 +28,9 @@ from database_safety import require_test_database
 def no_match_delays(monkeypatch):
     monkeypatch.setattr(GameEngine, "RETRY_DELAY", 0)
     monkeypatch.setattr(GameEngine, "MATCH_INTRO_SECONDS", 0)
+    monkeypatch.setattr(GameEngine, "PAUSE_SECONDS", 0)
+    monkeypatch.setattr(GameEngine, "SPEAKER_GAP_SECONDS", 0)
+    monkeypatch.setattr(GameEngine, "TYPE_CHARS_PER_SECOND", 1e9)
 
 
 @pytest.fixture(autouse=True)

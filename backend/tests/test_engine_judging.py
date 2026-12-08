@@ -17,14 +17,14 @@ class EngineJudgingTests(unittest.IsolatedAsyncioTestCase):
         generated = set()
         events = []
 
-        async def generate(player):
+        async def generate(player, phase):
             generated.add(player)
 
         def send(player):
             async def record(message):
                 self.assertEqual(generated, set(players))
                 events.append((player, message))
-                if disconnect and player == players[0]:
+                if disconnect and player == players[0] and message["type"] == "JUDGING":
                     del engine.connections[player]
                     raise RuntimeError("Socket closed")
             return record
@@ -33,7 +33,10 @@ class EngineJudgingTests(unittest.IsolatedAsyncioTestCase):
             engine.connections[player] = SimpleNamespace(send_json=send(player))
 
         async def judge(*args):
-            self.assertEqual(events, [
+            # Both rounds were revealed, then both players were told the judge is deciding.
+            self.assertEqual([message["payload"]["phase"] for player, message in events
+                              if player == players[1] and message["type"] == "ROUND_REVEAL"], ["opening", "rebuttal"])
+            self.assertEqual(events[-2:], [
                 (player, {"type": "JUDGING", "payload": {}})
                 for player in players
             ])
@@ -49,7 +52,7 @@ class EngineJudgingTests(unittest.IsolatedAsyncioTestCase):
             patch("app.engine.game_engine.TopicRepository") as repository,
             patch("app.engine.game_engine.OpenAIModelClient", RecordingClient),
             patch.object(engine, "send_setup_state", new=AsyncMock()),
-            patch.object(engine, "generate_arguments", side_effect=generate),
+            patch.object(engine, "generate_turn", side_effect=generate),
             patch.object(engine, "broadcast_verdict", new=AsyncMock()) as result,
         ):
             arenas.return_value.get_active = AsyncMock(return_value=SimpleNamespace(

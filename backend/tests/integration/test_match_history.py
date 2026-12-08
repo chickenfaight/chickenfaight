@@ -259,7 +259,7 @@ async def test_matches_saved_without_arguments_still_load(client, log_in, db_ses
 
 async def test_truncated_turns_are_marked(client, log_in, db_session, players):
     pro, con = players
-    match_id = await save(db_session, pro, con, truncated=frozenset({"con"}))
+    match_id = await save(db_session, pro, con, truncated=frozenset({"con:opening"}))
     log_in(pro)
     turns = (await client.get(f"{MATCH}{match_id}")).json()["turns"]
     assert {turn["side"]: turn["truncated"] for turn in turns} == {"pro": False, "con": True}

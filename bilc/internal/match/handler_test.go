@@ -343,3 +343,40 @@ func TestAModelThatIsNotOfferedNeverPlays(t *testing.T) {
 		t.Fatal("the default played instead")
 	}
 }
+
+func TestAModelRemovedOnTheWebsiteStopsPlaying(t *testing.T) {
+	fallback, small := &fakeModel{deltas: []string{"default"}}, &fakeModel{deltas: []string{"small"}}
+	var removed []string
+	h := &Handler{Model: fallback, DefaultName: "llama3.2:3b", Models: map[string]model.Model{"qwen3:1.7b": small},
+		OnRemove: func(name string) error { removed = append(removed, name); return nil }}
+	w := newWire()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); h.Wait() })
+
+	h.Handle(ctx, envelope(protocol.TypeModelRemove, protocol.ModelRemove{}), w.send)
+	if code := errorCode(t, w.waitFor(t, protocol.TypeError)).Code; code != protocol.CodeBadMessage {
+		t.Fatalf("code = %q", code)
+	}
+	if !h.Handle(ctx, envelope(protocol.TypeModelRemove, protocol.ModelRemove{Name: "llama3.2:3b"}), w.send) {
+		t.Fatal("MODEL_REMOVE is the handler's")
+	}
+	if len(removed) != 1 || removed[0] != "llama3.2:3b" {
+		t.Fatalf("removed %v from the config", removed)
+	}
+	// Neither by name nor as the default does it play again; the other model still does.
+	for i, name := range []string{"llama3.2:3b", ""} {
+		match, w := fmt.Sprintf("m%d", i), newWire()
+		h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: match, Side: "pro", Model: name}), w.send)
+		h.Handle(ctx, turnRequest("t"+match, match, time.Minute), w.send)
+		if code := errorCode(t, w.waitFor(t, protocol.TypeError)).Code; code != protocol.CodeModelUnavailable {
+			t.Fatalf("code = %q", code)
+		}
+		h.Handle(ctx, envelope(protocol.TypeMatchEnd, protocol.MatchEnd{MatchID: match, Status: "completed"}), w.send)
+	}
+	h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: "m9", Side: "pro", Model: "qwen3:1.7b"}), w.send)
+	h.Handle(ctx, turnRequest("t9", "m9", time.Minute), w.send)
+	h.Wait()
+	if len(fallback.got) != 0 || len(small.got) != 1 {
+		t.Fatalf("default got %d turns, small got %d", len(fallback.got), len(small.got))
+	}
+}

@@ -23,9 +23,12 @@ def encode(report: MatchReport) -> str:
     if not report.rated_surrender:
         del payload['rated_surrender']
     payload['result'] = {key: report.result[key] for key in
-                         ('status', 'winner', 'end_reason', 'reason', 'arguments') if key in report.result}
+                         ('status', 'winner', 'end_reason', 'reason', 'arguments', 'turns') if key in report.result}
     if 'arguments' in report.result:
         payload['result']['arguments'] = {side: report.result['arguments'].get(side, '') for side in ('pro', 'con')}
+    if 'turns' in report.result:
+        payload['result']['turns'] = [{key: turn.get(key) for key in ('side', 'phase', 'content')}
+                                      for turn in report.result['turns']]
     if scorecard := report.scorecard:
         payload['result']['scorecard'] = scorecard.model_dump(mode='json')
     payload['sides'] = {str(key): value for key, value in report.sides.items()}

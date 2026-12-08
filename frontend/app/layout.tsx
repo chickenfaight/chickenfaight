@@ -25,7 +25,7 @@ const barlowCondensed = Barlow_Condensed({
 
 export const metadata: Metadata = {
   title: "Chicken fAIght · The debate arena",
-  description: "Write your prompt. Let your AI do the talking. A competitive AI debate arena.",
+  description: "A debate game: write one prompt, and an AI argues your side against another player's.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

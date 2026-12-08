@@ -5,9 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type Ref } from "react";
 import { eloChangeColor, otherSide, SIDE_LABEL, SIDE_TEXT, signed } from "../lib/matches";
 import { nextTier, TIER_FLOOR, TIER_LABEL, TIER_TEXT, tierRank } from "../lib/leagues";
-import { displayName, TIERS, type ArenaRatingChange, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
+import { displayName, ROUNDS, TIERS, type ArenaRatingChange, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
 import Button, { buttonClass } from "./button";
 import CountUp from "./count-up";
+import DebateThread, { ROUND_TITLE, type ThreadPlayer, type ThreadRound } from "./debate-thread";
 import FaceOff, { type FaceOffPlayer } from "./face-off";
 import JudgeScorecard from "./judge-scorecard";
 import LeagueBadge from "./league-badge";
@@ -27,9 +28,9 @@ const PHASE_LABEL = {
   choosing: "Side selection is open",
   introducing: "Preparing the debate…",
   prompting: "Write your prompt",
-  generating: "Generating your argument…",
-  waiting: "Waiting for your opponent…",
-  judging: "Waiting for the verdict…",
+  writing: "The models are writing…",
+  revealed: "Opening statements",
+  judging: "The judge is deciding…",
   completed: "Debate complete",
 };
 
@@ -41,7 +42,7 @@ function Countdown({ deadline, action }: { deadline: string | null; action: "cho
   }, []);
   const seconds = deadline ? Math.max(0, Math.ceil((Date.parse(deadline) - now) / 1000)) : null;
   if (seconds === null) return null;
-  const urgent = seconds <= (action === "choose" ? 5 : 15);
+  const urgent = seconds <= (action === "submit" ? 15 : 5);
   return <div className="shrink-0 text-right">
     <p className="text-xs font-semibold text-ink-muted">Time to {action}</p>
     <p className={`stat mt-1 text-3xl transition-colors duration-(--duration-slow) sm:text-4xl ${urgent ? "text-accent-ink" : ""}`} role="timer" aria-label={`Time remaining to ${action}`}>
@@ -128,7 +129,6 @@ export default function MatchArena() {
   const [leaveState, setLeaveState] = useState<"idle" | "leaving" | "unconfirmed">("idle");
   const leaving = leaveState === "leaving";
   const [draft, setDraft] = useState("");
-  const [tab, setTab] = useState<"you" | "opponent">("you");
   // The league takeover shows once per result, a moment after the verdict appears.
   const [moment, setMoment] = useState<LeagueMoment | null>(null);
   const chooserTitle = useRef<HTMLHeadingElement>(null);
@@ -169,7 +169,7 @@ export default function MatchArena() {
     if (phase === "choosing") chooserTitle.current?.focus();
     if (phase === "introducing") introTitle.current?.focus();
     if (phase === "prompting" && (previous === "choosing" || previous === "introducing")) assignedSideTitle.current?.focus();
-    if (previous === "prompting") argumentTitle.current?.focus();
+    if (previous === "prompting" || (previous === "revealed" && phase === "writing")) argumentTitle.current?.focus();
   }, [phase, error, disconnected, leaving, confirmLeave]);
 
   function submit(event: FormEvent) {
@@ -191,6 +191,21 @@ export default function MatchArena() {
   }
   const me = player(true);
   const them = player(false);
+  // Each side in the thread: name, chicken (null draws a robot for a cloud model), and a seed for its color.
+  const threadPlayers = Object.fromEntries((["pro", "con"] as const).map(side => {
+    const entry = state.participants.find(participant => participant.side === side);
+    const shown = side === playerSide ? me : side === opponentSide ? them : null;
+    return [side, { side, you: side === (playerSide ?? ownSide), name: shown?.name ?? SIDE_LABEL[side],
+      chicken: entry ? entry.chicken : null, seed: `${entry?.user_id ?? ""}:${side}` } satisfies ThreadPlayer];
+  })) as Record<Side, ThreadPlayer>;
+  const liveRounds: ThreadRound[] = ROUNDS.filter(round => round === "opening" || state.round === "rebuttal")
+    .map(round => ({ round, turns: state.revealed[round], progress: state.progress[round] }));
+  const resultRounds: ThreadRound[] = result ? ROUNDS.flatMap(round => {
+    const turns = result.turns.filter(turn => turn.phase === round);
+    if (!turns.length) return [];
+    const text = (side: Side) => turns.find(turn => turn.side === side)?.content ?? "";
+    return [{ round, turns: { pro: text("pro"), con: text("con") } }];
+  }) : [];
 
   const ownChange = result?.participants.find(participant => participant.side === ownSide);
   // A string key, so the timer starts once per result rather than on every render.
@@ -202,12 +217,14 @@ export default function MatchArena() {
     return () => clearTimeout(timer);
   }, [earned]);
 
-  const viewedSide = tab === "you" ? playerSide : opponentSide;
   const won = result?.winner != null && (ownSide ? result.winner === ownSide : result.end_reason === "no_show");
   const VerdictHeading = topic ? "h2" : "h1";
   const ReasonHeading = topic ? "h3" : "h2";
   const live = !completed && !disconnected;
-  const generating = phase === "generating" && !disconnected;
+  const stage = phase === "revealed" ? { title: state.round === "rebuttal" ? "Response time" : ROUND_TITLE.opening, note: "" }
+    : phase === "judging" ? { title: "The judge is deciding", note: "The judge reads all four messages. Your prompts stay private." }
+    : state.round === "rebuttal" ? { title: "Response time", note: "Each model is answering the other’s opening. Both appear together when they’re done." }
+    : { title: "Opening statements", note: "Both models are writing. Nothing shows until both are done." };
   const leaveTitle = judging ? "Leave before the verdict?" : disconnected ? "Connection lost" : "Leave and forfeit?";
   const leaveDescription = judging ? "The judge will finish the debate. Your verdict and any rewards will appear in debate history."
     : disconnected ? "Return to the lobby and check debate history for the outcome."
@@ -227,6 +244,7 @@ export default function MatchArena() {
 
   const status = disconnected ? topic ? "Connection lost" : "Debate unavailable"
     : composing && promptClosed ? "Prompt window closed"
+    : (phase === "writing" || phase === "revealed") && state.round === "rebuttal" ? "Response time"
     : choosing && state.pickPending ? "Locking in your side…" : PHASE_LABEL[phase];
 
   return <PageTransition><div className="min-h-svh bg-canvas font-sans text-ink">
@@ -320,27 +338,27 @@ export default function MatchArena() {
           <LeagueLine change={ownChange} />
           {playerSide && <div className="well mx-auto mt-5 max-w-3xl px-3 py-3 text-left sm:px-5 sm:py-4"><FaceOff you={me} opponent={them} label="Ratings after the debate" /></div>}
         </section>
-        {viewedSide && <section aria-label="Debate arguments" className="panel mt-stack px-panel pb-7">
-          <div role="tablist" aria-label="Choose an argument" className="grid grid-cols-2 border-b border-line">
-            {(["you", "opponent"] as const).map(value => <button key={value} type="button" id={`${value}-tab`} role="tab" aria-selected={tab === value} aria-controls="argument-panel" tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)} onKeyDown={event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { event.preventDefault(); const next = event.key === "Home" ? "you" : event.key === "End" ? "opponent" : tab === "you" ? "opponent" : "you"; setTab(next); document.getElementById(`${next}-tab`)?.focus(); } }} className={`min-h-14 border-b-2 text-center text-base font-semibold transition-colors duration-(--duration-fast) focus-ring ${tab === value ? "border-accent text-ink" : "border-transparent text-ink-muted hover:text-ink"}`}>{value === "you" ? "Your argument" : "Opponent’s argument"}</button>)}
-          </div>
-          <div role="tabpanel" id="argument-panel" aria-labelledby={`${tab}-tab`} tabIndex={0} className="rounded-control pt-5 focus-ring">
-            <div className="mb-5 flex flex-wrap items-center gap-3 text-sm font-semibold"><span className="min-w-0 wrap-anywhere">{tab === "you" ? me.name : them.name}</span><span className="font-normal text-ink-faint">|</span><span className={`text-xs uppercase tracking-wider ${SIDE_TEXT[viewedSide]}`}>{SIDE_LABEL[viewedSide]}</span></div>
-            {tab === "you" && state.prompt !== null && <div className="mb-4 border-b border-line pb-4"><h3 className="eyebrow">Your prompt</h3><p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-base leading-relaxed">{state.prompt}</p></div>}
-            <h3 className="eyebrow">{tab === "you" ? "Your AI’s argument" : "Opponent’s AI’s argument"}</h3>
-            <div className="mt-2 space-y-3 text-lg leading-relaxed">{(result.arguments[viewedSide] || "No argument was generated.").split(/\n\s*\n/).map((paragraph, index) => <p key={index} className="whitespace-pre-wrap wrap-anywhere">{paragraph}</p>)}</div>
-          </div>
+        {resultRounds.length > 0 && <section aria-labelledby="debate-title" className="panel mt-stack p-panel">
+          <h2 id="debate-title" className="mb-5 text-lg font-semibold">The debate</h2>
+          <DebateThread players={threadPlayers} rounds={resultRounds} headingLevel="h3" />
+          {state.prompt !== null && <details className="mt-6 border-t border-line pt-4">
+            <summary className="cursor-pointer rounded-sm text-sm font-semibold focus-ring">Your prompt</summary>
+            <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-base leading-relaxed">{state.prompt}</p>
+          </details>}
         </section>}
         <div className="mt-8 text-center"><Link href="/" className={buttonClass("primary", "lg", "px-9")}>Find another debate</Link></div>
       </> : playerSide && <div className="mt-6">
-        {state.prompt !== null && <details className="rounded-control border border-line bg-surface px-4 py-3">
-          <summary className="cursor-pointer rounded-sm text-sm font-semibold focus-ring">Your submitted prompt</summary>
+        {state.prompt !== null && <details className="mb-5 rounded-control border border-line bg-surface px-4 py-3">
+          <summary className="cursor-pointer rounded-sm text-sm font-semibold focus-ring">Your prompt</summary>
           <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-base leading-relaxed">{state.prompt}</p>
         </details>}
-        <section aria-labelledby="argument-label" className="mt-5">
-          <h2 ref={argumentTitle} tabIndex={-1} id="argument-label" className="mb-3 w-fit scroll-mt-28 rounded-control text-xl font-semibold focus-ring">Your AI’s argument</h2>
-          <p className="max-w-[72ch] whitespace-pre-wrap wrap-anywhere text-lg leading-relaxed sm:text-xl">{state.argument}{generating && <span aria-hidden="true" className={`ml-1 inline-block h-4 w-0.5 translate-y-0.5 motion-safe:animate-pulse ${playerSide === "pro" ? "bg-side-pro" : "bg-side-con"}`} />}</p>
-        </section>
+        <div className="mb-5 text-center">
+          <h2 ref={argumentTitle} tabIndex={-1} className="headline mx-auto w-fit scroll-mt-28 rounded-control text-4xl focus-ring sm:text-5xl">{stage.title}</h2>
+          {stage.note && <p className="mt-1.5 text-sm text-ink-muted">{stage.note}</p>}
+        </div>
+        <DebateThread players={threadPlayers} rounds={liveRounds} animate waiting={phase === "revealed"} headingLevel="h3" />
+        {/* Room below the thread, so the newest message can scroll to the middle of the screen. */}
+        <div aria-hidden="true" className="h-[40svh]" />
       </div>}
     </main>}
   </div></PageTransition>;

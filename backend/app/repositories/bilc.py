@@ -44,14 +44,10 @@ class BilcRepository:
         )
         return list(await self.session.scalars(statement))
 
-    async def list_models(
-        self, device_ids: list[UUID], *, offered_only: bool = True, include_hidden: bool = False,
-    ) -> list[BilcDeviceModel]:
+    async def list_models(self, device_ids: list[UUID], *, offered_only: bool = True) -> list[BilcDeviceModel]:
         statement = select(BilcDeviceModel).where(BilcDeviceModel.device_id.in_(device_ids))
         if offered_only:
             statement = statement.where(BilcDeviceModel.offered.is_(True))
-        if not include_hidden:
-            statement = statement.where(BilcDeviceModel.hidden.is_(False))
         return list(await self.session.scalars(statement.order_by(BilcDeviceModel.created_at, BilcDeviceModel.local_name)))
 
     async def get_model(self, model_id: UUID) -> BilcDeviceModel | None:

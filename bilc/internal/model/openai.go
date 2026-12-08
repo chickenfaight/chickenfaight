@@ -73,24 +73,16 @@ func (c *OpenAI) Warm(ctx context.Context) error {
 }
 
 func (c *OpenAI) Stream(ctx context.Context, req TurnRequest) (<-chan Chunk, error) {
-	body, err := json.Marshal(map[string]any{
-		"model":      c.Name,
-		"messages":   req.Messages,
-		"max_tokens": req.MaxTokens,
-		"stream":     true,
-	})
+	resp, err := c.post(ctx, req, true)
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "text/event-stream")
-	resp, err := c.client().Do(httpReq)
-	if err != nil {
-		return nil, unreachable(ctx, err)
+	if resp.StatusCode == http.StatusBadRequest {
+		// A server that rejects reasoning_effort gets the plain request instead.
+		resp.Body.Close()
+		if resp, err = c.post(ctx, req, false); err != nil {
+			return nil, err
+		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		defer resp.Body.Close()
@@ -106,6 +98,36 @@ func (c *OpenAI) Stream(ctx context.Context, req TurnRequest) (<-chan Chunk, err
 		}
 	}()
 	return chunks, nil
+}
+
+// post starts a streamed chat completion. With noReasoning it asks for no hidden reasoning
+// (reasoning_effort "none"): thinking models such as qwen3 otherwise spend a turn's whole
+// max_tokens reasoning and send no visible text.
+func (c *OpenAI) post(ctx context.Context, req TurnRequest, noReasoning bool) (*http.Response, error) {
+	request := map[string]any{
+		"model":      c.Name,
+		"messages":   req.Messages,
+		"max_tokens": req.MaxTokens,
+		"stream":     true,
+	}
+	if noReasoning {
+		request["reasoning_effort"] = "none"
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	resp, err := c.client().Do(httpReq)
+	if err != nil {
+		return nil, unreachable(ctx, err)
+	}
+	return resp, nil
 }
 
 // readStream forwards SSE deltas, then one terminal Done chunk. It returns an

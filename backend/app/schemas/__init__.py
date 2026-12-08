@@ -34,6 +34,7 @@ from .bilc import (
     BilcTokenRequest,
     BilcTokens,
     Hello,
+    HelloModel,
     PairingCodeRead,
 )
 
@@ -79,5 +80,6 @@ __all__ = [
     "BilcTokenRequest",
     "BilcTokens",
     "Hello",
+    "HelloModel",
     "PairingCodeRead",
 ]

@@ -37,7 +37,7 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 
 - **Frontend web app** (`frontend/`): all player UI — login, game selection, live debate view, leaderboard, profile, BILC pairing. Talks to the server over REST and one WebSocket per match.
 - **API server** (`backend/`): accounts, Google OAuth, sessions, matchmaking, Elo, leagues and cosmetics, persistence, BILC pairing/tokens, saved endpoints (BYOK). Spawns one game engine per match.
-- **Game engine** (`backend/app/engine/`, partially built): runs one match — connects both players, collects prompts, alternates model turns, streams output, calls the judge, extracts the verdict, reports the result. Built so far: opening turns (cloud, or each player's own BILC device or saved endpoint in the BYOM arena), judging, retries and void on cloud model failure, forfeit on device failure or resign, saving results and Elo; rebuttal/closing phases remain PLANNED. Lives in the server process but is kept separate from general platform code.
+- **Game engine** (`backend/app/engine/`, partially built): runs one match — connects both players, collects prompts, alternates model turns, streams output, calls the judge, extracts the verdict, reports the result. Built so far: two rounds, an opening then a response to the opponent's opening, each capped at 160 characters, revealed together, typed out, and followed by a five-second pause (cloud, or each player's own BILC device or saved endpoint in the BYOM arena), judging, retries and void on cloud model failure, forfeit on device failure or resign, saving results and Elo. The `closing` phase is unused. Lives in the server process but is kept separate from general platform code.
 - **BILC** (`bilc/`, partially built): Go CLI on the user's machine. Holds a persistent WebSocket to the server and forwards turn requests to the user's local OpenAI-compatible model. Built so far: pairing, token rotation, the connection, and playing opening turns from local Ollama, with several models offered per device. The **BILC app** (`bilc/app/`) is a small Fyne window whose buttons run those same commands and show their output.
 - **Database**: PostgreSQL, accessed only through the backend.
 - **External services**: Google OAuth; an OpenAI-compatible inference provider chosen by env: OpenRouter (the default) or Purdue GenAI Studio for development; players' own saved endpoints (BYOK).
@@ -65,7 +65,7 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 | Passwords | Sent as typed over HTTPS; the server stores a salted scrypt hash (stdlib); one generic error for every failed sign-in | A client-side hash would itself be the password; no account enumeration |
 | Friends | Mutual: one player sends a request, the other accepts; any number of friends; each list visible only to its owner | Nobody becomes your friend without agreeing; no scraping friend graphs |
 | Tags vs usernames | Permanent unique `tag` (URLs, sign-in) plus a changeable, non-unique `username` (display); search matches both | Players can rename without breaking links or logins |
-| Daily challenge | PvP queue per model with a UTC-daily topic and an engine-enforced twist; points, streaks, and a once-a-day bonus recorded from saved match results | Same challenge for everyone; awards can't be double-counted |
+| Daily challenge | One PvP queue per day across all models (each player keeps the model they picked) with a UTC-daily topic and an engine-enforced twist; points, streaks, and a once-a-day bonus recorded from saved match results | Same challenge for everyone; awards can't be double-counted |
 | Profile pictures | Uploads re-encoded to 256×256 WebP with Pillow and stored in Postgres (`avatars`) | Strips EXIF/GPS and disguised files; no separate file storage |
 | Tips coach | Stateless streamed chat; conversation kept only in the browser | Nothing to store or leak; capped per request |
 | Match concurrency | One asyncio task per match (the design doc's "thread") | No OS threads in an async server |
@@ -85,7 +85,7 @@ Use these terms exactly, in code and docs.
 - **tag** — a user's permanent unique identifier (`users.tag`), set once. Used in URLs and password sign-in, and searchable.
 - **username** — a user's changeable display name (`users.username`); not unique, but searchable. Never use it to identify a user.
 - **player** — a user in a match; each is assigned a **side**: `pro` or `con`.
-- **turn** — one model generation for one side in one **phase** (`opening`, `rebuttal`, `closing`).
+- **turn** — one model generation for one side in one **phase**: `opening`, then `rebuttal` ("Response" in the UI); `closing` is reserved and unused.
 - **ladder** — an Elo pool: `cloud-arena` (all cloud models) or `byom-arena` (devices and saved endpoints).
 - **league** — a player's tier on a ladder (`bronze` … `champion`), from their Elo with placement and a demotion buffer.
 - **endpoint** — a player's saved OpenAI-compatible URL, model, and optional key, for the BYOM arena (BYOK).

@@ -52,8 +52,8 @@ class BilcDeviceModel(ChickenLook, Base):
     # This model's `HELLO.models[]` entry; capped at 4 KB like the device's.
     model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     offered: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
-    # Removed by its owner: off their profile and Play until restored, even while still offered.
-    hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Removed on the website while the device was offline: it's told (`MODEL_REMOVE`) after its next HELLO.
+    remove_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

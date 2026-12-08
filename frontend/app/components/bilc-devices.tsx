@@ -107,25 +107,35 @@ function PairPanel({ code, error, creating, onCreate }: { code: PairingCode | nu
   </section>;
 }
 
-function ModelRow({ model, onEdit, onHide }: { model: BilcModel; onEdit: () => void; onHide: (hidden: boolean) => Promise<void> }) {
+// Remove asks first: the device stops offering the model, and only Add in the BILC app brings it back.
+function ModelRow({ model, onEdit, onRemove }: { model: BilcModel; onEdit: () => void; onRemove: () => Promise<void> }) {
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const toggle = async () => {
+  const remove = async () => {
     if (busy) return;
     setBusy(true);
-    try { await onHide(!model.hidden); } finally { setBusy(false); }
+    try { await onRemove(); } finally { setBusy(false); setConfirming(false); }
   };
-  return <li className={`flex items-center gap-3 py-1.5 ${model.hidden ? "opacity-60" : ""}`}>
-    <Chicken chicken={model.chicken} size={36} still={model.hidden} />
+  return <li className="flex flex-wrap items-center gap-3 py-1.5">
+    <Chicken chicken={model.chicken} size={36} />
     <div className="min-w-0 flex-1">
-      <p className="wrap-anywhere text-sm font-semibold">{model.name}{model.hidden && <span className="ml-2 text-xs font-normal text-ink-faint">Removed</span>}</p>
+      <p className="wrap-anywhere text-sm font-semibold">{model.name}</p>
       <p className="wrap-anywhere font-mono text-xs text-ink-muted">{model.local_name} <span className="font-sans text-ink-faint">({SIZE_CLASS_LABELS[model.size_class]})</span></p>
     </div>
-    {!model.hidden && <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={onEdit}>Customize</Button>}
-    <Button size="sm" variant="ghost" aria-disabled={busy} onClick={() => void toggle()}>{model.hidden ? "Restore" : "Remove"}</Button>
+    {confirming
+      ? <div className="flex basis-full flex-wrap items-center justify-end gap-2 sm:basis-auto">
+          <span className="text-xs text-ink-muted">Stop offering it? It stays downloaded; Add it again in the BILC app.</span>
+          <Button size="sm" aria-disabled={busy} onClick={() => { if (!busy) setConfirming(false); }}>Keep</Button>
+          <Button size="sm" variant="danger" aria-disabled={busy} onClick={() => void remove()}>{busy ? "Removing…" : "Remove"}</Button>
+        </div>
+      : <>
+          <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={onEdit}>Customize</Button>
+          <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>Remove</Button>
+        </>}
   </li>;
 }
 
-function DeviceRow({ device, onRevoke, onEdit, onHide }: { device: BilcDevice; onRevoke: (id: string) => Promise<void>; onEdit: (model: BilcModel) => void; onHide: (model: BilcModel, hidden: boolean) => Promise<void> }) {
+function DeviceRow({ device, onRevoke, onEdit, onRemove }: { device: BilcDevice; onRevoke: (id: string) => Promise<void>; onEdit: (model: BilcModel) => void; onRemove: (model: BilcModel) => Promise<void> }) {
   const [confirming, setConfirming] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const status = STATUS[device.status];
@@ -134,15 +144,15 @@ function DeviceRow({ device, onRevoke, onEdit, onHide }: { device: BilcDevice; o
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-2">
           <span className="wrap-anywhere text-sm font-semibold">{device.name}</span>
-          <span className={`stat rounded-control border px-2 py-0.5 text-xs uppercase ${status.tone}`}>{status.label}</span>
+          <span className={`stat rounded-control border px-2 py-0.5 text-xs ${status.tone}`}>{status.label}</span>
         </p>
         <p className="mt-1 wrap-anywhere text-xs text-ink-faint">
           {device.platform} · BILC {device.client_version}
           {device.last_seen_at && ` · last seen ${new Date(device.last_seen_at).toLocaleString()}`}
         </p>
         {device.models.length > 0
-          ? <ul aria-label={`Models on ${device.name}`} className="mt-2">{device.models.map(model => <ModelRow key={model.id} model={model} onEdit={() => onEdit(model)} onHide={hidden => onHide(model, hidden)} />)}</ul>
-          : <p className="mt-1 text-xs text-ink-muted">No models reported yet. Start it with <span className="font-mono">bilc run</span>.</p>}
+          ? <ul aria-label={`Models on ${device.name}`} className="mt-2">{device.models.map(model => <ModelRow key={model.id} model={model} onEdit={() => onEdit(model)} onRemove={() => onRemove(model)} />)}</ul>
+          : <p className="mt-1 text-xs text-ink-muted">No models offered. Add one in the BILC app (or <span className="font-mono">bilc model add</span>), then start it.</p>}
       </div>
     </div>
     {confirming
@@ -213,15 +223,15 @@ export default function BilcDevices() {
     await load();
   }
 
-  // Removing a model hides it from the profile and Play; it stays listed here to restore.
-  async function hide(model: BilcModel, hidden: boolean) {
+  // The device stops offering it, now or when it next connects (PROTOCOL.md, "Chickens").
+  async function removeModel(model: BilcModel) {
     const current = signal();
     setRevokeError("");
     try {
-      await api(`/v1/bilc/models/${encodeURIComponent(model.id)}`, current, "PATCH", { hidden });
+      await api(`/v1/bilc/models/${encodeURIComponent(model.id)}`, current, "DELETE");
       await load();
     } catch {
-      if (!current.aborted) setRevokeError(hidden ? "Couldn’t remove that model. Try again." : "Couldn’t restore that model. Try again.");
+      if (!current.aborted) setRevokeError("Couldn’t remove that model. Try again.");
     }
   }
 
@@ -252,7 +262,7 @@ export default function BilcDevices() {
           ? (listError ? <ErrorState message={listError} onRetry={() => void load()} /> : <EmptyState title="No devices yet.">Pair one above, and it shows up here.</EmptyState>)
           : <>
               {listError && <ErrorState compact message={listError} onRetry={() => void load()} />}
-              <ul>{devices.map((device) => <DeviceRow key={device.id} device={device} onRevoke={revoke} onEdit={setEditing} onHide={hide} />)}</ul>
+              <ul>{devices.map((device) => <DeviceRow key={device.id} device={device} onRevoke={revoke} onEdit={setEditing} onRemove={removeModel} />)}</ul>
               <p className="mt-3 text-xs text-ink-faint">Revoking disconnects the device and stops it from connecting again. Your models’ names and chickens show on your profile; removing one takes it off your profile and Play until you restore it. Offer more models on one device with <span className="font-mono">bilc model add --model &lt;name&gt;</span> or the BILC app.</p>
             </>}
     </section>

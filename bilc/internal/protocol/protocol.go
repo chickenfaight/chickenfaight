@@ -19,6 +19,7 @@ const (
 	TypeMatchResponse = "MATCH_RESPONSE"
 	TypeMatchEnd      = "MATCH_END"
 	TypeForfeit       = "FORFEIT"
+	TypeModelRemove   = "MODEL_REMOVE"
 )
 
 // Close codes from PROTOCOL.md's error table.
@@ -50,6 +51,11 @@ type Hello struct {
 	Model           HelloModel `json:"model"`
 	// Every model this device offers, default (Model) first.
 	Models []HelloModel `json:"models,omitempty"`
+}
+
+// ModelRemove says the owner removed an offered model on the website.
+type ModelRemove struct {
+	Name string `json:"name"`
 }
 
 type HelloAck struct {

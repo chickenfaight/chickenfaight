@@ -20,7 +20,6 @@ from app.services.challenge import today
 from app.services.exceptions import (
     ArenaNotFoundError,
     BilcBusyError,
-    BilcModelNotFoundError,
     BilcModelOfflineError,
     BilcOfflineError,
     ChallengeAlreadyCompletedError,
@@ -94,8 +93,6 @@ async def queue_byom(body: QueueRequest, request: Request, user: User, session: 
     local_name = None
     if body.bilc_model_id is not None:
         device, model = await service.get_owned_model(user, body.bilc_model_id)
-        if model.hidden:
-            raise BilcModelNotFoundError()
         local_name = model.local_name
     else:
         device = await service.get_owned(user, body.bilc_id)
@@ -105,10 +102,9 @@ async def queue_byom(body: QueueRequest, request: Request, user: User, session: 
             raise BilcOfflineError()
         case "busy":
             raise BilcBusyError()
-    hello = bilc.hello(device.id)
-    if hello is None:  # disconnected since the status check
+    if bilc.hello(device.id) is None:  # disconnected since the status check
         raise BilcOfflineError()
-    played = hello.offered_model(local_name)
+    played = bilc.offered_model(device.id, local_name)
     if played is None:
         raise BilcModelOfflineError()
     request.app.state.matchmaker.register_byom(user.id, device.id, size_class(played.model_dump()), device_model=played.name)

@@ -136,7 +136,18 @@ Example:
 	fmt.Fprintln(c.stderr, "Connecting to", cfg.ServerURL, "(Ctrl-C to stop).")
 
 	session := &auth.Session{Client: &auth.Client{ServerURL: cfg.ServerURL}, Store: store, BilcID: cfg.BilcID}
-	handler := &match.Handler{Model: local, Models: extras, DefaultName: cfg.Model.Name, Log: c.stderr}
+	handler := &match.Handler{Model: local, Models: extras, DefaultName: cfg.Model.Name, Log: c.stderr,
+		OnRemove: func(name string) error {
+			// Reload first: the config may have changed while this ran (e.g. bilc model add).
+			current, err := config.Load(path, defaultServerURL)
+			if err != nil {
+				return err
+			}
+			if !current.Remove(name) {
+				return nil // already gone
+			}
+			return config.Save(path, current)
+		}}
 	defer handler.Wait()
 	manager := &conn.Manager{
 		URL:   socketURL(serverURL),

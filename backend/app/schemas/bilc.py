@@ -86,7 +86,6 @@ class BilcModelRead(BaseModel):
     local_name: str
     chicken: Chicken
     size_class: Literal["small", "medium", "large"]
-    hidden: bool  # removed by its owner: shown only on the devices page, to restore
 
 
 class BilcDeviceRead(BaseModel):
@@ -106,11 +105,9 @@ class BilcDeviceRead(BaseModel):
 
 
 class BilcModelUpdate(BaseModel):
-    """Omitted fields are unchanged; `name: null` goes back to the model's own name, and `hidden`
-    removes the model from the profile and Play (true) or restores it (false)."""
+    """Omitted fields are unchanged; `name: null` goes back to the model's own name."""
     name: VisibleText | None = Field(default=None, max_length=64)
     chicken: Chicken | None = None
-    hidden: bool | None = None
 
 
 class BilcReleaseAsset(BaseModel):

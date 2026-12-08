@@ -46,7 +46,7 @@ class ScriptedModel:
     async def close(self):
         pass
 
-    async def stream(self, messages, max_tokens):
+    async def stream(self, messages, max_tokens, **kwargs):
         if self.model == "failed-test-model":
             raise ValueError("scripted unavailable model")
         yield ARGUMENT[:20]
@@ -71,6 +71,8 @@ async def test_lifespan(app):
         module.SessionFactory = factory
     game_engine.OpenAIModelClient = ScriptedModel
     game_engine.GameEngine.RETRY_DELAY = 0
+    game_engine.GameEngine.PAUSE_SECONDS = 1  # the pause after each reveal, kept short for browser tests
+    game_engine.GameEngine.TYPE_CHARS_PER_SECOND = 1000  # the browser may still be typing; it catches up
     async with factory() as session:
         provider = Provider(slug="test", display_name="Test", base_url="https://example.invalid", adapter=InferenceAdapter.OPENAI_COMPATIBLE)
         session.add(provider)

@@ -34,11 +34,14 @@ type Handler struct {
 	// The default model's name, so a MATCH_ASSIGN naming it finds it.
 	DefaultName string
 	Log         io.Writer // nil discards progress messages
+	// OnRemove deletes a model from the config after MODEL_REMOVE; nil skips that.
+	OnRemove func(name string) error
 
 	mu      sync.Mutex
-	matchID string      // the assigned match, or ""
-	playing model.Model // this match's model; nil if it named one not offered
-	turn    *turn       // the turn in progress, or nil
+	matchID string          // the assigned match, or ""
+	playing model.Model     // this match's model; nil if it named one not offered
+	removed map[string]bool // removed on the website (MODEL_REMOVE) since this run started
+	turn    *turn           // the turn in progress, or nil
 	workers sync.WaitGroup
 }
 
@@ -82,6 +85,13 @@ func (h *Handler) Handle(ctx context.Context, env protocol.Envelope, send Send) 
 		}
 		h.mu.Unlock()
 		h.logf("Your model forfeited the match (%s).\n", forfeit.Reason)
+	case protocol.TypeModelRemove:
+		var remove protocol.ModelRemove
+		if json.Unmarshal(env.Payload, &remove) != nil || remove.Name == "" {
+			send(protocol.TypeError, protocol.Error{Code: protocol.CodeBadMessage, Message: "Invalid MODEL_REMOVE"})
+			return true
+		}
+		h.remove(remove.Name)
 	default:
 		return false
 	}
@@ -234,7 +244,27 @@ func (h *Handler) finish(matchID string) bool {
 }
 
 // choose is the offered model named name ("" for the default), or nil.
+// remove stops playing a model its owner removed on the website, and deletes it from the config.
+func (h *Handler) remove(name string) {
+	h.mu.Lock()
+	if h.removed == nil {
+		h.removed = map[string]bool{}
+	}
+	h.removed[name] = true
+	h.mu.Unlock()
+	if h.OnRemove != nil {
+		if err := h.OnRemove(name); err != nil {
+			h.logf("Couldn't stop offering %s: %v\n", name, err)
+			return
+		}
+	}
+	h.logf("Stopped offering %s: it was removed on the website. Add it again to offer it.\n", name)
+}
+
 func (h *Handler) choose(name string) model.Model {
+	if h.removed[name] || (name == "" && h.removed[h.DefaultName]) {
+		return nil
+	}
 	if name == "" || name == h.DefaultName {
 		return h.Model
 	}

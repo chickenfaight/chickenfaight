@@ -54,7 +54,7 @@ test("leaderboard ratings carry leagues and tolerate servers without them", () =
 
 test("match results report league changes and unlocks", () => {
   const message = parseMatchMessage(JSON.stringify({ type: "MATCH_RESULT", payload: {
-    winner: "pro", reason: "r", status: "completed", end_reason: "judged", arguments: { pro: "a", con: "b" }, scorecard: null,
+    winner: "pro", reason: "r", status: "completed", end_reason: "judged", turns: [{ side: "pro", phase: "opening", content: "a" }], scorecard: null,
     participants: [{ user_id: "u1", side: "pro", elo_before: 1040, elo_after: 1056, league_before: "silver", league_after: "gold",
       league_at_risk: false, placement_left: 0, unlocks: ["title.cloud.gold", 7, "frame.gold.band"] }],
   } }));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node executes TypeScript directly.
-import { DEFAULT_CHICKEN, parseBilcDevices, parseChicken, parseEndpoint, parseUserProfile } from "../../app/lib/protocol.ts";
+import { DEFAULT_CHICKEN, robotChicken, parseBilcDevices, parseChicken, parseEndpoint, parseUserProfile } from "../../app/lib/protocol.ts";
 
 const device = {
   id: "d1", name: "Desk PC", platform: "linux/amd64", client_version: "0.2.0", model_name: "llama3.2:3b", size_class: "small",
@@ -19,7 +19,7 @@ test("devices list their models, and older servers without them still parse", ()
     { id: "m1", name: "Lil Llama", local_name: "llama3.2:3b", chicken: { color: "snow", shape: "tiny", hat: "party" }, size_class: "small", hidden: true },
   ] }]);
   assert.equal(withModels.models[0].name, "Lil Llama");
-  assert.equal(withModels.models[0].hidden, true);
+  assert.equal("hidden" in withModels.models[0], false, "a field from older servers is dropped");
   const [older] = parseBilcDevices([device]);
   assert.deepEqual(older.models, []);
   assert.throws(() => parseBilcDevices([{ ...device, models: [{ id: "m1", name: "x", local_name: "x", size_class: "huge" }] }]));
@@ -43,4 +43,11 @@ test("endpoints and profiles carry chickens", () => {
   const parsed = parseUserProfile(profile);
   assert.deepEqual(parsed.models.map(model => [model.kind, model.name, model.device_name]), [["device", "Lil Llama", "Desk PC"], ["endpoint", "Groq", null]]);
   assert.deepEqual(parseUserProfile({ ...profile, models: undefined }).models, []);
+});
+
+test("a cloud model's robot chicken keeps one color per seed and varies across seeds", () => {
+  assert.deepEqual(robotChicken("u1:pro"), robotChicken("u1:pro"));
+  const colors = new Set(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].map(seed => robotChicken(`${seed}:con`).color));
+  assert.ok(colors.size > 1);
+  assert.equal(robotChicken("x").shape, "round");
 });

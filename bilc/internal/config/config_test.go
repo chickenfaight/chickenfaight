@@ -97,3 +97,18 @@ func TestParseHTTPURLRejectsOthers(t *testing.T) {
 		}
 	}
 }
+
+func TestRemovePromotesTheNextModel(t *testing.T) {
+	cfg := Config{Model: Model{Name: "a"}, Models: []string{"b", "c"}}
+	if !cfg.Remove("a") || cfg.Model.Name != "b" || !reflect.DeepEqual(cfg.Models, []string{"c"}) {
+		t.Fatalf("%+v", cfg)
+	}
+	if cfg.Remove("missing") {
+		t.Fatal("removed a model that wasn't offered")
+	}
+	cfg.Remove("b")
+	cfg.Remove("c")
+	if cfg.Model.Name != "" || len(cfg.Offered()) != 0 {
+		t.Fatalf("%+v", cfg)
+	}
+}

@@ -86,7 +86,8 @@ test("two browsers complete a real match and immediately see saved results", asy
     }
     expect(await page.evaluate(() => "modelExecuted" in window)).toBe(false);
     expect(await other.evaluate(() => "modelExecuted" in window)).toBe(false);
-    await expect(page.getByText('<img src=x onerror="window.modelExecuted=true"> Literal argument.', { exact: true })).toBeVisible();
+    // The scripted model says the same thing in all four messages, shown as plain text.
+    await expect(page.getByText('<img src=x onerror="window.modelExecuted=true"> Literal argument.', { exact: true })).toHaveCount(4);
     const history = await (await context.request.get(`${backend}/v1/users/${me.id}/matches`)).json();
     expect(history.items).toHaveLength(1);
     const detail = await (await context.request.get(`${backend}/v1/matches/${history.items[0].id}`)).json();
@@ -150,7 +151,7 @@ for (const duringJudging of [false, true]) {
       await chooseSide(page, "Pro");
       if (duringJudging) {
         await Promise.all([submit(page), submit(other)]);
-        await expect(page.getByRole("banner").getByRole("status")).toHaveText("Waiting for the verdict…");
+        await expect(page.getByRole("banner").getByRole("status")).toHaveText("The judge is deciding…");
       }
       await page.getByRole("button", { name: "Leave debate…" }).click();
       const dialog = page.getByRole("dialog");

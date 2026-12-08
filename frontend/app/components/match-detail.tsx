@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { eloChange, eloChangeColor, endReasonLabel, formatEloChange, modelLabel, opponentName, otherSide, OUTCOME_COLOR, OUTCOME_LABEL, SIDE_LABEL, SIDE_TEXT } from "../lib/matches";
-import { displayName, parseMatchDetail, type MatchDetail as Match, type Side } from "../lib/protocol";
+import { eloChange, eloChangeColor, endReasonLabel, formatEloChange, modelLabel, opponentName, otherSide, OUTCOME_COLOR, OUTCOME_LABEL } from "../lib/matches";
+import { displayName, parseMatchDetail, ROUNDS, type MatchDetail as Match, type Side } from "../lib/protocol";
+import DebateThread, { TURN_LIMIT, type ThreadPlayer, type ThreadRound } from "./debate-thread";
 import EmptyState from "./empty-state";
 import ErrorState from "./error-state";
 import FaceOff, { type FaceOffPlayer } from "./face-off";
@@ -13,16 +14,23 @@ import Skeleton from "./skeleton";
 
 const HEADING = { win: "You won.", loss: "You lost.", void: "Debate voided." };
 
-function Argument({ match, side }: { match: Match; side: Side }) {
-  const turn = match.turns.find((candidate) => candidate.side === side);
-  const position = side === "pro" ? match.pro_position : match.con_position;
-  return <section aria-label={`${SIDE_LABEL[side]} argument`} className="panel min-w-0 p-panel">
-    <p className="wrap-anywhere text-xs font-bold uppercase tracking-wider"><span className={SIDE_TEXT[side]}>{SIDE_LABEL[side]}</span> <span className="text-ink-muted">· {side === match.you ? "You" : opponentName(match)}</span></p>
-    {position && <p className="mt-1 wrap-anywhere text-xs text-ink-faint">{position}</p>}
-    {/* Model output is untrusted: plain text only. */}
-    {turn ? <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-relaxed">{turn.content}</p>
-      : <p className="mt-4 text-sm text-ink-faint">No argument was generated.</p>}
-    {turn?.truncated && <p className="mt-3 text-xs text-ink-faint">Cut off at the length limit.</p>}
+// Both rounds as a thread; history keeps no chickens, so the bubbles stand alone.
+function Debate({ match }: { match: Match }) {
+  const players = Object.fromEntries((["pro", "con"] as const).map(side => [side, {
+    side, you: side === match.you, chicken: undefined, seed: side,
+    name: side === match.you ? "You" : opponentName(match),
+  } satisfies ThreadPlayer])) as Record<Side, ThreadPlayer>;
+  const rounds: ThreadRound[] = ROUNDS.flatMap(round => {
+    const turns = match.turns.filter(turn => turn.phase === round);
+    if (!turns.length) return [];
+    const text = (side: Side) => turns.find(turn => turn.side === side)?.content ?? "";
+    return [{ round, turns: { pro: text("pro"), con: text("con") } }];
+  });
+  const trimmed = match.turns.some(turn => turn.truncated);
+  return <section aria-labelledby="debate-title" className="panel mt-stack p-panel">
+    <h2 id="debate-title" className="mb-5 text-sm font-bold">The debate</h2>
+    <DebateThread players={players} rounds={rounds} headingLevel="h3" />
+    {trimmed && <p className="mt-4 text-xs text-ink-faint">Some messages were trimmed to the {TURN_LIMIT}-character limit.</p>}
   </section>;
 }
 
@@ -76,7 +84,7 @@ export default function MatchDetail({ matchId }: { matchId: string }) {
     <section aria-labelledby="match-title" className="panel mt-4 min-w-0 p-panel">
       <div className="flex flex-wrap items-center gap-4">
         <h1 id="match-title" className="headline text-5xl">{HEADING[match.outcome]}</h1>
-        <span className={`stat rounded-control border px-3 py-1 text-base uppercase ${OUTCOME_COLOR[match.outcome]}`}>{OUTCOME_LABEL[match.outcome]}</span>
+        <span className={`stat rounded-control border px-3 py-1 text-base ${OUTCOME_COLOR[match.outcome]}`}>{OUTCOME_LABEL[match.outcome]}</span>
         {change !== null && <span className={`stat text-2xl ${eloChangeColor(change)}`}>{formatEloChange(change)}</span>}
       </div>
       <p className="mt-3 wrap-anywhere text-lg font-semibold">{match.topic ?? "Topic removed"}</p>
@@ -94,6 +102,6 @@ export default function MatchDetail({ matchId }: { matchId: string }) {
     </section>
     {match.turns.length === 0
       ? <EmptyState className="mt-stack" title="The arguments from this debate weren’t saved." />
-      : <div className="mt-stack grid gap-stack lg:grid-cols-2"><Argument match={match} side="pro" /><Argument match={match} side="con" /></div>}
+      : <Debate match={match} />}
   </>;
 }

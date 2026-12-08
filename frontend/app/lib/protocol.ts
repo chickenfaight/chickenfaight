@@ -160,6 +160,14 @@ export const CHICKEN_HATS = ["none", "top", "cap", "crown", "party", "cowboy", "
 export type Chicken = { color: typeof CHICKEN_COLORS[number]; shape: typeof CHICKEN_SHAPES[number]; hat: typeof CHICKEN_HATS[number] };
 export const DEFAULT_CHICKEN: Chicken = { color: "sunny", shape: "round", hat: "none" };
 
+// A cloud model's chicken in the arena: a robot in a color picked from `seed` (the player and side),
+// so both players see the same one and it stays put for the whole debate.
+export function robotChicken(seed: string): Chicken {
+  let hash = 0;
+  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return { color: CHICKEN_COLORS[hash % CHICKEN_COLORS.length], shape: "round", hat: "none" };
+}
+
 // Unknown values (a newer server) fall back to the default look rather than failing the whole response.
 export function parseChicken(data: unknown): Chicken {
   if (!isObject(data)) return DEFAULT_CHICKEN;
@@ -310,7 +318,12 @@ function parseScoreAverages(data: unknown): ScoreAverages | null {
 
 // A player's public profile and Elo on this ladder, before and after sides are assigned.
 export type ArenaParticipant = { user_id: string; user: UserPublic | null; elo: number | null; league: Tier | null; title: string | null; frame: string | null };
-export type ArenaPlayer = ArenaParticipant & { side: Side };
+// `chicken`: the playing BYOM model's chicken; null for a cloud model, drawn as a robot chicken.
+export type ArenaPlayer = ArenaParticipant & { side: Side; chicken: Chicken | null };
+// A debate has two rounds: opening statements, then responses ("rebuttal" on the wire).
+export type Round = "opening" | "rebuttal";
+export const ROUNDS: readonly Round[] = ["opening", "rebuttal"];
+export type ArenaTurn = { side: Side; phase: Round; content: string };
 // Each side's Elo around the match, from MATCH_RESULT; null when ratings didn't change or aren't saved yet.
 // League fields: the player's league around the match (null while placing), whether they're one result
 // from demotion, placement matches left, and cosmetics this result unlocked.
@@ -324,7 +337,7 @@ export type ArenaResult = {
   scorecard: Scorecard | null;
   status: "completed" | "forfeited" | "voided";
   end_reason: "judged" | "no_show" | "no_prompt" | "resigned" | "model_failure" | "judge_failure";
-  arguments: Record<Side, string>;
+  turns: ArenaTurn[];
   participants: ArenaRatingChange[];
 };
 export type MatchState = { model_display_name: string; topic: ArenaTopic; you: Side; deadline: string | null; challenge: MatchChallenge | null; participants: ArenaPlayer[] };
@@ -332,8 +345,9 @@ export type SideSelectionState = { match_id: string; model_display_name: string;
 export type MatchMessage =
   | { type: "SIDE_SELECTION_OPEN"; payload: SideSelectionState }
   | { type: "MATCH_INTRO" | "MATCH_STATE"; payload: MatchState }
-  | { type: "TURN_DELTA"; payload: { delta: string } }
-  | { type: "TURN_END" | "JUDGING"; payload: Record<string, unknown> }
+  | { type: "TURN_PROGRESS"; payload: { side: Side; phase: Round; chars: number; done: boolean } }
+  | { type: "ROUND_REVEAL"; payload: { phase: Round; turns: Record<Side, string>; deadline: string } }
+  | { type: "JUDGING"; payload: Record<string, unknown> }
   | { type: "MATCH_RESULT"; payload: ArenaResult }
   | { type: "HEARTBEAT"; payload: Record<string, unknown> }
   | { type: "ERROR"; payload: { code: string; message: string } };
@@ -342,6 +356,7 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 function side(value: unknown): value is Side { return value === "pro" || value === "con"; }
+function round(value: unknown): value is Round { return value === "opening" || value === "rebuttal"; }
 function nullableNumber(value: unknown): value is number | null { return value === null || (typeof value === "number" && Number.isFinite(value)); }
 function arenaTopic(value: unknown): value is ArenaTopic {
   return record(value) && typeof value.topic === "string" && typeof value.pro_position === "string" && typeof value.con_position === "string";
@@ -369,7 +384,7 @@ function parseArenaParticipant(entry: Record<string, unknown> & { user_id: strin
 function parseArenaPlayers(value: unknown): ArenaPlayer[] {
   return parseList(value, (entry) => {
     if (!side(entry.side)) throw new Error("Invalid participant");
-    return { ...parseArenaParticipant(entry), side: entry.side };
+    return { ...parseArenaParticipant(entry), side: entry.side, chicken: entry.chicken == null ? null : parseChicken(entry.chicken) };
   });
 }
 
@@ -401,19 +416,29 @@ export function parseMatchMessage(raw: string): MatchMessage {
         return { type: data.type, payload: { model_display_name: p.model_display_name, topic: p.topic, you: p.you, deadline: p.deadline, challenge: parseChallenge(p.challenge), participants: parseArenaPlayers(p.participants) } };
       }
       break;
-    case "TURN_DELTA":
-      if (typeof p.delta === "string") return { type: data.type, payload: { delta: p.delta } };
+    case "TURN_PROGRESS":
+      if (side(p.side) && round(p.phase) && typeof p.chars === "number" && Number.isFinite(p.chars) && typeof p.done === "boolean") {
+        return { type: data.type, payload: { side: p.side, phase: p.phase, chars: p.chars, done: p.done } };
+      }
       break;
-    case "TURN_END": case "JUDGING": case "HEARTBEAT":
+    case "ROUND_REVEAL":
+      if (round(p.phase) && record(p.turns) && typeof p.turns.pro === "string" && typeof p.turns.con === "string" && deadline(p.deadline)) {
+        return { type: data.type, payload: { phase: p.phase, turns: { pro: p.turns.pro, con: p.turns.con }, deadline: p.deadline } };
+      }
+      break;
+    case "JUDGING": case "HEARTBEAT":
       return { type: data.type, payload: p };
     case "MATCH_RESULT":
       if ((p.winner === null || side(p.winner)) && typeof p.reason === "string"
         && ["completed", "forfeited", "voided"].includes(String(p.status))
         && ["judged", "no_show", "no_prompt", "resigned", "model_failure", "judge_failure"].includes(String(p.end_reason))
-        && record(p.arguments) && typeof p.arguments.pro === "string" && typeof p.arguments.con === "string") {
+        && Array.isArray(p.turns)) {
         return { type: data.type, payload: {
           winner: p.winner, reason: p.reason, status: p.status as ArenaResult["status"], end_reason: p.end_reason as ArenaResult["end_reason"],
-          arguments: { pro: p.arguments.pro, con: p.arguments.con }, participants: parseRatingChanges(p.participants),
+          turns: p.turns.map((turn: unknown) => {
+            if (!record(turn) || !side(turn.side) || !round(turn.phase) || typeof turn.content !== "string") throw new Error("Invalid turn");
+            return { side: turn.side, phase: turn.phase, content: turn.content };
+          }), participants: parseRatingChanges(p.participants),
           scorecard: p.status === "completed" && p.end_reason === "judged" ? parseScorecard(p.scorecard) : null,
         } };
       }
@@ -439,9 +464,8 @@ export type BilcDevice = {
   size_class: SizeClass | null; online: boolean; status: DeviceStatus; last_seen_at: string | null; created_at: string;
   models: BilcModel[];
 };
-// One model a device offers; `name` is the player's name for it, else `local_name`. A `hidden` model
-// was removed by its owner: it's off their profile and Play until restored.
-export type BilcModel = { id: string; name: string; local_name: string; chicken: Chicken; size_class: SizeClass; hidden: boolean };
+// One model a device offers; `name` is the player's name for it, else `local_name`.
+export type BilcModel = { id: string; name: string; local_name: string; chicken: Chicken; size_class: SizeClass };
 
 export function parseBilcModel(item: unknown): BilcModel {
   if (!isObject(item) || [item.id, item.name, item.local_name].some((value) => typeof value !== "string")
@@ -449,7 +473,7 @@ export function parseBilcModel(item: unknown): BilcModel {
     throw new Error("Invalid device model");
   }
   return { id: item.id as string, name: item.name as string, local_name: item.local_name as string, chicken: parseChicken(item.chicken),
-    size_class: item.size_class as SizeClass, hidden: item.hidden === true };
+    size_class: item.size_class as SizeClass };
 }
 
 // PROTOCOL.md, "BYOM arena": classes by the model's parameter count.

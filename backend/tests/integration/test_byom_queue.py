@@ -24,7 +24,8 @@ def connect(device_id: str, owner, parameter_size="14B"):
     hello = Hello.model_validate({**HELLO, "model": {**HELLO["model"], "metadata": {"parameter_size": parameter_size}}})
     from uuid import UUID
     app.state.bilc_connections.connections[UUID(device_id)] = SimpleNamespace(
-        identity=SimpleNamespace(device_id=UUID(device_id), user_id=owner.id), hello=hello)
+        identity=SimpleNamespace(device_id=UUID(device_id), user_id=owner.id), hello=hello,
+        withdrawn=set())
 
 
 async def test_arena_list_includes_byom(client, log_in, make_user):

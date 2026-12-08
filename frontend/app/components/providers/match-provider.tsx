@@ -2,10 +2,19 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 import { backendUrl } from "../../lib/auth";
-import { parseMatchMessage, type ArenaPlayer, type ArenaResult, type ArenaTopic, type MatchChallenge, type MatchMessage, type Side } from "../../lib/protocol";
+import { parseMatchMessage, type ArenaPlayer, type ArenaResult, type ArenaTopic, type MatchChallenge, type MatchMessage, type Round, type Side } from "../../lib/protocol";
 
+// How far each side's model has got in a round: characters so far (never the text), whether it's
+// finished, and a counter that ticks on every update so the chicken can peck.
+export type Progress = { chars: number; done: boolean; ticks: number };
+type RoundProgress = Record<Side, Progress>;
+const NO_PROGRESS: RoundProgress = { pro: { chars: 0, done: false, ticks: 0 }, con: { chars: 0, done: false, ticks: 0 } };
+
+export type MatchPhase = "connecting" | "choosing" | "introducing" | "prompting" | "writing" | "revealed" | "judging" | "completed";
 type State = {
-  phase: "connecting" | "choosing" | "introducing" | "prompting" | "generating" | "waiting" | "judging" | "completed";
+  // writing: models are writing `round`; revealed: `round` is typing out, then a short pause until `pauseEnds`.
+  phase: MatchPhase;
+  round: Round;
   topic: ArenaTopic | null;
   model_display_name: string | null;
   side: Side | null;
@@ -16,14 +25,18 @@ type State = {
   // Both players for the face-off; empty if the server didn't say.
   participants: ArenaPlayer[];
   prompt: string | null;
-  argument: string;
+  progress: Record<Round, RoundProgress>;
+  revealed: Record<Round, Record<Side, string> | null>;
+  pauseEnds: string | null;
   result: ArenaResult | null;
   error: string;
   connected: boolean;
   disconnected: boolean;
 };
-type Action = MatchMessage | { type: "CONNECTED" | "CHOICE_SENT" } | { type: "SUBMITTED"; prompt: string } | { type: "DISCONNECTED"; message: string };
-const initialState: State = { phase: "connecting", topic: null, model_display_name: null, side: null, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], prompt: null, argument: "", result: null, error: "", connected: false, disconnected: false };
+type Action = MatchMessage | { type: "CONNECTED" | "CHOICE_SENT" | "PAUSE_OVER" } | { type: "SUBMITTED"; prompt: string } | { type: "DISCONNECTED"; message: string };
+const initialState: State = { phase: "connecting", round: "opening", topic: null, model_display_name: null, side: null, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], prompt: null,
+  progress: { opening: NO_PROGRESS, rebuttal: NO_PROGRESS }, revealed: { opening: null, rebuttal: null }, pauseEnds: null,
+  result: null, error: "", connected: false, disconnected: false };
 
 // Errors meaning the prompt wasn't accepted, so the player can edit and resubmit.
 const REJECTED_PROMPT = ["PROMPT_TOO_LONG", "BAD_MESSAGE", "PROMPT_BREAKS_CHALLENGE", "PROMPT_WINDOW_NOT_OPEN"];
@@ -46,10 +59,21 @@ function reducer(state: State, action: Action): State {
       return { ...state, model_display_name, topic, side: you, deadline, challenge, participants,
         phase: action.type === "MATCH_INTRO" ? "introducing" : "prompting", pickPending: false, error: "" };
     }
-    case "SUBMITTED": return { ...state, prompt: action.prompt, phase: "generating", error: "" };
-    case "TURN_DELTA": return { ...state, argument: state.argument + action.payload.delta };
-    case "TURN_END": return state.phase === "judging" ? state : { ...state, phase: "waiting" };
-    case "JUDGING": return { ...state, phase: "judging" };
+    case "SUBMITTED": return { ...state, prompt: action.prompt, phase: "writing", round: "opening", error: "" };
+    case "TURN_PROGRESS": {
+      const { side, phase, chars, done } = action.payload;
+      const previous = state.progress[phase][side];
+      // The responses are written while the openings show; their progress appears after the pause.
+      return { ...state, progress: { ...state.progress, [phase]: { ...state.progress[phase], [side]: { chars, done, ticks: previous.ticks + 1 } } } };
+    }
+    case "ROUND_REVEAL": {
+      const { phase, turns, deadline } = action.payload;
+      return { ...state, phase: "revealed", round: phase, revealed: { ...state.revealed, [phase]: turns }, pauseEnds: deadline, error: "" };
+    }
+    // The pause is over and the responses aren't ready yet: show them being written. (After the
+    // responses, the server's JUDGING follows.)
+    case "PAUSE_OVER": return state.phase === "revealed" && state.round === "opening" ? { ...state, phase: "writing", round: "rebuttal", pauseEnds: null } : state;
+    case "JUDGING": return { ...state, phase: "judging", pauseEnds: null };
     case "MATCH_RESULT": return { ...state, result: action.payload, phase: "completed", error: "" };
     case "DISCONNECTED": return { ...state, error: action.message, connected: false, disconnected: true };
     case "ERROR": {
@@ -57,7 +81,8 @@ function reducer(state: State, action: Action): State {
         return { ...state, error: action.payload.message, pickPending: false };
       }
       const promptClosed = action.payload.code === "PROMPT_DEADLINE_PASSED";
-      const rejected = state.phase === "generating" && !state.argument && (promptClosed || REJECTED_PROMPT.includes(action.payload.code));
+      const rejected = state.phase === "writing" && state.round === "opening" && !state.progress.opening[state.side ?? "pro"].chars
+        && (promptClosed || REJECTED_PROMPT.includes(action.payload.code));
       return { ...state, error: action.payload.message, ...(rejected ? { phase: "prompting" as const, prompt: null, promptClosed } : {}) };
     }
     default: return state;
@@ -65,6 +90,7 @@ function reducer(state: State, action: Action): State {
 }
 
 const RESIGN_TIMEOUT_MS = 3000;
+const PAUSE_GRACE_MS = 500;
 
 type ResignOutcome = "result" | "judging" | "unconfirmed" | "disposed";
 type MatchValue = { state: State; chooseSide: (side: Side) => void; submitPrompt: (prompt: string) => boolean; resign: () => Promise<ResignOutcome> };
@@ -107,7 +133,7 @@ export function MatchProvider({ matchId, children }: { matchId: string; children
             completed = true;
             settleResign.current?.("result");
           }
-          // Both arguments finished before the server accepted a surrender.
+          // Judging started before the server accepted a surrender.
           if (message.type === "JUDGING") settleResign.current?.("judging");
           if (message.type === "ERROR" && REJECTED_PROMPT.includes(message.payload.code)) submitted.current = false;
           if (message.type === "ERROR" && REJECTED_CHOICE.includes(message.payload.code)) pickSent.current = false;
@@ -152,6 +178,13 @@ export function MatchProvider({ matchId, children }: { matchId: string; children
     dispatch({ type: "SUBMITTED", prompt });
     return true;
   }, [state.phase, state.disconnected, state.promptClosed]);
+  // The server reveals finished responses right at the end of the pause; this grace keeps the
+  // writing view from flashing up first.
+  useEffect(() => {
+    if (state.phase !== "revealed" || state.round !== "opening" || !state.pauseEnds) return;
+    const timer = setTimeout(() => dispatch({ type: "PAUSE_OVER" }), Math.max(0, Date.parse(state.pauseEnds) - Date.now()) + PAUSE_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [state.phase, state.round, state.pauseEnds]);
   const resign = useCallback(() => new Promise<ResignOutcome>((resolve) => {
     const ws = socket.current;
     if (ws?.readyState !== WebSocket.OPEN || settleResign.current) { resolve("unconfirmed"); return; }

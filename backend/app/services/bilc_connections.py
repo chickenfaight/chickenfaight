@@ -22,7 +22,7 @@ from app.auth.bilc import BilcIdentity
 from app.config import settings
 from app.db.session import SessionFactory
 from app.inference.model_client import DeviceTurnError, Message
-from app.schemas import Hello
+from app.schemas import Hello, HelloModel
 from app.services.bilc import BilcService
 from app.services.bilc_rules import SizeClass, is_outdated, size_class
 
@@ -37,10 +37,12 @@ DEVICE_ERROR_CODES = frozenset({
 })
 
 DeviceStatus = Literal["offline", "idle", "busy"]
-RecordHello = Callable[[BilcIdentity, Hello], Awaitable[bool]]
+# Returns the models removed on the website meanwhile (for `MODEL_REMOVE`), or None if the device
+# may not connect.
+RecordHello = Callable[[BilcIdentity, Hello], Awaitable[list[str] | None]]
 
 
-async def save_hello(identity: BilcIdentity, hello: Hello) -> bool:
+async def save_hello(identity: BilcIdentity, hello: Hello) -> list[str] | None:
     async with SessionFactory() as session:
         return await BilcService(session).record_hello(identity, hello)
 
@@ -113,6 +115,7 @@ class DeviceConnection:
     identity: BilcIdentity
     socket: WebSocket
     hello: Hello | None = None
+    withdrawn: set[str] = field(default_factory=set)  # offered in HELLO, but removed on the website since
     last_received: float = field(default_factory=time.monotonic)
     closed: asyncio.Event = field(default_factory=asyncio.Event)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -202,6 +205,27 @@ class BilcConnections:
         connection = self.connections.get(device_id)
         return connection.hello if connection else None
 
+    def offered_model(self, device_id: UUID, name: str | None) -> HelloModel | None:
+        """A model the connected device plays (its default for None); None if it's offline, doesn't
+        offer it, or its owner removed it on the website."""
+        connection = self.connections.get(device_id)
+        if connection is None or connection.hello is None:
+            return None
+        model = connection.hello.offered_model(name)
+        return None if model is None or model.name in connection.withdrawn else model
+
+    async def withdraw(self, device_id: UUID, name: str) -> bool:
+        """Stop a connected device offering a model (`MODEL_REMOVE`); False if it couldn't be told."""
+        connection = self.connections.get(device_id)
+        if connection is None:
+            return False
+        connection.withdrawn.add(name)
+        try:
+            await connection.send("MODEL_REMOVE", {"name": name})
+        except (WebSocketDisconnect, OSError, RuntimeError):
+            return False
+        return True
+
     def size_class(self, device_id: UUID) -> SizeClass | None:
         hello = self.hello(device_id)
         return size_class(hello.model.model_dump()) if hello else None
@@ -252,7 +276,7 @@ class BilcConnections:
     async def forfeit(self, device_id: UUID, match_id: UUID, reason: str) -> None:
         await self.send(device_id, "FORFEIT", {"match_id": str(match_id), "reason": reason})
 
-    async def turn(self, device_id: UUID, match_id: UUID, messages: list[Message], max_tokens: int) -> AsyncIterator[str]:
+    async def turn(self, device_id: UUID, match_id: UUID, messages: list[Message], max_tokens: int, phase: str = "opening") -> AsyncIterator[str]:
         """Send one `TURN_REQUEST` and yield its deltas, or raise `DeviceTurnError` on failure.
 
         Closing the generator abandons the turn. The device stops it on `MATCH_END`, and any
@@ -268,7 +292,7 @@ class BilcConnections:
             await connection.send("TURN_REQUEST", {
                 "turn_id": str(turn_id),
                 "match_id": str(match_id),
-                "phase": "opening",
+                "phase": phase,
                 "messages": messages,
                 "max_tokens": max_tokens,
                 "deadline": (datetime.now(timezone.utc) + timedelta(seconds=self.TURN_TIMEOUT)).isoformat(),
@@ -328,7 +352,8 @@ class BilcConnections:
                 hello = await self.handshake(connection)
                 if hello is None or connection.closed.is_set():
                     return
-                if not await self.record_hello(identity, hello):
+                removed = await self.record_hello(identity, hello)
+                if removed is None or removed is False:
                     await connection.close(4403, "Device revoked")
                     return
                 if connection.closed.is_set():
@@ -338,6 +363,9 @@ class BilcConnections:
                 if not pending and self.pending.get(device_id) is pending:
                     del self.pending[device_id]
             connection.hello = hello
+            # Removed on the website while it was offline: never offered on this connection.
+            removed = list(removed) if isinstance(removed, list) else []
+            connection.withdrawn.update(removed)
             previous = self.connections.get(device_id)
             self.connections[device_id] = connection
             if previous is not None:
@@ -347,6 +375,8 @@ class BilcConnections:
                 "heartbeat_interval_s": self.HEARTBEAT_INTERVAL,
             })
             logger.info("BILC %s connected (client %s)", device_id, hello.client_version)
+            for name in removed:
+                await connection.send("MODEL_REMOVE", {"name": name})
             # Reconnected mid-match: the device needs its assignment again.
             assignment = self.assignments.get(device_id)
             if assignment is not None and assignment.side is not None:

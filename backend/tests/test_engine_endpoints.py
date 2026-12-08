@@ -19,7 +19,7 @@ class FakeEndpoint:
         self.requests = []
         self.client = SimpleNamespace(close=AsyncMock())
 
-    async def stream(self, messages, max_tokens=200):
+    async def stream(self, messages, max_tokens=200, **kwargs):
         self.requests.append(messages)
         for delta in self.deltas:
             yield delta
@@ -59,7 +59,7 @@ class MixedMatch(Match):
 async def play(config, deltas):
     match = MixedMatch(config, deltas)
     try:
-        await match.start({"pro": [["Free ", "transit!"]]})
+        await match.start({"pro": [["Free ", "transit!"], ["Fares exclude."]]})
         await match.run()
     finally:
         await match.stop()
@@ -70,9 +70,10 @@ async def test_a_saved_endpoint_plays_against_a_device():
     match = await play(CONFIG, ["Fares ", "fund it."])
     assert match.engine.result["status"] == "completed"
     match.judge.assert_awaited_once()
-    [messages] = match.endpoint.requests
-    assert "Your side: con" in messages[0]["content"] and "Strategy of con" in messages[0]["content"]
-    assert "Strategy of pro" not in messages[0]["content"]
+    opening, response = match.endpoint.requests  # both rounds
+    assert "Your side: con" in opening[0]["content"] and "Strategy of con" in opening[1]["content"]
+    assert "Strategy of pro" not in opening[0]["content"] + opening[1]["content"]
+    assert "Free transit!" in response[1]["content"]  # it answers the device's opening
     con_browser = match.browsers[match.users[1]]
     assert con_browser.history[0]["payload"]["model_display_name"] == "Your model: My Llama"
     assert match.engine.model_names[match.users[1]] == "llama-3.1-70b"

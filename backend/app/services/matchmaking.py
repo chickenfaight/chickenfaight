@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 QueueKey = tuple[UUID, date | None]
 BYOM_KEY: QueueKey = (BYOM_ARENA_ID, None)
+# Everyone playing a day's challenge waits in one queue, whatever model they picked: (DAILY_QUEUE_ID, day).
+DAILY_QUEUE_ID = UUID("00000000-0000-4000-8000-00000000da11")
 
 # How long a BYOM player waits for their own size class before neighboring classes are allowed.
 BYOM_WIDEN_AFTER = 30.0
@@ -44,6 +46,7 @@ class QueueEntry:
     mode: QueueMode       # the player's original choice, even after a quick transfer
     joined_at: float
     model_display_name: str | None = None
+    model_id: UUID | None = None  # the model the player picked, even in the shared daily queue
 
 
 def pair_byom(entries: list[ByomEntry], now: float, widen_after: float = BYOM_WIDEN_AFTER) -> list[tuple[ByomEntry, ByomEntry]]:
@@ -71,8 +74,8 @@ class Matchmaker:
         self.bilc = bilc if bilc is not None else BilcConnections()
         # BYOM players wait here instead of `queues`: they pair by device size class (`pair_byom`).
         self.byom_queue: list[ByomEntry] = []
-        # One queue per (model_id, challenge_day): regular matches use challenge_day None; daily-challenge
-        # players wait in their own queue so they only meet others playing today's challenge.
+        # One queue per (model_id, None) for regular matches; daily-challenge players share one queue per
+        # day, (DAILY_QUEUE_ID, day), so they meet anyone playing today's challenge, and each keeps their model.
         self.queues: defaultdict[QueueKey, list[tuple[UUID, float, int]]] = defaultdict(list)
         self.queued_users: dict[UUID, QueueEntry] = {}
         self.assignments: dict[UUID, UUID] = {} # dict[user_id, match_id]
@@ -121,12 +124,15 @@ class Matchmaker:
                 queue.remove(player1)
                 queue.remove(player2)
 
-                del self.queued_users[players[0][0]]
-                del self.queued_users[players[1][0]]
+                picked = {user_id: self.queued_users.pop(user_id).model_id for user_id, _, _ in players}
                 self.assignments[players[0][0]] = match_id
                 self.assignments[players[1][0]] = match_id
 
-                self.start(GameEngine(match_id, (players[0][0],players[1][0]), model_id, challenge_day))
+                if challenge_day is None:
+                    self.start(GameEngine(match_id, (players[0][0], players[1][0]), model_id, None))
+                else:
+                    self.start(GameEngine(match_id, (players[0][0], players[1][0]), picked[players[0][0]],
+                                          challenge_day, player_models=picked))
         self.match_byom_players()
         await self.match_quick_players()
 
@@ -234,9 +240,10 @@ class Matchmaker:
             self.randomqueue.append((user_id, joined_at))
             self.queued_users[user_id] = QueueEntry(None, "quick", joined_at)
         else:
-            key = (model_id, challenge_day)
+            key = (DAILY_QUEUE_ID, challenge_day) if challenge_day else (model_id, None)
             self.queues[key].append((user_id, joined_at, elo))
-            self.queued_users[user_id] = QueueEntry(key, "daily" if challenge_day else "model", joined_at, model_display_name)
+            self.queued_users[user_id] = QueueEntry(key, "daily" if challenge_day else "model", joined_at,
+                                                    model_display_name, model_id)
 
     def register_byom(self, user_id: UUID, device_id: UUID | None, size_class: SizeClass,
                       endpoint_id: UUID | None = None, device_model: str | None = None) -> None:
@@ -264,7 +271,8 @@ class Matchmaker:
                 "status": "queued",
                 "queue": {
                     "mode": entry.mode,
-                    "model_id": str(entry.key[0]) if entry.key is not None and entry.mode != "quick" else None,
+                    "model_id": (str(entry.model_id or entry.key[0])
+                                 if entry.key is not None and entry.mode != "quick" else None),
                     "model_display_name": entry.model_display_name,
                     "joined_at": datetime.fromtimestamp(entry.joined_at, UTC),
                     "elapsed_seconds": max(0, int(time.time() - entry.joined_at)),

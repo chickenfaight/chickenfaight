@@ -331,14 +331,8 @@ Flags:
 	if err != nil {
 		return err
 	}
-	offered := cfg.Offered()
-	if !slices.Contains(offered, name) {
+	if !cfg.Remove(name) {
 		return fmt.Errorf("%s isn't offered; see bilc model list", name)
-	}
-	rest := slices.DeleteFunc(offered, func(n string) bool { return n == name })
-	cfg.Model.Name, cfg.Models = "", nil
-	if len(rest) > 0 {
-		cfg.Model.Name, cfg.Models = rest[0], rest[1:]
 	}
 	if err := config.Save(path, cfg); err != nil {
 		return err

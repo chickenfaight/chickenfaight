@@ -35,7 +35,7 @@ class MatchReport:
     result: dict             # the MATCH_RESULT payload
     ended_at: datetime
     model_names: dict[UUID, str | None] = field(default_factory=dict)  # user_id -> the model they used
-    truncated: frozenset[str] = frozenset()  # sides whose argument hit the length limit
+    truncated: frozenset[str] = frozenset()  # "side:phase" of turns trimmed to the length limit
     rating_ladder_slug: str | None = None
     rated_surrender: bool = False  # explicit surrender, including when restored from the result journal
 
@@ -47,6 +47,17 @@ class MatchReport:
         if self.result.get("status") != "completed" or self.result.get("end_reason") != "judged":
             raise ValueError("Only a completed judged match can have a scorecard")
         return Scorecard.model_validate(scores)
+
+
+def _result_turns(result: dict) -> list[dict]:
+    """The result's turns in order. Results journaled before responses existed carry
+    `arguments: { pro, con }`, the two openings."""
+    if isinstance(result.get("turns"), list):
+        return [turn for turn in result["turns"] if isinstance(turn, dict)
+                and turn.get("side") in ("pro", "con") and turn.get("phase") in ("opening", "rebuttal")
+                and isinstance(turn.get("content"), str)]
+    arguments = result.get("arguments") or {}
+    return [{"side": side, "phase": "opening", "content": arguments.get(side) or ""} for side in ("pro", "con")]
 
 
 def _storable(text: str) -> str:
@@ -193,12 +204,12 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
                 match_id=report.match_id, side=side, user_id=user_id if user_id in existing else None,
                 model_name=report.model_names.get(user_id),
             ))
-        for index, side in enumerate(("pro", "con")):
-            content = _storable(result.get("arguments", {}).get(side, ""))
+        for index, turn in enumerate(_result_turns(result)):
+            content = _storable(turn["content"])
             if content.strip():
                 session.add(Turn(
-                    match_id=report.match_id, index=index, side=side, phase=Phase.OPENING,
-                    content=content, truncated=side in report.truncated,
+                    match_id=report.match_id, index=index, side=turn["side"], phase=Phase(turn["phase"]),
+                    content=content, truncated=f"{turn['side']}:{turn['phase']}" in report.truncated,
                 ))
         await session.flush()
 

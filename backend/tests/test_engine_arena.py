@@ -38,19 +38,50 @@ class ArenaEngineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(state["topic"]["pro_position"], "Transit should be free.")
             self.assertEqual(state["model_display_name"], "Test model")
 
-    async def test_turn_end_follows_deltas_only_for_its_author(self):
+    async def test_both_players_see_progress_but_never_the_text(self):
         player, opponent = self.players
         own, other = AsyncMock(), AsyncMock()
         self.engine.connections = {player: SimpleNamespace(send_json=own), opponent: SimpleNamespace(send_json=other)}
         self.engine.model_clients[player] = RecordingClient()
         self.engine.prompts[player] = "A private strategy."
         self.engine.prompt_received[player].set()
-        await self.engine.generate_arguments(player)
-        self.assertEqual([call.args[0]["type"] for call in own.call_args_list], ["TURN_DELTA", "TURN_DELTA", "TURN_END"])
-        other.assert_not_awaited()
+        await self.engine.generate_turn(player, "opening")
+        for socket in (own, other):
+            messages = [call.args[0] for call in socket.call_args_list]
+            self.assertEqual({message["type"] for message in messages}, {"TURN_PROGRESS"})
+            self.assertEqual(messages[-1]["payload"], {"side": "pro", "phase": "opening", "chars": 17, "done": True})
+            self.assertNotIn("argument", str(messages))
+
+    async def test_a_round_is_revealed_to_both_with_the_end_of_its_pause(self):
+        self.engine.TYPE_CHARS_PER_SECOND, self.engine.SPEAKER_GAP_SECONDS, self.engine.PAUSE_SECONDS = 25, 0.6, 5
+        for player in self.players:
+            self.engine.connections[player] = SimpleNamespace(send_json=AsyncMock())
+        self.engine.turns["opening"] = {"pro": "Pro says.", "con": ""}
+        before = datetime.now(timezone.utc)
+        await self.engine.reveal("opening")
+        for socket in self.engine.connections.values():
+            reveal = socket.send_json.call_args.args[0]
+            self.assertEqual(reveal["type"], "ROUND_REVEAL")
+            self.assertEqual(reveal["payload"]["turns"], {"pro": "Pro says.", "con": ""})
+            self.assertEqual(reveal["payload"]["phase"], "opening")
+        # 9 + 11 ("No message.") characters at 25 a second, the gap between speakers, then the pause.
+        wait = (datetime.fromisoformat(reveal["payload"]["deadline"]) - before).total_seconds()
+        self.assertAlmostEqual(wait, 20 / 25 + 0.6 + 5, delta=0.2)
+
+    async def test_the_next_reveal_waits_for_the_pause(self):
+        self.engine.TYPE_CHARS_PER_SECOND, self.engine.PAUSE_SECONDS = 1e9, 0.05
+        for player in self.players:
+            self.engine.connections[player] = SimpleNamespace(send_json=AsyncMock())
+        await self.engine.reveal("opening")
+        response = asyncio.create_task(self.engine.reveal("rebuttal"))
+        await asyncio.sleep(0.01)
+        self.assertFalse(response.done())
+        await asyncio.wait_for(response, 1)
 
     async def test_result_shares_arguments_but_never_prompts(self):
-        self.engine.arguments = {"pro": "Pro argument.", "con": "Con argument."}
+        for phase, (pro, con) in {"opening": ("Pro opens.", "Con opens."), "rebuttal": ("Pro answers.", "Con answers.")}.items():
+            self.engine.turns[phase] = {"pro": pro, "con": con}
+            self.engine.completed_turns.update({(phase, "pro"), (phase, "con")})
         self.engine.prompts = {self.players[0]: "PRIVATE PRO", self.players[1]: "PRIVATE CON"}
         self.engine.verdict = scored_verdict("con", "More persuasive.")
         for player in self.players:
@@ -58,7 +89,12 @@ class ArenaEngineTests(unittest.IsolatedAsyncioTestCase):
         await self.engine.broadcast_verdict()
         for socket in self.engine.connections.values():
             result = socket.send_json.call_args.args[0]["payload"]
-            self.assertEqual(result["arguments"], self.engine.arguments)
+            self.assertEqual(result["turns"], [
+                {"side": "pro", "phase": "opening", "content": "Pro opens."},
+                {"side": "con", "phase": "opening", "content": "Con opens."},
+                {"side": "pro", "phase": "rebuttal", "content": "Pro answers."},
+                {"side": "con", "phase": "rebuttal", "content": "Con answers."},
+            ])
             self.assertEqual(result["winner"], "con")
             self.assertEqual(result["scorecard"], self.engine.verdict.scorecard.model_dump())
             self.assertNotIn("PRIVATE", str(result))
@@ -66,7 +102,7 @@ class ArenaEngineTests(unittest.IsolatedAsyncioTestCase):
     async def test_expired_prompt_does_not_start_inference(self):
         self.engine.prompt_deadline = datetime.now(timezone.utc) - timedelta(seconds=1)
         with self.assertRaises(PromptDeadlineExpired):
-            await self.engine.generate_arguments(self.players[0])
+            await self.engine.generate_turn(self.players[0], "opening")
 
     async def test_late_submission_is_rejected_by_server(self):
         self.engine.prompt_deadline = datetime.now(timezone.utc) - timedelta(seconds=1)
@@ -150,7 +186,9 @@ class ArenaEngineTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(clients), 1)
         self.assertEqual(clients[0].model, api_model_id)
-        self.assertEqual(len(clients[0].calls), 2)
+        self.assertEqual(len(clients[0].calls), 4)  # both sides' openings and responses
+        judged = self.engine.judge_clients.judge.await_args.args
+        self.assertEqual(judged[1], {"opening": "Opening argument.", "response": "Opening argument."})
         for player, socket in self.engine.connections.items():
             messages = [call.args[0] for call in socket.send_json.call_args_list]
             state = next(message["payload"] for message in messages if message["type"] == "MATCH_STATE")
@@ -181,7 +219,7 @@ class ScriptedClient:
         self.scripts = list(scripts)
         self.calls = 0
 
-    async def stream(self, messages, max_tokens=400):
+    async def stream(self, messages, max_tokens=400, **kwargs):
         script = self.scripts[self.calls]
         self.calls += 1
         for step in script:
@@ -204,9 +242,9 @@ async def test_a_failed_cloud_turn_waits_before_retrying(monkeypatch):
     engine.prompts = {player: "Strategy"}
     engine.model_clients[player] = ScriptedClient([ValueError("rate limited")], ["Second try."])
     with patch("app.engine.game_engine.asyncio.sleep", new=AsyncMock()) as sleep:
-        await engine.generate_cloud_argument(player)
+        await engine.generate_cloud_turn(player, "opening")
     sleep.assert_awaited_once_with(3)
-    assert engine.arguments["pro"] == "Second try."
+    assert engine.turns["opening"]["pro"] == "Second try."
 
 
 async def test_the_result_is_saved_before_players_are_told():
@@ -242,40 +280,41 @@ class ArgumentLimitTests(unittest.IsolatedAsyncioTestCase):
     def sent(self, kind):
         return [call.args[0]["payload"] for call in self.socket.send_json.await_args_list if call.args[0]["type"] == kind]
 
-    async def test_limits_are_200_tokens_and_2000_characters(self):
-        self.assertEqual((self.engine.MAX_TOKENS, self.engine.MAX_ARGUMENT_CHARS), (200, 2000))
+    async def test_limits_are_80_tokens_and_160_characters(self):
+        self.assertEqual((self.engine.MAX_TOKENS, self.engine.MAX_TURN_CHARS), (80, 160))
         calls = []
 
-        async def stream(messages, max_tokens):
-            calls.append((messages, max_tokens))
+        async def stream(messages, max_tokens, **kwargs):
+            calls.append((messages, max_tokens, kwargs))
             yield "Fine."
 
         self.engine.model_clients[self.player] = SimpleNamespace(stream=stream)
-        await self.engine.generate_arguments(self.player)
-        messages, max_tokens = calls[0]
-        self.assertEqual(max_tokens, 200)
-        self.assertIn("under 120 words", messages[0]["content"])
+        await self.engine.generate_turn(self.player, "opening")
+        messages, max_tokens, kwargs = calls[0]
+        self.assertEqual((max_tokens, kwargs), (80, {"phase": "opening"}))
+        self.assertIn("at most 160 characters", messages[0]["content"])
 
     async def test_output_at_the_limit_is_untouched(self):
-        self.engine.model_clients[self.player] = ScriptedClient(["x" * 1999, "y"])
-        await self.engine.generate_arguments(self.player)
-        self.assertEqual(self.engine.arguments["pro"], "x" * 1999 + "y")
+        self.engine.model_clients[self.player] = ScriptedClient(["x" * 159, "y"])
+        await self.engine.generate_turn(self.player, "opening")
+        self.assertEqual(self.engine.turns["opening"]["pro"], "x" * 159 + "y")
+        self.assertEqual(self.engine.truncated, set())
 
-    async def test_over_length_output_is_cut_and_the_turn_still_succeeds(self):
-        client = ScriptedClient(["x" * 1990, "y" * 20, "never read", "hang"])
+    async def test_over_length_output_is_trimmed_and_the_turn_still_succeeds(self):
+        client = ScriptedClient(["Free transit gets every worker to their job. ", "y" * 200, "never read", "hang"])
         self.engine.model_clients[self.player] = client
-        await asyncio.wait_for(self.engine.generate_arguments(self.player), 2)
-        self.assertEqual(self.engine.arguments["pro"], "x" * 1990 + "y" * 10)
-        self.assertEqual(self.engine.truncated, {"pro"})
-        # The browser sees exactly the kept text, then the normal end of the turn.
-        self.assertEqual("".join(p["delta"] for p in self.sent("TURN_DELTA")), self.engine.arguments["pro"])
-        self.assertEqual(self.sent("TURN_END"), [{}])
+        await asyncio.wait_for(self.engine.generate_turn(self.player, "opening"), 2)
+        self.assertEqual(self.engine.turns["opening"]["pro"], "Free transit gets every worker to their job.")
+        self.assertEqual(self.engine.truncated, {"pro:opening"})
+        progress = self.sent("TURN_PROGRESS")
+        self.assertTrue(all(p["chars"] <= 160 for p in progress))
+        self.assertTrue(progress[-1]["done"])
         self.assertEqual(client.calls, 1)  # not a failure, so no retry
 
     async def test_one_huge_delta_is_cut(self):
         self.engine.model_clients[self.player] = ScriptedClient(["z" * 100_000])
-        await self.engine.generate_arguments(self.player)
-        self.assertEqual(len(self.engine.arguments["pro"]), 2000)
+        await self.engine.generate_turn(self.player, "opening")
+        self.assertEqual(len(self.engine.turns["opening"]["pro"]), 160)
 
 
 class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
@@ -304,38 +343,39 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
         client = ScriptedClient([TimeoutError(diagnostic)], ["Retried ", "argument."])
         self.engine.model_clients[self.player] = client
         with self.assertLogs("app.engine.game_engine", "WARNING") as captured:
-            await self.engine.generate_arguments(self.player)
+            await self.engine.generate_turn(self.player, "opening")
         [warning] = captured.output
         self.assertNotIn(diagnostic, warning)
         self.assertIn("TimeoutError", warning)
         self.assertEqual(client.calls, 2)
-        self.assertEqual(self.engine.arguments["pro"], "Retried argument.")
-        self.assertEqual(self.sent_types(), ["TURN_DELTA", "TURN_DELTA", "TURN_END"])
+        self.assertEqual(self.engine.turns["opening"]["pro"], "Retried argument.")
+        self.assertEqual(set(self.sent_types()), {"TURN_PROGRESS"})
 
     async def test_turn_failing_twice_is_a_model_failure(self):
         self.engine.model_clients[self.player] = ScriptedClient([ValueError()], [ValueError()])
         with self.assertRaises(ModelFailure):
-            await self.engine.generate_arguments(self.player)
-        self.assertNotIn("TURN_END", self.sent_types())
+            await self.engine.generate_turn(self.player, "opening")
+        done = [call.args[0]["payload"]["done"] for call in self.socket.send_json.call_args_list]
+        self.assertNotIn(True, done)
 
-    async def test_turn_failing_after_streaming_is_not_retried(self):
-        client = ScriptedClient(["Partial ", TimeoutError()], ["never used"])
+    async def test_turn_failing_after_streaming_is_retried_from_scratch(self):
+        # Nobody has seen the text, so a half-written turn simply starts over.
+        client = ScriptedClient(["Partial ", TimeoutError()], ["Whole argument."])
         self.engine.model_clients[self.player] = client
-        with self.assertRaises(ModelFailure):
-            await self.engine.generate_arguments(self.player)
-        self.assertEqual(client.calls, 1)
+        await self.engine.generate_turn(self.player, "opening")
+        self.assertEqual((client.calls, self.engine.turns["opening"]["pro"]), (2, "Whole argument."))
 
     async def test_first_token_timeout(self):
         self.engine.FIRST_TOKEN_TIMEOUT = 0.01
         self.engine.model_clients[self.player] = ScriptedClient(["hang"], ["hang"])
         with self.assertRaises(ModelFailure):
-            await self.engine.generate_arguments(self.player)
+            await self.engine.generate_turn(self.player, "opening")
 
     async def test_total_turn_timeout(self):
         self.engine.TURN_TIMEOUT = 0.05
-        self.engine.model_clients[self.player] = ScriptedClient(["Started", "hang"])
+        self.engine.model_clients[self.player] = ScriptedClient(["Started", "hang"], ["Again", "hang"])
         with self.assertRaises(ModelFailure):
-            await self.engine.generate_arguments(self.player)
+            await self.engine.generate_turn(self.player, "opening")
 
     async def run_engine(self, judge):
         self.engine.joined.update(self.players)
@@ -359,10 +399,10 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_model_failure_voids_match_without_judging(self):
         judge = AsyncMock()
 
-        async def fail(player):
+        async def fail(player, phase):
             raise ModelFailure("pro")
 
-        with patch.object(self.engine, "generate_arguments", side_effect=fail):
+        with patch.object(self.engine, "generate_turn", side_effect=fail):
             result = await self.run_engine(judge)
         payload = result.call_args.args[0]
         self.assertEqual((payload["winner"], payload["status"], payload["end_reason"]), (None, "voided", "model_failure"))
@@ -373,7 +413,7 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
         diagnostic = "test-only judge diagnostic"
         judge = AsyncMock(side_effect=[ValueError(diagnostic), verdict])
         with (
-            patch.object(self.engine, "generate_arguments", new=AsyncMock()),
+            patch.object(self.engine, "generate_turn", new=AsyncMock()),
             self.assertLogs("app.engine.game_engine", "WARNING") as captured,
         ):
             result = await self.run_engine(judge)
@@ -387,7 +427,7 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_judge_failing_twice_voids_match(self):
         judge = AsyncMock(side_effect=[TimeoutError(), ValueError()])
-        with patch.object(self.engine, "generate_arguments", new=AsyncMock()):
+        with patch.object(self.engine, "generate_turn", new=AsyncMock()):
             result = await self.run_engine(judge)
         payload = result.call_args.args[0]
         self.assertEqual((payload["winner"], payload["status"], payload["end_reason"]), (None, "voided", "judge_failure"))
@@ -396,20 +436,20 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_turn_is_retried(self):
         client = ScriptedClient([], ["Real ", "argument."])
         self.engine.model_clients[self.player] = client
-        await self.engine.generate_arguments(self.player)
+        await self.engine.generate_turn(self.player, "opening")
         self.assertEqual(client.calls, 2)
-        self.assertEqual(self.engine.arguments["pro"], "Real argument.")
+        self.assertEqual(self.engine.turns["opening"]["pro"], "Real argument.")
 
     async def test_whitespace_turn_is_retried_without_keeping_it(self):
         client = ScriptedClient(["  \n"], ["Real argument."])
         self.engine.model_clients[self.player] = client
-        await self.engine.generate_arguments(self.player)
-        self.assertEqual(self.engine.arguments["pro"], "Real argument.")
+        await self.engine.generate_turn(self.player, "opening")
+        self.assertEqual(self.engine.turns["opening"]["pro"], "Real argument.")
 
     async def test_empty_twice_is_a_model_failure(self):
         self.engine.model_clients[self.player] = ScriptedClient([], [])
         with self.assertRaises(ModelFailure):
-            await self.engine.generate_arguments(self.player)
+            await self.engine.generate_turn(self.player, "opening")
 
 
 
@@ -583,3 +623,24 @@ async def test_report_names_the_model_except_in_byom(byom):
     ):
         await engine.report_game()
     assert record.await_args.args[1].model_id == (None if byom else engine.model_id)
+
+
+async def test_a_daily_match_gives_each_player_the_model_they_picked():
+    players = (uuid4(), uuid4())
+    picked = {players[0]: uuid4(), players[1]: uuid4()}
+    with patch("app.engine.game_engine.OpenAIModelClient"):
+        engine = GameEngine(uuid4(), players, picked[players[0]], player_models=picked)
+    models = {picked[players[0]]: SimpleNamespace(api_model_id="model-a", display_name="Model A"),
+              picked[players[1]]: SimpleNamespace(api_model_id="model-b", display_name="Model B")}
+    with (
+        patch("app.engine.game_engine.SessionFactory", return_value=AsyncMock()),
+        patch("app.engine.game_engine.ArenaService") as arenas,
+        patch("app.engine.game_engine.TopicRepository") as topics,
+        patch.object(engine, "play", new=AsyncMock()),
+    ):
+        arenas.return_value.get_active = AsyncMock(side_effect=lambda model_id: models[model_id])
+        topics.return_value.get_random_active = AsyncMock(return_value=SimpleNamespace(topic="T"))
+        engine.judge_clients = SimpleNamespace(client=SimpleNamespace(close=AsyncMock()))
+        await engine.run()
+    assert [engine.display_name(player) for player in players] == ["Model A", "Model B"]
+    assert engine.model_names == {players[0]: "Model A", players[1]: "Model B"}

@@ -5,7 +5,7 @@ test.afterEach(cleanupAccounts);
 
 const matchId = "33333333-3333-4333-8333-333333333333";
 const initial = { type: "MATCH_STATE", payload: { model_display_name: "Controlled model", topic: { category: "T", topic: "Controlled topic", pro_position: "P", con_position: "C" }, you: "pro", deadline: new Date(Date.now() + 120000).toISOString(), challenge: null } };
-const result = { type: "MATCH_RESULT", payload: { winner: "pro", reason: "Saved result", status: "completed", end_reason: "judged", arguments: { pro: "literal", con: "other" } } };
+const result = { type: "MATCH_RESULT", payload: { winner: "pro", reason: "Saved result", status: "completed", end_reason: "judged", turns: [{ side: "pro", phase: "opening", content: "literal" }, { side: "con", phase: "opening", content: "other" }] } };
 
 test("the side chooser is keyboard accessible on a phone and reveals the opponent before prompting", async ({ page, context }) => {
   const me = await account(context);
@@ -87,7 +87,7 @@ test("one socket in Strict Mode, rejected prompts can retry, heartbeat echoes, r
   const submitButton = page.getByRole("button", { name: "Submit prompt" });
   await editor.fill("Use concrete evidence.");
   await submitButton.press("Enter");
-  await expect(page.getByRole("heading", { name: "Your AI’s argument" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Opening statements", level: 2 })).toBeFocused();
   await expect.poll(() => received.filter(m => m.type === "SUBMIT_PROMPT").length).toBe(1);
   socket!.send(JSON.stringify({ type: "ERROR", payload: { code: "PROMPT_BREAKS_CHALLENGE", message: "Edit and retry" } }));
   await expect(editor).toBeFocused();
@@ -98,13 +98,27 @@ test("one socket in Strict Mode, rejected prompts can retry, heartbeat echoes, r
   const heartbeat = { type: "HEARTBEAT", payload: { ts: 12345 } };
   socket!.send(JSON.stringify(heartbeat));
   await expect.poll(() => received.some(m => JSON.stringify(m) === JSON.stringify(heartbeat))).toBe(true);
-  socket!.send(JSON.stringify({ type: "TURN_DELTA", payload: { delta: "**literal** <script>window.bad=true</script>" } }));
+  // While models write, both sides show progress and no text.
+  socket!.send(JSON.stringify({ type: "TURN_PROGRESS", payload: { side: "con", phase: "opening", chars: 40, done: false } }));
+  socket!.send(JSON.stringify({ type: "TURN_PROGRESS", payload: { side: "pro", phase: "opening", chars: 90, done: true } }));
+  await expect(page.getByText("Done. Waiting to reveal…", { exact: true })).toBeVisible();
+  await expect(page.getByText("Writing…", { exact: true })).toBeVisible();
+  // Both openings appear together, as plain text.
+  // The responses are written during the pause; their progress shows only once it's over.
+  socket!.send(JSON.stringify({ type: "TURN_PROGRESS", payload: { side: "pro", phase: "rebuttal", chars: 10, done: false } }));
+  socket!.send(JSON.stringify({ type: "ROUND_REVEAL", payload: { phase: "opening", turns: { pro: "**literal** <script>window.bad=true</script>", con: "Fares keep buses running." }, deadline: new Date(Date.now() + 4000).toISOString() } }));
   await expect(page.getByText("**literal** <script>window.bad=true</script>", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fares keep buses running.", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => "bad" in window)).toBe(false);
-  socket!.send(JSON.stringify({ type: "TURN_END", payload: {} }));
-  await expect(page.getByText("Waiting for your opponent…", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("status")).toHaveText("Opening statements");
+  await expect(page.getByRole("button", { name: /ready/i })).toHaveCount(0);
+  // The pause ends before the responses are ready: response time shows their progress.
+  await expect(page.getByRole("banner").getByRole("status")).toHaveText("Response time", { timeout: 10000 });
+  await expect(page.getByText("Writing…", { exact: true })).toBeVisible();
+  socket!.send(JSON.stringify({ type: "ROUND_REVEAL", payload: { phase: "rebuttal", turns: { pro: "Access beats fares.", con: "Someone has to pay." }, deadline: new Date(Date.now() + 15000).toISOString() } }));
+  await expect(page.getByText("Someone has to pay.", { exact: true })).toBeVisible();
   socket!.send(JSON.stringify({ type: "JUDGING", payload: {} }));
-  await expect(page.getByText("Waiting for the verdict…", { exact: true })).toBeVisible();
+  await expect(page.getByText("The judge is deciding…", { exact: true })).toBeVisible();
   socket!.send(JSON.stringify(result));
   await expect(page.getByText("Saved result", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "You won." })).toBeFocused();
@@ -121,7 +135,7 @@ test("malformed socket updates show an actionable error", async ({ page, context
   await expect(page.getByRole("link", { name: "Back to lobby", exact: true })).toBeVisible();
 });
 
-test("a phone can reach the timed prompt controls and see judging while reading a long argument", async ({ page, context }) => {
+test("a phone can reach the timed prompt controls and see judging while reading the debate", async ({ page, context }) => {
   await account(context);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -142,14 +156,15 @@ test("a phone can reach the timed prompt controls and see judging while reading 
   await expect(page.getByRole("button", { name: "Submit prompt" })).toBeInViewport({ ratio: 1 });
   await expect(editor).toHaveAccessibleDescription(/Write a strategy with 120 characters or fewer/);
   await submit(page);
-  const argument = "A long argument about public transit. ".repeat(80).trim();
-  socket!.send(JSON.stringify({ type: "TURN_DELTA", payload: { delta: argument } }));
+  const argument = "A full-length argument about public transit that uses every one of its characters to make the case for free fares in big cities today.";
+  socket!.send(JSON.stringify({ type: "ROUND_REVEAL", payload: { phase: "opening", turns: { pro: argument, con: argument.toUpperCase() }, deadline: new Date(Date.now() + 15000).toISOString() } }));
+  socket!.send(JSON.stringify({ type: "ROUND_REVEAL", payload: { phase: "rebuttal", turns: { pro: argument.replace("full", "long"), con: argument.replace("full", "wide") }, deadline: new Date(Date.now() + 15000).toISOString() } }));
   await expect(page.getByText(argument, { exact: true })).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(200);
   socket!.send(JSON.stringify({ type: "JUDGING", payload: {} }));
   const phase = page.getByRole("banner").getByRole("status");
-  await expect(phase).toHaveText("Waiting for the verdict…");
+  await expect(phase).toHaveText("The judge is deciding…");
   await expect(phase).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(200);
 });
@@ -231,12 +246,11 @@ test("a leave dialog changes when judging starts and the lobby waits for the res
   });
   await page.goto(`/match/${matchId}`);
   await submit(page);
-  socket!.send(JSON.stringify({ type: "TURN_END", payload: {} }));
-  await expect(page.getByRole("banner").getByRole("status")).toHaveText("Waiting for your opponent…");
+  socket!.send(JSON.stringify({ type: "TURN_PROGRESS", payload: { side: "pro", phase: "opening", chars: 50, done: true } }));
+  await expect(page.getByRole("banner").getByRole("status")).toHaveText("The models are writing…");
   await page.getByRole("button", { name: "Leave debate…" }).click();
   await expect(page.getByRole("dialog", { name: "Leave and forfeit?" })).toBeVisible();
   socket!.send(JSON.stringify({ type: "JUDGING", payload: {} }));
-  socket!.send(JSON.stringify({ type: "TURN_END", payload: {} }));
   const dialog = page.getByRole("dialog", { name: "Leave before the verdict?" });
   await expect(dialog).toHaveAccessibleDescription(/verdict and any rewards will appear in debate history/);
   await expect(dialog.getByRole("button", { name: "Stay" })).toBeFocused();

@@ -24,6 +24,14 @@ async def next_payload(socket, kind):
     return message["payload"]
 
 
+async def skip_to(socket, kind):
+    """The next message of this type, skipping others (progress and reveals)."""
+    while True:
+        message = await asyncio.wait_for(socket.sent.get(), 1)
+        if message["type"] == kind:
+            return message["payload"]
+
+
 @pytest.fixture
 async def match(monkeypatch):
     fake_client = SimpleNamespace(client=SimpleNamespace(close=AsyncMock()))
@@ -231,9 +239,9 @@ async def test_surrender_after_own_turn_cancels_opponents_pending_generation(mat
     a, b = connect(first), connect(second)
     entered, cancelled = asyncio.Event(), asyncio.Event()
 
-    async def generate(player):
+    async def generate(player, phase):
         if player == first:
-            game.arguments["pro"] = "First argument."
+            game.turns["opening"]["pro"] = "First argument."
         else:
             entered.set()
             try:
@@ -241,26 +249,47 @@ async def test_surrender_after_own_turn_cancels_opponents_pending_generation(mat
             finally:
                 cancelled.set()
 
-    game.generate_cloud_argument = generate
+    game.generate_cloud_turn = generate
     game.judge_clients.judge = AsyncMock()
     engine = start()
     await open_prompt_window(a, b)
     await submit_both_prompts(a, b)
-    await next_payload(a, "TURN_END")
+    assert (await skip_to(a, "TURN_PROGRESS"))["done"]
     await asyncio.wait_for(entered.wait(), 1)
     a.messages.put_nowait({"type": "RESIGN", "payload": {}})
     b.messages.put_nowait({"type": "RESIGN", "payload": {}})
     for socket in (a, b):
-        result = await next_payload(socket, "MATCH_RESULT")
+        result = await skip_to(socket, "MATCH_RESULT")
         assert (result["winner"], result["end_reason"]) == ("con", "resigned")
     await asyncio.wait_for(engine, 1)
     assert game.rated_surrender and cancelled.is_set()
     game.judge_clients.judge.assert_not_awaited()
 
 
+async def test_surrender_still_counts_during_the_pause_after_the_openings(match):
+    game, connect, start = match
+    game.PAUSE_SECONDS = 30
+    first, second = game.players
+    a, b = connect(first), connect(second)
+
+    async def generate(player, phase):
+        game.turns[phase][game.sides[player]] = f"{phase} text."
+
+    game.generate_cloud_turn = generate
+    game.judge_clients.judge = AsyncMock()
+    engine = start()
+    await open_prompt_window(a, b)
+    await submit_both_prompts(a, b)
+    assert (await skip_to(a, "ROUND_REVEAL"))["phase"] == "opening"
+    await a.messages.put({"type": "RESIGN", "payload": {}})
+    result = await skip_to(b, "MATCH_RESULT")
+    assert (result["winner"], result["end_reason"]) == ("con", "resigned")
+    await asyncio.wait_for(engine, 1)
+    game.judge_clients.judge.assert_not_awaited()
+
+
 @pytest.mark.parametrize("judge_succeeds", [True, False])
-async def test_completed_generation_blocks_surrender_before_turn_end_delivery(match, judge_succeeds):
-    end_waiting, release_end = asyncio.Event(), asyncio.Event()
+async def test_once_judging_starts_leaving_no_longer_forfeits(match, judge_succeeds):
     judge_started, release_judge = asyncio.Event(), asyncio.Event()
     departed = asyncio.Event()
 
@@ -269,19 +298,12 @@ async def test_completed_generation_blocks_surrender_before_turn_end_delivery(ma
             await super().close(code, reason)
             departed.set()
 
-    class DelayedTurnEndSocket(Socket):
-        async def send_json(self, message):
-            if message["type"] == "TURN_END":
-                end_waiting.set()
-                await release_end.wait()
-            await super().send_json(message)
-
     game, connect, start = match
     first, second = game.players
-    a, b = connect(first, DepartingSocket()), connect(second, DelayedTurnEndSocket())
+    a, b = connect(first, DepartingSocket()), connect(second)
 
-    async def generate(player):
-        game.arguments[game.sides[player]] = "Finished argument."
+    async def generate(player, phase):
+        game.turns[phase][game.sides[player]] = "Finished argument."
 
     async def judge(*args):
         judge_started.set()
@@ -290,32 +312,29 @@ async def test_completed_generation_blocks_surrender_before_turn_end_delivery(ma
             raise ValueError("Unparseable verdict")
         return scored_verdict("pro", "Sharper.")
 
-    game.generate_cloud_argument = generate
+    game.generate_cloud_turn = generate
     game.judge_clients.judge = judge
     engine = start()
     await open_prompt_window(a, b)
     await submit_both_prompts(a, b)
-    await next_payload(a, "TURN_END")
-    await asyncio.wait_for(end_waiting.wait(), 1)
-    assert game.generation_complete and not judge_started.is_set()
+    await asyncio.wait_for(judge_started.wait(), 1)
+    assert game.generation_complete
+    assert await skip_to(a, "JUDGING") == {}
 
     await a.messages.put({"type": "RESIGN", "payload": {}})
-    assert await next_payload(a, "JUDGING") == {}
+    assert await skip_to(a, "JUDGING") == {}
     game.resign(second)  # Account deletion also leaves judging intact.
     assert game.result is None and not game.resigned.is_set()
 
     b_reconnected = connect(second)
     await b_reconnected.messages.put(JOIN)
-    assert await next_payload(b_reconnected, "JUDGING") == {}
+    assert await skip_to(b_reconnected, "JUDGING") == {}
     await a.messages.put(WebSocketDisconnect())
     await asyncio.wait_for(departed.wait(), 1)
     assert first not in game.connections
-    release_end.set()
-    await next_payload(b_reconnected, "JUDGING")
-    await asyncio.wait_for(judge_started.wait(), 1)
     release_judge.set()
 
-    result = await next_payload(b_reconnected, "MATCH_RESULT")
+    result = await skip_to(b_reconnected, "MATCH_RESULT")
     expected = ("completed", "pro", "judged") if judge_succeeds else ("voided", None, "judge_failure")
     assert (result["status"], result["winner"], result["end_reason"]) == expected
     assert not game.rated_surrender
@@ -325,20 +344,23 @@ async def test_completed_generation_blocks_surrender_before_turn_end_delivery(ma
 async def test_stalled_match_notifications_do_not_block_judging_or_other_player(match):
     class StalledSocket(Socket):
         async def send_json(self, message):
-            if message["type"] in {"TURN_END", "JUDGING", "MATCH_RESULT"}:
+            if message["type"] in {"TURN_PROGRESS", "ROUND_REVEAL", "JUDGING", "MATCH_RESULT"}:
                 await asyncio.Event().wait()
             await super().send_json(message)
 
     game, connect, start = match
     game.NOTIFICATION_SEND_TIMEOUT = 0.02
     a, b = connect(game.players[0], StalledSocket()), connect(game.players[1])
-    game.generate_cloud_argument = AsyncMock()
+    async def generate(player, phase):
+        game.turns[phase][game.sides[player]] = "Text."
+
+    game.generate_cloud_turn = generate
     game.judge_clients.judge = AsyncMock(return_value=scored_verdict("pro", "Sharper."))
     engine = start()
     await open_prompt_window(a, b)
     await submit_both_prompts(a, b)
-    await next_payload(b, "TURN_END")
-    await next_payload(b, "JUDGING")
-    assert (await next_payload(b, "MATCH_RESULT"))["end_reason"] == "judged"
+    await skip_to(b, "ROUND_REVEAL")
+    await skip_to(b, "JUDGING")
+    assert (await skip_to(b, "MATCH_RESULT"))["end_reason"] == "judged"
     await asyncio.wait_for(engine, 1)
     assert game.finished.is_set()

@@ -21,7 +21,7 @@ function MatchRow({ match, index }: { match: MatchSummary; index: number }) {
   const endedAt = new Date(match.ended_at);
   return <li className="animate-rise" style={{ animationDelay: `${Math.min(index, 10) * 40}ms` }}>
     <Link href={`/matches/${encodeURIComponent(match.id)}`} className="group flex flex-wrap items-center gap-x-4 gap-y-3 rounded-inset border border-line bg-inset/50 p-4 transition-[border-color,background-color,transform] duration-(--duration-fast) hover:border-line-strong hover:bg-inset active:scale-[0.995] focus-ring">
-      <span className={`stat w-14 shrink-0 rounded-control border py-1.5 text-center text-base uppercase ${OUTCOME_COLOR[match.outcome]}`}>{OUTCOME_LABEL[match.outcome]}</span>
+      <span className={`stat w-14 shrink-0 rounded-control border py-1.5 text-center text-base ${OUTCOME_COLOR[match.outcome]}`}>{OUTCOME_LABEL[match.outcome]}</span>
       <span className="min-w-0 flex-1">
         <span className="block break-words text-sm font-bold leading-snug [overflow-wrap:anywhere]">{match.topic ?? "Topic removed"}</span>
         <span className="mt-1 block truncate text-xs text-ink-muted">vs {opponentName(match)}</span>

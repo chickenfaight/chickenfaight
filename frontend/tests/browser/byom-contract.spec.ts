@@ -52,7 +52,7 @@ test("real Go clients play through the Python backend and return idle", async ({
     await Promise.all([submit(page), submit(other)]);
     await expect(page.getByRole("heading", { name: /why the judge/i })).toBeVisible();
     await expect(other.getByRole("heading", { name: /why the judge/i })).toBeVisible();
-    await expect(page.getByText("Local contract argument", { exact: true })).toBeVisible();
+    await expect(page.getByText("Local contract argument", { exact: true })).toHaveCount(4);  // both rounds, both sides
     for (const browserContext of [context, otherContext]) {
       await expect.poll(async () => (await (await browserContext.request.get(`${backend}/v1/bilc/devices`)).json())[0]?.status).toBe("idle");
     }

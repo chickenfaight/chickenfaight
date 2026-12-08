@@ -10,10 +10,12 @@ const selection = { type: "SIDE_SELECTION_OPEN", payload: {
 } };
 const intro = { type: "MATCH_INTRO", payload: { ...state.payload, deadline: null } };
 test("match parser accepts every implemented message", () => {
-  for (const message of [state, intro, selection, { type: "TURN_DELTA", payload: { delta: "<script>literal</script>" } },
-    ...["TURN_END", "JUDGING", "HEARTBEAT"].map(type => ({ type, payload: {} })),
+  for (const message of [state, intro, selection,
+    { type: "TURN_PROGRESS", payload: { side: "pro", phase: "opening", chars: 42, done: false } },
+    { type: "ROUND_REVEAL", payload: { phase: "rebuttal", turns: { pro: "<script>literal</script>", con: "C" }, deadline: "2026-11-15T12:00:15Z" } },
+    ...["JUDGING", "HEARTBEAT"].map(type => ({ type, payload: {} })),
     { type: "ERROR", payload: { code: "BAD_MESSAGE", message: "Try again" } },
-    ...["judged", "no_show", "no_prompt", "resigned", "model_failure", "judge_failure"].map(end_reason => ({ type: "MATCH_RESULT", payload: { winner: null, reason: "Done", status: "voided", end_reason, arguments: { pro: "P", con: "C" } } }))]) {
+    ...["judged", "no_show", "no_prompt", "resigned", "model_failure", "judge_failure"].map(end_reason => ({ type: "MATCH_RESULT", payload: { winner: null, reason: "Done", status: "voided", end_reason, turns: [{ side: "pro", phase: "opening", content: "P" }] } }))]) {
     assert.equal(parseMatchMessage(JSON.stringify(message)).type, message.type);
   }
 });
@@ -27,8 +29,11 @@ test("invalid match payloads fail closed", () => {
   for (const message of [null, [], {}, { type: "UNKNOWN", payload: {} },
     { ...state, payload: { ...state.payload, deadline: "yesterday" } },
     { ...state, payload: { ...state.payload, you: "other" } },
-    { type: "TURN_DELTA", payload: { delta: 1 } },
-    { type: "MATCH_RESULT", payload: { winner: "pro", reason: "x", status: "completed", end_reason: "judged", arguments: {} } }]) {
+    { type: "TURN_PROGRESS", payload: { side: "pro", phase: "closing", chars: 1, done: false } },
+    { type: "ROUND_REVEAL", payload: { phase: "opening", turns: { pro: "P" }, deadline: "2026-11-15T12:00:15Z" } },
+    { type: "READY_STATE", payload: { phase: "opening", ready: ["both"], deadline: "2026-11-15T12:00:05Z" } },
+    { type: "MATCH_RESULT", payload: { winner: "pro", reason: "x", status: "completed", end_reason: "judged", turns: [{ side: "pro", phase: "opening" }] } },
+    { type: "MATCH_RESULT", payload: { winner: "pro", reason: "x", status: "completed", end_reason: "judged", arguments: { pro: "P", con: "C" } } }]) {
     assert.throws(() => parseMatchMessage(JSON.stringify(message)));
   }
   assert.throws(() => parseMatchMessage("not JSON"));
@@ -62,17 +67,19 @@ test("stats reject impossible totals and rates", () => {
 test("arena participants are optional and carry players and Elo when sent", () => {
   const user = { id: "u1", tag: "rooster", username: "Rooster", avatar_url: null };
   const parsed = parseMatchMessage(JSON.stringify({ ...state, payload: { ...state.payload, participants: [
-    { user_id: "u1", side: "pro", user, elo: 1016 }, { user_id: "u2", side: "con", user: null, elo: null },
+    { user_id: "u1", side: "pro", user, elo: 1016, chicken: { color: "mint", shape: "tall", hat: "crown" } }, { user_id: "u2", side: "con", user: null, elo: null },
   ] } }));
   assert.equal(parsed.type, "MATCH_STATE");
   if (parsed.type !== "MATCH_STATE") return;
   // League, title, and frame arrived with US9; a server without them reads as none.
   const none = { league: null, title: null, frame: null };
-  assert.deepEqual(parsed.payload.participants, [{ user_id: "u1", side: "pro", user, elo: 1016, ...none }, { user_id: "u2", side: "con", user: null, elo: null, ...none }]);
+  // A BYOM model's chicken; none (a cloud model, drawn as a robot) is null.
+  assert.deepEqual(parsed.payload.participants, [{ user_id: "u1", side: "pro", user, elo: 1016, ...none, chicken: { color: "mint", shape: "tall", hat: "crown" } },
+    { user_id: "u2", side: "con", user: null, elo: null, ...none, chicken: null }]);
   const older = parseMatchMessage(JSON.stringify(state));
   assert.deepEqual(older.type === "MATCH_STATE" && older.payload.participants, []);
 
-  const result = { winner: "pro", reason: "x", status: "completed", end_reason: "judged", arguments: { pro: "P", con: "C" } };
+  const result = { winner: "pro", reason: "x", status: "completed", end_reason: "judged", turns: [{ side: "pro", phase: "opening", content: "P" }, { side: "con", phase: "rebuttal", content: "C" }] };
   const rated = parseMatchMessage(JSON.stringify({ type: "MATCH_RESULT", payload: { ...result, participants: [
     { user_id: "u1", side: "pro", elo_before: 1000, elo_after: 1016 }, { user_id: "u2", side: "con", elo_before: null, elo_after: null },
   ] } }));
@@ -91,7 +98,7 @@ const scorecard = {
 };
 
 test("live and saved verdicts validate both sides of every category", () => {
-  const payload = { winner: "pro", reason: "Clearer reasoning", status: "completed", end_reason: "judged", arguments: { pro: "P", con: "C" } };
+  const payload = { winner: "pro", reason: "Clearer reasoning", status: "completed", end_reason: "judged", turns: [{ side: "pro", phase: "opening", content: "P" }, { side: "con", phase: "rebuttal", content: "C" }] };
   const detail = {
     id: "m1", topic: "A topic", status: "completed", winner_side: "pro", end_reason: "judged",
     challenge_day: null, you: "pro", outcome: "win", model: "Arena", participants: [], ended_at: "2026-11-22T00:00:00Z",

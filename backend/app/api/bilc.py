@@ -60,6 +60,11 @@ async def update_model(
     return await BilcService(session).update_model(user, model_id, body, connections(request).hello)
 
 
+@router.delete("/models/{model_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[edit_limit])
+async def remove_model(request: Request, model_id: UUID, user: CurrentUserDependency, session: SessionDependency) -> None:
+    await BilcService(session).remove_model(user, model_id, connections(request).withdraw)
+
+
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_device(
     request: Request,

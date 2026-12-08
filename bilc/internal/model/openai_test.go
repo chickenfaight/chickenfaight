@@ -62,7 +62,7 @@ func TestStreamsDeltasThenDone(t *testing.T) {
 		t.Fatalf("text = %q, last = %+v", text, last)
 	}
 	// The request carries the configured model and the server's messages unchanged.
-	if (*got)["model"] != "llama3.2:3b" || (*got)["stream"] != true || (*got)["max_tokens"] != float64(400) {
+	if (*got)["model"] != "llama3.2:3b" || (*got)["stream"] != true || (*got)["max_tokens"] != float64(400) || (*got)["reasoning_effort"] != "none" {
 		t.Fatalf("request = %v", *got)
 	}
 	messages, _ := json.Marshal((*got)["messages"])
@@ -95,6 +95,31 @@ func TestBadResponses(t *testing.T) {
 				t.Fatalf("last = %+v", last)
 			}
 		})
+	}
+}
+
+// A server that rejects reasoning_effort is asked again without it.
+func TestAServerRejectingReasoningEffortGetsAPlainRequest(t *testing.T) {
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		if _, ok := body["reasoning_effort"]; ok {
+			http.Error(w, `{"error":"unknown field reasoning_effort"}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, delta("ok")+"\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	client := &OpenAI{BaseURL: server.URL + "/v1", Name: "m"}
+	chunks, err := client.Stream(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := collect(t, chunks); text != "ok" || len(bodies) != 2 {
+		t.Fatalf("text %q after %d requests", text, len(bodies))
 	}
 }
 

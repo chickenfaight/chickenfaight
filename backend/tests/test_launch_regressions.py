@@ -199,7 +199,7 @@ async def test_cancelling_real_engine_voids_and_awaits_inflight_work(phase):
         def __init__(self, model=None):
             self.client = SimpleNamespace(close=AsyncMock())
 
-        async def stream(self, messages, max_tokens):
+        async def stream(self, messages, max_tokens, **kwargs):
             if phase == "generating":
                 entered.set()
                 try:

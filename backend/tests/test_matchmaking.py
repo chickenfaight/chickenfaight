@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 from app.services.exceptions import AlreadyMatchedError, AlreadyQueuedError
-from app.services.matchmaking import Matchmaker
+from app.services.matchmaking import DAILY_QUEUE_ID, Matchmaker
 
 
 class RegistrationTests(unittest.TestCase):
@@ -215,11 +215,27 @@ class PairingTests(unittest.IsolatedAsyncioTestCase):
             await matchmaker.match_available_players()
 
         self.assertEqual(matchmaker.get_status(waiting), {"status": "none"})
-        self.assertNotIn((model, previous_day), matchmaker.queues)
+        self.assertNotIn((DAILY_QUEUE_ID, previous_day), matchmaker.queues)
         self.assertEqual(matchmaker.get_status(assigned)["match_id"], str(match_id))
         self.assertEqual(matchmaker.get_status(current)["queue"]["mode"], "daily")
         self.assertEqual(matchmaker.get_status(regular)["queue"]["mode"], "model")
         matchmaker.register(waiting, model, elo=1000, challenge_day=new_day)
+
+    async def test_daily_challenge_players_on_different_models_meet_and_keep_their_models(self):
+        matchmaker = Matchmaker()
+        model_a, model_b, first, second = uuid4(), uuid4(), uuid4(), uuid4()
+        day = date(2026, 12, 7)
+        matchmaker.register(first, model_a, elo=1000, challenge_day=day)
+        matchmaker.register(second, model_b, elo=1000, challenge_day=day)
+        self.assertEqual(matchmaker.get_status(second)["queue"]["model_id"], str(model_b))
+        with (patch("app.services.matchmaking.today", return_value=day),
+              patch("app.services.matchmaking.GameEngine") as engine):
+            await matchmaker.match_available_players()
+        engine.assert_called_once()
+        args, kwargs = engine.call_args
+        self.assertEqual((args[1], args[3]), ((first, second), day))
+        self.assertEqual(kwargs["player_models"], {first: model_a, second: model_b})
+        self.assertEqual(matchmaker.assignments[first], matchmaker.assignments[second])
 
     async def test_players_in_different_arenas_do_not_match(self):
         matchmaker = Matchmaker()

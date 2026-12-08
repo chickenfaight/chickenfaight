@@ -130,12 +130,20 @@ func display(name string, args []string) string {
 
 // run runs a command to completion, logging it and its output.
 func (r *runner) run(ctx context.Context, name string, args ...string) (string, error) {
+	return r.watch(ctx, nil, name, args...)
+}
+
+// watch is run that also hands each output line to onLine (if set), for progress and status.
+func (r *runner) watch(ctx context.Context, onLine func(string), name string, args ...string) (string, error) {
 	r.log("$ " + display(name, args))
 	cmd := exec.CommandContext(ctx, name, args...)
 	var output strings.Builder
 	err := r.stream(cmd, func(line string) {
 		output.WriteString(line + "\n")
 		r.log(line)
+		if onLine != nil {
+			onLine(line)
+		}
 	})
 	if err != nil {
 		r.log(fmt.Sprintf("(failed: %v)", err))
@@ -177,8 +185,8 @@ func (r *runner) stream(cmd *exec.Cmd, line func(string)) error {
 	return err
 }
 
-// serve starts `bilc run` and returns once it exits.
-func (r *runner) serve() error {
+// serve starts `bilc run`, hands each output line to onLine, and returns once it exits.
+func (r *runner) serve(onLine func(string)) error {
 	cmd := exec.Command(r.bilc, "run")
 	r.mu.Lock()
 	if r.serving != nil {
@@ -193,7 +201,10 @@ func (r *runner) serve() error {
 		r.mu.Unlock()
 	}()
 	r.log("$ " + display(r.bilc, []string{"run"}))
-	err := r.stream(cmd, r.log)
+	err := r.stream(cmd, func(line string) {
+		r.log(line)
+		onLine(line)
+	})
 	if err != nil {
 		r.log(fmt.Sprintf("(stopped: %v)", err))
 	} else {

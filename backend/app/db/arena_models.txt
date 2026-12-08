@@ -11,9 +11,8 @@
 # ERNIE 5.5 Flash, Inkling 2 Small, LFM 3 1.7B, and Flint v1.0 require reasoning (engine-incompatible).
 # Both Lyria 3 entries generate music, not usable text turns; openrouter/free is a random router.
 # Rechecked 2026-12-07, two rounds of paired turns: Cohere North Mini Code and dots.3 Note Preview
-# removed (HTTP 404 "no endpoints" on every call); Particle 1 hit 429 in three of four calls.
+# removed (HTTP 404 "no endpoints" on every call). Particle 1 removed: 429s in three of four calls.
 # Nemotron 3.5 Lightning is the default: 6/6 ok, first token in 0.1-0.4 s.
 nvidia/nemotron-3.5-lightning:free
 nvidia/nemotron-3.5-super-vl:free
 nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
-particle-ai/particle-1:free

@@ -79,7 +79,7 @@ test("the mobile side chooser, matchup reveal, match editor, and verdict pass au
   await audit(page);
   socket!.send(JSON.stringify({ type: "MATCH_RESULT", payload: {
     winner: "pro", reason: "The judge preferred the argument for free public transit.", status: "completed", end_reason: "judged",
-    arguments: { pro: "Free transit improves access to work.", con: "Transit requires sustainable funding." }, scorecard: verdictScores,
+    turns: [{ side: "pro", phase: "opening", content: "Free transit improves access to work." }, { side: "con", phase: "opening", content: "Transit requires sustainable funding." }], scorecard: verdictScores,
   } }));
   await expect(page.getByRole("heading", { name: "You won." })).toBeFocused();
   const categoryHelp = page.getByRole("button", { name: "How the judge scores Argument quality" });

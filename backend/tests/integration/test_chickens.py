@@ -1,7 +1,7 @@
 """Chickens and device models: each saved endpoint and model a device offers has a name and a chicken;
-a device can offer several models and queue with one; profiles show them all, and owners can remove
-(hide) a device model and restore it."""
-from types import SimpleNamespace
+a device can offer several models and queue with one; profiles show them all, and removing a model on
+the website stops the device offering it (MODEL_REMOVE), now or after its next HELLO."""
+from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
 import pytest
@@ -39,11 +39,26 @@ async def paired(client, log_in, owner) -> UUID:
     return UUID((await client.post("/v1/bilc/register", json=body)).json()["bilc_id"])
 
 
-async def say_hello(db_session, owner, device_id: UUID, message: Hello) -> None:
+@dataclass
+class FakeSocket:
+    """A connected device as `BilcConnections` sees it, recording what it's sent."""
+    identity: BilcIdentity
+    hello: Hello
+    withdrawn: set[str] = field(default_factory=set)
+    sent: list[tuple[str, dict]] = field(default_factory=list)
+
+    async def send(self, type_: str, payload: dict) -> None:
+        self.sent.append((type_, payload))
+
+
+async def say_hello(db_session, owner, device_id: UUID, message: Hello) -> FakeSocket:
     """Record HELLO and mark the device connected, as its socket would."""
     identity = BilcIdentity(device_id=device_id, user_id=owner.id)
-    assert await BilcService(db_session).record_hello(identity, message)
-    app.state.bilc_connections.connections[device_id] = SimpleNamespace(identity=identity, hello=message)
+    removed = await BilcService(db_session).record_hello(identity, message)
+    assert removed is not None
+    socket = FakeSocket(identity, message, set(removed))
+    app.state.bilc_connections.connections[device_id] = socket
+    return socket
 
 
 async def test_hello_models_become_rows_with_the_default_first(client, log_in, make_user, db_session):
@@ -54,7 +69,7 @@ async def test_hello_models_become_rows_with_the_default_first(client, log_in, m
     assert [(m["local_name"], m["name"], m["size_class"]) for m in device["models"]] == [
         ("llama3.2:3b", "llama3.2:3b", "small"), ("qwen3:1.7b", "qwen3:1.7b", "small"),
     ]
-    assert "chicken" not in device and device["models"][0]["hidden"] is False
+    assert "chicken" not in device and "hidden" not in device["models"][0]
 
     # A model the device stops offering leaves the list, and comes back with its name and chicken.
     model_id = device["models"][1]["id"]
@@ -89,23 +104,47 @@ async def test_model_looks_are_validated(client, log_in, make_user, db_session):
     assert (await client.patch(f"{DEVICES}/{device_id}", json={"name": "x"})).status_code == 405
 
 
-async def test_a_removed_model_leaves_the_profile_and_play_until_restored(client, log_in, make_user, db_session):
+async def test_removing_a_model_tells_its_connected_device_and_leaves_every_list(client, log_in, make_user, db_session):
+    owner = await make_user("owner")
+    device_id = await paired(client, log_in, owner)
+    socket = await say_hello(db_session, owner, device_id, hello(SMALL))
+    model_id = (await client.get(DEVICES)).json()[0]["models"][1]["id"]
+    assert (await client.delete(f"/v1/bilc/models/{model_id}")).status_code == 204
+    assert socket.sent == [("MODEL_REMOVE", {"name": "qwen3:1.7b"})]
+    assert [m["local_name"] for m in (await client.get(DEVICES)).json()[0]["models"]] == ["llama3.2:3b"]
+    assert [m["model"] for m in (await client.get(f"/v1/users/by-tag/{owner.tag}")).json()["models"]] == ["llama3.2:3b"]
+    # The connection still holds the HELLO that offered it, but never plays it again.
+    response = await client.post(QUEUE, json={"model_id": str(BYOM_ARENA_ID), "bilc_model_id": model_id})
+    assert response.status_code == 409 and response.json()["code"] == "BILC_OFFLINE"
+    row = (await db_session.execute(
+        select(BilcDeviceModel.offered, BilcDeviceModel.remove_pending).where(BilcDeviceModel.id == UUID(model_id))
+    )).one()
+    assert tuple(row) == (False, False)
+    await db_session.commit()
+
+    # Adding it again in BILC brings it back with its name and chicken; nobody else can remove it.
+    await say_hello(db_session, owner, device_id, hello(SMALL))
+    assert (await client.get(DEVICES)).json()[0]["models"][1]["id"] == model_id
+    log_in(await make_user("snoop"))
+    assert (await client.delete(f"/v1/bilc/models/{model_id}")).status_code == 404
+
+
+async def test_an_offline_device_is_told_after_its_next_hello(client, log_in, make_user, db_session):
     owner = await make_user("owner")
     device_id = await paired(client, log_in, owner)
     await say_hello(db_session, owner, device_id, hello(SMALL))
     model_id = (await client.get(DEVICES)).json()[0]["models"][1]["id"]
-    assert (await client.patch(f"/v1/bilc/models/{model_id}", json={"hidden": True})).json()["hidden"] is True
-    # Still offered by the device: a new HELLO keeps it removed, and the owner still sees it to restore.
+    del app.state.bilc_connections.connections[device_id]  # offline
+    assert (await client.delete(f"/v1/bilc/models/{model_id}")).status_code == 204
+    assert len((await client.get(DEVICES)).json()[0]["models"]) == 1
+
+    # Its next HELLO still offers it: it's told to remove it, and it stays off the lists.
+    socket = await say_hello(db_session, owner, device_id, hello(SMALL))
+    assert socket.withdrawn == {"qwen3:1.7b"}
+    assert [m["local_name"] for m in (await client.get(DEVICES)).json()[0]["models"]] == ["llama3.2:3b"]
+    # Once told, adding it back in BILC (a later HELLO with it) offers it again.
     await say_hello(db_session, owner, device_id, hello(SMALL))
-    listed = (await client.get(DEVICES)).json()[0]["models"]
-    assert len(listed) == 2 and (listed[1]["id"], listed[1]["hidden"]) == (model_id, True)
-    assert [m["model"] for m in (await client.get(f"/v1/users/by-tag/{owner.tag}")).json()["models"]] == ["llama3.2:3b"]
-    response = await client.post(QUEUE, json={"model_id": str(BYOM_ARENA_ID), "bilc_model_id": model_id})
-    assert response.status_code == 404
-    assert (await client.patch(f"/v1/bilc/models/{model_id}", json={"hidden": False})).json()["hidden"] is False
-    assert len((await client.get(f"/v1/users/by-tag/{owner.tag}")).json()["models"]) == 2
-    log_in(await make_user("snoop"))
-    assert (await client.patch(f"/v1/bilc/models/{model_id}", json={"hidden": True})).status_code == 404
+    assert len((await client.get(DEVICES)).json()[0]["models"]) == 2
 
 
 async def test_model_names_reset_and_stay_private_to_their_owner(client, log_in, make_user, db_session):
