@@ -260,7 +260,8 @@ It installs udocker, pulls the ARM64 images, builds Next.js, starts PostgreSQL,
 applies migrations, and seeds topics, models, and ladders. It launches both app
 services under the systemd user manager and waits for their HTTP checks.
 Rerunning an already healthy release leaves the services running. On a release
-upgrade, the frontend build and image pull happen before the app is stopped
+upgrade, the script pulls the image, builds the frontend, and validates
+`config/backend.env` with the new backend image before stopping the app
 for migration, seeding, and restart. A failed upgrade can require operator
 attention because the database may have advanced to a newer schema.
 Append `--prepare` to fetch the images and build the frontend without starting

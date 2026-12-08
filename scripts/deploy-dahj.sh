@@ -168,7 +168,13 @@ fi
 sed -E '/^(APP_ENV|POSTGRES_[A-Z_]+|MATCH_RESULT_DIRECTORY)=/d' "$config/backend.env" > "$run/backend.env.new"
 printf '\nAPP_ENV=production\nPOSTGRES_URL=postgresql+psycopg://chickenfaight:%s@127.0.0.1:%s/chickenfaight\nMATCH_RESULT_DIRECTORY=/srv/chickenfaight-results\n' \
     "$(<"$data/postgres.password")" "$POSTGRES_PORT" >> "$run/backend.env.new"
-mv "$run/backend.env.new" "$run/backend.env"
+
+backend_args=(run "--volume=$data/results:/srv/chickenfaight-results" --workdir=/app)
+python=/app/.venv/bin/python
+if ! "$u" "${backend_args[@]}" "--env-file=$run/backend.env.new" "$container" "$python" -c 'import app.config'; then
+    rm -f "$run/backend.env.new"
+    fail "Backend configuration check failed for app $release. Review $config/backend.env."
+fi
 
 start_service() {
     local unit=$1 workdir=$2
@@ -214,8 +220,8 @@ wait_ready "$postgres" pg_ready
 stop_service "$web"
 stop_service "$api"
 rm -f "$run/active-release"
-backend_args=(run "--env-file=$run/backend.env" "--volume=$data/results:/srv/chickenfaight-results" --workdir=/app)
-python=/app/.venv/bin/python
+mv "$run/backend.env.new" "$run/backend.env"
+backend_args+=("--env-file=$run/backend.env")
 "$u" "${backend_args[@]}" "$container" "$python" -m app.db.migrate
 "$u" "${backend_args[@]}" --volume="$checkout/backend/topics.example.txt:/tmp/chickenfaight-topics.txt" \
     "$container" "$python" -m app.db.seed /tmp/chickenfaight-topics.txt
