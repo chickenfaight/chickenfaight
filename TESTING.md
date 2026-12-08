@@ -8,8 +8,8 @@ models and local fake HTTP servers; no provider credentials or Ollama are needed
 CI runs on every pull request, push to `main`, and manual dispatch. The active
 `protect-main` repository ruleset requires **Frontend checks**, **Backend tests**,
 **Browser tests**, and **BILC checks**, with the branch up to date, before `main`
-can be updated. Keep these check names stable. Browser failures block merging;
-the job has no path filters or allowed-failure setting. The app release workflow
+can be updated. Keep these check names stable. The required **Browser tests** job
+passes only when all three browser jobs pass. The app release workflow
 calls the same CI before publishing, so browser failures also block a release.
 `Frontend checks` additionally validates the shared frontend/backend version and
 backend lockfile with `.github/scripts/check-app-version.py`; on app release tags
@@ -135,6 +135,7 @@ is deterministic; the rest of the app is real. Many users share loopback, so onl
 this test app increases rate-limit bursts; rate-limit behavior has separate tests.
 **Browser tests wipe the test database: never run them alongside backend pytest.**
 Backend dependencies (`uv sync`) and Go (for the Go/Python contract test) are required.
+CI runs one browser and one Playwright worker per job, each with its own Postgres service.
 
 - `journey.spec.ts`: signup/login/logout, authenticated reload (raw signed cookie
   forwarding), POST password forms, real two-player cloud match, the two-browser
@@ -159,10 +160,11 @@ Backend dependencies (`uv sync`) and Go (for the Go/Python contract test) are re
 - `byom-contract.spec.ts`: builds a test-only Go executable from `bilc/tests/contract`
   and runs real Go auth/connection/model/match components against the Python backend,
   two browsers, and a local fake SSE model. Asserts revealed messages and both
-  devices returning idle. Credentials live only in memory; no user config/keychain
+  devices returning idle. Playwright stops the test clients during teardown and
+  reports any client that exits early. Credentials live only in memory; no user config/keychain
   or installed Ollama is accessed.
 
-Traces are retained on failure in `frontend/test-results/` and uploaded by CI.
+Traces are retained on failure in `frontend/test-results/` and uploaded per browser by CI.
 UI changes still need visual browser verification beyond these assertions.
 
 ## BILC (Go, spec)
