@@ -112,11 +112,14 @@ jobs:
           test "$(docker run --rm --entrypoint id chickenfaight-backend:test -u)" != 0
           docker run --rm --env POSTGRES_URL --env GOOGLE_CLIENT_ID --env GOOGLE_CLIENT_SECRET --env SESSION_SECRET --env BILC_JWT_SECRET --env INFERENCE_BASE_URL --env INFERENCE_API_KEY --entrypoint python chickenfaight-backend:test -c 'from app.main import app; assert app.docs_url is None'
 
-  browser-tests:
-    # Required by protect-main; keep this check name stable and failures blocking.
-    name: Browser tests
+  browser-project:
+    name: Browser (${{ matrix.browser }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     services:
       postgres:
         image: postgres:18
@@ -143,6 +146,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: bilc/go.mod
+          cache-dependency-path: bilc/go.sum
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -155,15 +159,32 @@ jobs:
         working-directory: frontend
       - run: pnpm install --frozen-lockfile
         working-directory: frontend
-      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm exec playwright install --with-deps "$BROWSER"
         working-directory: frontend
-      - run: pnpm test:e2e
+        env:
+          BROWSER: ${{ matrix.browser }}
+      - run: pnpm test:e2e --project="$BROWSER"
         working-directory: frontend
+        env:
+          BROWSER: ${{ matrix.browser }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: browser-failure-traces
+          name: browser-failure-traces-${{ matrix.browser }}
           path: frontend/test-results/
+
+  browser-tests:
+    # Required by protect-main; report a failure even if a dependency was skipped.
+    name: Browser tests
+    needs: browser-project
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every browser to pass
+        env:
+          BROWSER_RESULT: ${{ needs.browser-project.result }}
+        run: test "$BROWSER_RESULT" = success
 
   bilc-checks:
     name: BILC checks
