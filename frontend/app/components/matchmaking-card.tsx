@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { parseArenas, parseBilcDevices, parseEndpoints, SIZE_CLASS_LABELS, type Arena, type BilcDevice, type ModelEndpoint } from "../lib/protocol";
+import { appLink } from "../lib/bilc-app";
+import { parseArenas, parseBilcDevices, parseEndpoints, parsePairingCode, SIZE_CLASS_LABELS, type Arena, type BilcDevice, type ModelEndpoint } from "../lib/protocol";
 import { preferredArena, savedArena, saveSelectedArena } from "../lib/selected-arena";
 import { AppDownloadLink } from "./app-download";
 import Button, { buttonClass } from "./button";
@@ -36,6 +37,8 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   const [devicesError, setDevicesError] = useState(false);
   const [devicesAttempt, setDevicesAttempt] = useState(0);
   const [deviceId, setDeviceId] = useState("");
+  // Open BILC app: idle, getting a pairing code, link sent (it may do nothing if the app isn't installed), or failed.
+  const [appOpen, setAppOpen] = useState<"idle" | "opening" | "sent" | "error">("idle");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -77,6 +80,21 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
     });
     return () => controller.abort();
   }, [byomSelected, devicesAttempt]);
+
+  // Opens the BILC app on this computer with a fresh pairing code for this account; the app only
+  // fills it in, and connects when the player confirms there (PROTOCOL.md, "BILC app link").
+  async function openApp() {
+    if (appOpen === "opening") return;
+    setAppOpen("opening");
+    try {
+      const { code } = parsePairingCode(await api("/v1/bilc/pairing-codes", undefined, "POST"));
+      window.location.href = appLink(code, (devices ?? []).map(device => device.id));
+      setAppOpen("sent");
+      refreshDevices();
+    } catch {
+      setAppOpen("error");
+    }
+  }
 
   function refreshDevices() {
     setDevicesAttempt(value => value + 1);
@@ -181,14 +199,21 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       </div>
     </>}
     <div className="flex min-h-12 items-center justify-between gap-2 text-xs text-ink-faint">
-      <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the debate starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue finds an available cloud arena for you." : "Both players debate using the same model."}</span>
+      <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the debate starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue finds an available cloud arena for you." : "Your opponent may pick a different model."}</span>
       {queue && phase !== "matched" && <QueueElapsed since={queue.elapsedSince} className="stat text-2xl text-accent-ink" />}
     </div>
     {phase === "matched" ? <p role="status" className="py-3 text-sm font-semibold text-accent-ink">Opponent found. Entering the arena…</p>
       : signedOut && !queue ? <Link href="/login" className={buttonClass("primary", "lg", "w-full")}>Sign in to queue</Link>
       : phase === "error" ? <div className="flex flex-wrap gap-2"><Button variant="primary" size="lg" className="flex-1" onClick={retry}>Retry queue status</Button>{queue && <Button size="lg" onClick={cancel}>Cancel queue</Button>}</div>
       // Firefox restores native disabled state on reload, which can break hydration.
-      : <Button variant={queued ? "secondary" : "primary"} size="lg" className="w-full" aria-disabled={buttonDisabled} onClick={() => { if (!buttonDisabled) { if (queued) cancel(); else void joinSelectedArena(); } }}>{queued ? "Cancel queue" : phase === "cancelling" ? "Cancelling…" : phase === "checking" ? "Checking…" : phase === "joining" ? "Joining…" : "Find match"}</Button>}
+      : <div className="flex flex-wrap gap-2">
+        <Button variant={queued ? "secondary" : "primary"} size="lg" className="min-w-40 flex-1" aria-disabled={buttonDisabled} onClick={() => { if (!buttonDisabled) { if (queued) cancel(); else void joinSelectedArena(); } }}>{queued ? "Cancel queue" : phase === "cancelling" ? "Cancelling…" : phase === "checking" ? "Checking…" : phase === "joining" ? "Joining…" : "Find match"}</Button>
+        {byomSelected && !showQueue && <Button size="lg" aria-disabled={appOpen === "opening"} onClick={() => void openApp()}>{appOpen === "opening" ? "Opening…" : "Open BILC app"}</Button>}
+      </div>}
+    {byomSelected && !showQueue && appOpen !== "idle" && appOpen !== "opening" && <p role="status" className="mt-2 text-xs leading-relaxed text-ink-muted">
+      {appOpen === "error" ? <span className="text-danger">Couldn’t get a pairing code. Try again in a minute.</span>
+        : <>The BILC app should open and offer to connect to this account. Nothing happened? <AppDownloadLink className={smallLink} suffix=", then press Open BILC app again." /></>}
+    </p>}
     {error && <p role="alert" className="mt-3 text-xs leading-relaxed text-danger">{error}</p>}
     <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your debate is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? (deviceId.startsWith("endpoint:") ? "Your endpoint is ready." : "Your device is ready.") : "Choose a device or endpoint to find a match." : "You write one prompt, your model argues, and an AI judge picks the winner."}</p>
   </div>;

@@ -205,6 +205,7 @@ is reachable and still accepts this device.`)
 			fmt.Fprintf(c.stdout, "Paired:  yes (couldn't check: %v)\n", err)
 		} else {
 			fmt.Fprintln(c.stdout, "Paired:  yes (server accepts this device)")
+			fmt.Fprintln(c.stdout, "Device: ", cfg.BilcID) // the app matches it against a website link
 		}
 	}
 

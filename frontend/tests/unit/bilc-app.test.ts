@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node executes TypeScript directly.
-import { APP_DOWNLOADS, appDownloadUrl, detectPlatform } from "../../app/lib/bilc-app.ts";
+import { APP_DOWNLOADS, appDownloadUrl, appLink, detectPlatform } from "../../app/lib/bilc-app.ts";
 
 test("the app download matches the visitor's computer", () => {
   assert.equal(detectPlatform("Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"), "linux");
@@ -16,4 +16,9 @@ test("downloads are the release's files, never a page or source archive", () => 
   for (const { file } of Object.values(APP_DOWNLOADS) as { file: string }[]) {
     assert.match(appDownloadUrl(file), /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/latest\/download\/bilc-app_\w+\.(deb|dmg|exe)$/);
   }
+});
+
+test("the app link carries the pairing code and the account's devices", () => {
+  assert.equal(appLink("ABCDEFGH", []), "chickenfaight-bilc://open?code=ABCDEFGH");
+  assert.equal(appLink("ABCDEFGH", ["a1", "b2"]), "chickenfaight-bilc://open?code=ABCDEFGH&devices=a1%2Cb2");
 });

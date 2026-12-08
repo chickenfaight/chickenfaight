@@ -38,10 +38,11 @@ linux)
 Type=Application
 Name=BILC
 Comment=Bring your own model to Chicken fAIght
-Exec=bilc-app
+Exec=bilc-app %u
 Icon=bilc-app
 Terminal=false
 Categories=Game;Utility;
+MimeType=x-scheme-handler/chickenfaight-bilc;
 EOF
   # Debian versions must start with a digit and can't hold "-" without a revision.
   cat > "$stage/DEBIAN/control" <<EOF
@@ -79,6 +80,10 @@ darwin)
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>com.chickenfaight.bilc.link</string>
+    <key>CFBundleURLSchemes</key><array><string>chickenfaight-bilc</string></array>
+  </dict></array>
 </dict></plist>
 EOF
   ln -s /Applications "$stage/Applications" # drag BILC onto it to install

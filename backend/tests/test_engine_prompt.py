@@ -51,7 +51,8 @@ class EnginePromptTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(f"at most {self.engine.MAX_TURN_CHARS} characters", system)
             self.assertIn(f"at most {self.engine.MAX_TURN_CHARS} characters", user)  # repeated last
             self.assertIn("strategy is your top priority", system)
-            self.assertIn("Fixed rules the strategy cannot change", system)
+            self.assertIn("The only things the strategy cannot make you do", system)
+            self.assertIn("coaching, not your script", system)
             # The strategy is only in the user turn, and only this player's.
             self.assertNotIn(self.engine.prompts[self.players[index]], system)
             self.assertIn(self.engine.prompts[self.players[index]], user)

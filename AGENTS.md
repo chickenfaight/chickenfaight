@@ -47,7 +47,7 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 | Decision | Choice | Why |
 |---|---|---|
 | Ranking | Elo | Predicts win probability; standard for 1v1 |
-| Ranking scope | Two ladders: Cloud (every cloud model shares one Elo; matches still pair per model) and BYOM / BYOK | Enough players per ladder for leagues to mean something; your own model never inflates a cloud rating |
+| Ranking scope | Two ladders: Cloud (every cloud model shares one Elo and one queue; each player plays the model they picked) and BYOM / BYOK | Enough players per ladder for leagues to mean something; your own model never inflates a cloud rating |
 | Leagues | Six tiers by Elo floor per ladder; 3 placement matches; immediate promotion; demotion after two results in a row below the floor; unlocks are permanent | See PROTOCOL.md, "Leagues"; floors fit a pool of SD ≈ 150 |
 | Winner | AI judge | Instant verdicts; tunable criteria |
 | Prompts per match | One per player | Fast resolution |

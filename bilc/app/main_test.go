@@ -325,10 +325,13 @@ func TestRemovingTheLastModelStopsPlaying(t *testing.T) {
 	w := a.NewWindow("BILC")
 	u := &ui{app: a, window: w}
 	u.run = &runner{log: u.appendLog}
-	w.SetContent(u.build(fyne.NewStaticResource("logo.svg", logoSVG)))
-	u.apply(state{bilc: true, ollama: true, offered: []string{"m"}, paired: true})
-	u.serving, u.restartPlay = true, true
-	u.apply(state{bilc: true, ollama: true, paired: true})
+	// On the UI "thread": a log redraw an earlier test scheduled may still fire.
+	onUI(func() {
+		w.SetContent(u.build(fyne.NewStaticResource("logo.svg", logoSVG)))
+		u.apply(state{bilc: true, ollama: true, offered: []string{"m"}, paired: true})
+		u.serving, u.restartPlay = true, true
+		u.apply(state{bilc: true, ollama: true, paired: true})
+	})
 	if u.restartPlay || !strings.Contains(u.runErr, "No models left") {
 		t.Fatalf("restartPlay %v, runErr %q", u.restartPlay, u.runErr)
 	}

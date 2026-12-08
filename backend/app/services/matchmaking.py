@@ -23,7 +23,10 @@ logger = logging.getLogger(__name__)
 
 QueueKey = tuple[UUID, date | None]
 BYOM_KEY: QueueKey = (BYOM_ARENA_ID, None)
-# Everyone playing a day's challenge waits in one queue, whatever model they picked: (DAILY_QUEUE_ID, day).
+# Cloud players wait in one queue whatever model they picked, and each plays their own: CLOUD_KEY for
+# regular matches, (DAILY_QUEUE_ID, day) for a day's challenge.
+CLOUD_QUEUE_ID = UUID("00000000-0000-4000-8000-0000000c10d0")
+CLOUD_KEY: QueueKey = (CLOUD_QUEUE_ID, None)
 DAILY_QUEUE_ID = UUID("00000000-0000-4000-8000-00000000da11")
 
 # How long a BYOM player waits for their own size class before neighboring classes are allowed.
@@ -46,7 +49,7 @@ class QueueEntry:
     mode: QueueMode       # the player's original choice, even after a quick transfer
     joined_at: float
     model_display_name: str | None = None
-    model_id: UUID | None = None  # the model the player picked, even in the shared daily queue
+    model_id: UUID | None = None  # the model the player picked; None for Quick Queue
 
 
 def pair_byom(entries: list[ByomEntry], now: float, widen_after: float = BYOM_WIDEN_AFTER) -> list[tuple[ByomEntry, ByomEntry]]:
@@ -74,8 +77,8 @@ class Matchmaker:
         self.bilc = bilc if bilc is not None else BilcConnections()
         # BYOM players wait here instead of `queues`: they pair by device size class (`pair_byom`).
         self.byom_queue: list[ByomEntry] = []
-        # One queue per (model_id, None) for regular matches; daily-challenge players share one queue per
-        # day, (DAILY_QUEUE_ID, day), so they meet anyone playing today's challenge, and each keeps their model.
+        # Every cloud player waits in CLOUD_KEY, or (DAILY_QUEUE_ID, day) for today's challenge, so any two
+        # can meet whatever models they picked; each keeps their own.
         self.queues: defaultdict[QueueKey, list[tuple[UUID, float, int]]] = defaultdict(list)
         self.queued_users: dict[UUID, QueueEntry] = {}
         self.assignments: dict[UUID, UUID] = {} # dict[user_id, match_id]
@@ -95,11 +98,13 @@ class Matchmaker:
                 for user_id, _, _ in self.queues.pop(key):
                     del self.queued_users[user_id]
 
-        for (model_id, challenge_day), queue in self.queues.items():
+        for key, queue in self.queues.items():
+            challenge_day = key[1]
+            # A Quick Queue player can fill an odd regular queue, playing their opponent's model.
             if challenge_day is None and self.randomqueue and len(queue) % 2 == 1:
                 user_id, joined_at = self.randomqueue.popleft()
                 queue.append((user_id, joined_at, 1000))
-                self.queued_users[user_id].key = (model_id, challenge_day)
+                self.queued_users[user_id].key = key
             while len(queue) >= 2:
                 player1pos = -1
                 player2pos = -1
@@ -124,15 +129,14 @@ class Matchmaker:
                 queue.remove(player1)
                 queue.remove(player2)
 
-                picked = {user_id: self.queued_users.pop(user_id).model_id for user_id, _, _ in players}
+                chosen = {user_id: self.queued_users.pop(user_id).model_id for user_id, _, _ in players}
+                picked = {user_id: model_id for user_id, model_id in chosen.items() if model_id is not None}
                 self.assignments[players[0][0]] = match_id
                 self.assignments[players[1][0]] = match_id
-
-                if challenge_day is None:
-                    self.start(GameEngine(match_id, (players[0][0], players[1][0]), model_id, None))
-                else:
-                    self.start(GameEngine(match_id, (players[0][0], players[1][0]), picked[players[0][0]],
-                                          challenge_day, player_models=picked))
+                # At least one of the two picked a model (a Quick Queue player only fills in).
+                model_id = picked.get(players[0][0]) or picked[players[1][0]]
+                self.start(GameEngine(match_id, (players[0][0], players[1][0]), model_id,
+                                      challenge_day, player_models=picked))
         self.match_byom_players()
         await self.match_quick_players()
 
@@ -240,7 +244,7 @@ class Matchmaker:
             self.randomqueue.append((user_id, joined_at))
             self.queued_users[user_id] = QueueEntry(None, "quick", joined_at)
         else:
-            key = (DAILY_QUEUE_ID, challenge_day) if challenge_day else (model_id, None)
+            key = (DAILY_QUEUE_ID, challenge_day) if challenge_day else CLOUD_KEY
             self.queues[key].append((user_id, joined_at, elo))
             self.queued_users[user_id] = QueueEntry(key, "daily" if challenge_day else "model", joined_at,
                                                     model_display_name, model_id)

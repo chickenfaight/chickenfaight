@@ -11,6 +11,7 @@ from app.models import Ladder, Rating, User
 from app.models.match import MatchCategoryScore, ScoreCategory
 from app.schemas import GoogleIdentity
 from app.services.exceptions import TagAlreadySetError
+from app.services.matchmaking import CLOUD_KEY
 from app.services.rewards import MatchReport, record_match
 from app.services.user import UserService
 
@@ -182,11 +183,12 @@ async def test_queue_allowed_with_tag(client, log_in, make_user, make_model, see
     response = await client.post("/v1/match/queue", json={"model_id": str(model.id)})
     assert response.status_code == 202
     assert response.json()["status"] == "queued"
-    [(queued_user, _, elo)] = app.state.matchmaker.queues[(model.id, None)]
+    [(queued_user, _, elo)] = app.state.matchmaker.queues[CLOUD_KEY]
     assert (queued_user, elo) == (user.id, 1234)
     app.state.matchmaker.cancel(user.id)
     assert (await client.post("/v1/match/queue", json={"model_id": str(other.id)})).status_code == 202
-    assert app.state.matchmaker.queues[(other.id, None)][0][2] == 1234
+    assert app.state.matchmaker.queues[CLOUD_KEY][0][2] == 1234
+    assert app.state.matchmaker.queued_users[user.id].model_id == other.id
 
 
 @pytest.mark.parametrize("has_ladder", [True, False])
@@ -201,7 +203,7 @@ async def test_queue_for_unrated_user(client, log_in, make_user, make_model, db_
     response = await client.post("/v1/match/queue", json={"model_id": str(model.id)})
     if has_ladder:
         assert response.status_code == 202
-        [(queued_user, _, elo)] = app.state.matchmaker.queues[(model.id, None)]
+        [(queued_user, _, elo)] = app.state.matchmaker.queues[CLOUD_KEY]
         assert (queued_user, elo) == (user.id, 1000)
     else:
         assert response.status_code == 404

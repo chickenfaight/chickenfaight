@@ -119,6 +119,13 @@ type ui struct {
 func main() {
 	extendPath()
 	id, title := instance(os.Getenv("BILC_APP_INSTANCE"))
+	// One copy per user (per dev.sh instance): a second one, e.g. started by a website link,
+	// hands the link to the first and quits.
+	link := linkArg(os.Args[1:])
+	socket, socketErr := linkSocket()
+	if socketErr == nil && forwardLink(socket, link) {
+		return
+	}
 	a := app.NewWithID(id)
 	a.Settings().SetTheme(appTheme{})
 	logo := fyne.NewStaticResource("logo.svg", logoSVG)
@@ -130,6 +137,15 @@ func main() {
 	w.Resize(fyne.NewSize(540, 780))
 	w.SetCloseIntercept(u.quit)
 	u.refresh()
+	if socketErr == nil {
+		if listener, err := listenForLinks(socket, func(raw string) { onUI(func() { u.openLink(raw) }) }); err == nil {
+			defer listener.Close()
+		}
+	}
+	go registerLinks()
+	if link != "" {
+		a.Lifecycle().SetOnStarted(func() { onUI(func() { u.openLink(link) }) })
+	}
 	w.ShowAndRun()
 }
 

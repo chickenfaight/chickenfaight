@@ -36,3 +36,13 @@ export function detectPlatform(userAgent: string): AppPlatform | null {
   if (/linux|x11/i.test(userAgent)) return "linux";
   return null;
 }
+
+// Opens the BILC app on this computer (PROTOCOL.md, "BILC app link"): a pairing code for the
+// signed-in account, and that account's device IDs, so a copy already paired to it just comes forward.
+export const APP_LINK_SCHEME = "chickenfaight-bilc";
+
+export function appLink(code: string, deviceIds: string[]): string {
+  const query = new URLSearchParams({ code });
+  if (deviceIds.length) query.set("devices", deviceIds.join(","));
+  return `${APP_LINK_SCHEME}://open?${query}`;
+}
