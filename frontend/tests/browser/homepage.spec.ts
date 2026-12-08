@@ -57,11 +57,14 @@ test("model picker supports keyboard selection, dismissal and remembered selecti
   await picker.press("End");
   await picker.press("Home");
   await picker.press("Escape");
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("listbox")).toHaveCount(0);
   await expect(picker).toBeFocused();
   await expect(picker).toHaveAttribute("data-value", modelId);
   await picker.click();
+  await expect(picker).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("heading", { name: "Find a debate", exact: true }).click();
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("listbox")).toHaveCount(0);
   await selectModel(page, failedModelId);
   await page.reload();

@@ -54,7 +54,10 @@ export async function selectModel(page: Page, model = modelId) {
   const selection = page.getByRole("combobox", { name: "AI model", exact: true });
   await expect(selection).toHaveAttribute("aria-disabled", "false");
   await selection.click();
+  await expect(selection).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("option").and(page.locator(`[data-value="${model}"]`)).click();
+  // The native popover can hide before React receives its toggle event.
+  await expect(selection).toHaveAttribute("aria-expanded", "false");
   await expect(selection).toHaveAttribute("data-value", model);
 }
 
