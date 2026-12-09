@@ -1,7 +1,7 @@
 import { Fragment, useId, useState } from "react";
-import { JUDGE_RUBRIC } from "../lib/judge-rubric";
+import { getJudgeRubric } from "../lib/judge-rubric";
 import { SIDE_LABEL, SIDE_TEXT } from "../lib/matches";
-import { JUDGE_CATEGORIES, MAX_CATEGORY_SCORE, MAX_TOTAL_SCORE, type JudgeCategory, type Scorecard, type Side } from "../lib/protocol";
+import { DEFAULT_GAME, formatSideLabel, JUDGE_CATEGORIES, MAX_CATEGORY_SCORE, MAX_TOTAL_SCORE, type JudgeCategory, type Scorecard, type Side } from "../lib/protocol";
 import Icon from "./line-icon";
 
 function CategoryScore({ side, score }: { side: Side; score: number }) {
@@ -17,9 +17,12 @@ function CategoryScore({ side, score }: { side: Side; score: number }) {
   );
 }
 
-export default function JudgeScorecard({ scorecard, you, heading: Heading = "h2" }: { scorecard: Scorecard; you: Side | null; heading?: "h2" | "h3" }) {
+export default function JudgeScorecard({ scorecard, you, heading: Heading = "h2", game = DEFAULT_GAME }: { scorecard: Scorecard; you: Side | null; heading?: "h2" | "h3"; game?: string }) {
   const id = useId();
   const [openCategory, setOpenCategory] = useState<JudgeCategory | null>(null);
+  const rubric = getJudgeRubric(game);
+  const proLabel = game === DEFAULT_GAME ? SIDE_LABEL.pro : formatSideLabel("pro", game);
+  const conLabel = game === DEFAULT_GAME ? SIDE_LABEL.con : formatSideLabel("con", game);
   const proTotal = JUDGE_CATEGORIES.reduce((sum, category) => sum + scorecard[category].pro, 0);
   const conTotal = JUDGE_CATEGORIES.reduce((sum, category) => sum + scorecard[category].con, 0);
 
@@ -34,14 +37,14 @@ export default function JudgeScorecard({ scorecard, you, heading: Heading = "h2"
         </colgroup>
         <thead className="text-xs font-semibold">
           <tr className="border-b border-line-strong">
-            <th scope="col" className="pb-2 text-left"><span className={SIDE_TEXT.pro}>{SIDE_LABEL.pro}</span>{you === "pro" && <span className="text-ink-muted"> · You</span>}</th>
+            <th scope="col" className="pb-2 text-left"><span className={SIDE_TEXT.pro}>{proLabel}</span>{you === "pro" && <span className="text-ink-muted"> · You</span>}</th>
             <th scope="col" className="pb-2 text-center text-ink-muted">Category</th>
-            <th scope="col" className="pb-2 text-right"><span className={SIDE_TEXT.con}>{SIDE_LABEL.con}</span>{you === "con" && <span className="text-ink-muted"> · You</span>}</th>
+            <th scope="col" className="pb-2 text-right"><span className={SIDE_TEXT.con}>{conLabel}</span>{you === "con" && <span className="text-ink-muted"> · You</span>}</th>
           </tr>
         </thead>
         <tbody>
           {JUDGE_CATEGORIES.map(category => {
-            const { label, description } = JUDGE_RUBRIC[category];
+            const { label, description } = rubric[category];
             const expanded = openCategory === category;
             const helpId = `${id}-${category}`;
             return <Fragment key={category}>

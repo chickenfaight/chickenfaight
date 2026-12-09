@@ -208,3 +208,60 @@ async def test_engine_runs_poem_match_and_history_records_game(client, log_in, m
     assert summary["game"] == "Poem"
     detail = (await client.get(f"/v1/matches/{match_id}")).json()
     assert detail["game"] == "Poem"
+
+
+async def test_custom_lobby_supports_multiple_games_and_topic_filtering(client, log_in, make_user, db_session):
+    host = await make_user("lobby_host")
+    debate_topic = Topic(category="Tech", game="Debate", topic="Should AI vote?", pro_position="Yes", con_position="No")
+    poem_topic = Topic(category="Nature", game="Poem", topic="Moonlight on snow", pro_position="", con_position="")
+    db_session.add_all([debate_topic, poem_topic])
+    await db_session.commit()
+
+    log_in(host)
+    # GET /v1/topics?game=Poem returns only Poem topics.
+    topics_resp = await client.get("/v1/topics", params={"game": "Poem"})
+    assert topics_resp.status_code == 200
+    items = topics_resp.json()["items"]
+    assert [item["topic"] for item in items] == ["Moonlight on snow"]
+    assert items[0]["game"] == "Poem"
+
+    # Create a custom lobby (defaults to Debate), then switch to Poem.
+    created = await client.post("/v1/lobbies")
+    assert created.status_code == 201
+    lobby = created.json()
+    assert lobby["game"] == "Debate"
+    lobby_id = lobby["id"]
+
+    # Reject unknown game.
+    bad_game = await client.patch(f"/v1/lobbies/{lobby_id}", json={"game": "Checkers"})
+    assert bad_game.status_code == 422
+
+    # Switch to Poem.
+    switched = await client.patch(f"/v1/lobbies/{lobby_id}", json={"game": "Poem"})
+    assert switched.status_code == 200
+    assert switched.json()["game"] == "Poem"
+    assert switched.json()["topic"]["kind"] == "random"
+
+    # Reject listed topic from a different game.
+    wrong_topic = await client.patch(f"/v1/lobbies/{lobby_id}", json={"topic": {"kind": "listed", "topic_id": str(debate_topic.id)}})
+    assert wrong_topic.status_code == 422
+
+    # Accept listed Poem topic.
+    ok_listed = await client.patch(f"/v1/lobbies/{lobby_id}", json={"topic": {"kind": "listed", "topic_id": str(poem_topic.id)}})
+    assert ok_listed.status_code == 200
+    assert ok_listed.json()["topic"]["topic"]["topic"] == "Moonlight on snow"
+
+    # Accept custom Poem topic with blank positions.
+    ok_custom = await client.patch(f"/v1/lobbies/{lobby_id}", json={"topic": {"kind": "custom", "topic": "Autumn wind"}})
+    assert ok_custom.status_code == 200
+    custom_topic = ok_custom.json()["topic"]["topic"]
+    assert custom_topic["topic"] == "Autumn wind"
+    assert ok_custom.json()["game"] == "Poem"
+    assert custom_topic["pro_position"] == ""
+    assert custom_topic["con_position"] == ""
+
+    # Changing game back to Debate without supplying a topic resets topic to random.
+    back = await client.patch(f"/v1/lobbies/{lobby_id}", json={"game": "Debate"})
+    assert back.status_code == 200
+    assert back.json()["game"] == "Debate"
+    assert back.json()["topic"]["kind"] == "random"

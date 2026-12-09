@@ -13,6 +13,7 @@ from app.api.rate_limit import rate_limit
 from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
 from app.engine.game_engine import GameEngine
+from app.engine.game_types import get_game_type
 from app.models import ModelEndpoint, Topic
 from app.repositories.friend import FriendRepository
 from app.repositories.topic import TopicRepository
@@ -29,6 +30,7 @@ from app.services.exceptions import (
     LobbyNotFoundError,
     LobbyNotReadyError,
     QueueInvalidError,
+    TopicInvalidError,
     UserNotFoundError,
 )
 from app.services.lobbies import LobbyService, ModelPick, StartPlan, TopicPick, validate_custom_topic
@@ -51,6 +53,7 @@ class ListedTopic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     category: str
+    game: str
     topic: str
     pro_position: str
     con_position: str
@@ -78,7 +81,8 @@ class CustomTopicChoice(BaseModel):
 
 
 class LobbySettings(BaseModel):
-    topic: Annotated[RandomTopic | ListedTopicChoice | CustomTopicChoice, Field(discriminator="kind")]
+    game: str | None = None
+    topic: Annotated[RandomTopic | ListedTopicChoice | CustomTopicChoice, Field(discriminator="kind")] | None = None
 
 
 class SeatChoice(BaseModel):
@@ -112,10 +116,11 @@ async def list_topics(
     user: CurrentUserDependency,
     session: SessionDependency,
     q: Annotated[str | None, Query(max_length=100)] = None,
+    game: Annotated[str | None, Query(max_length=64)] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> TopicsPage:
-    found = await TopicRepository(session).search_active((q or "").strip() or None, limit + 1, offset)
+    found = await TopicRepository(session).search_active((q or "").strip() or None, limit + 1, offset, game=(game or "").strip() or None)
     return TopicsPage(items=[ListedTopic.model_validate(topic) for topic in found[:limit]],
                       next_offset=offset + limit if len(found) > limit else None)
 
@@ -138,19 +143,32 @@ async def current_lobby(request: Request, user: CurrentUserDependency) -> dict:
 async def update_lobby(lobby_id: UUID, body: LobbySettings, request: Request, user: CurrentUserDependency,
                        session: SessionDependency) -> dict:
     service = lobbies(request)
-    service.hosted_lobby(lobby_id, user.id)  # refuse before touching the database
+    lobby = service.hosted_lobby(lobby_id, user.id)  # refuse before touching the database
+    if body.game is None and body.topic is None:
+        raise QueueInvalidError("Choose a game or a topic to update.")
+    resolved_game: str | None = None
+    if body.game is not None:
+        try:
+            resolved_game = get_game_type(body.game).name
+        except ValueError as err:
+            raise QueueInvalidError(str(err)) from None
+    effective_game = resolved_game or lobby.game
+    pick: TopicPick | None = None
     choice = body.topic
     if isinstance(choice, ListedTopicChoice):
         topic = await TopicRepository(session).get_by_id(choice.topic_id)
         if topic is None or not topic.is_active:
             raise LobbyNotFoundError("No active topic has that ID.")
+        if topic.game != effective_game:
+            raise TopicInvalidError(f"That topic is for {topic.game}, not {effective_game}.")
         pick = TopicPick("listed", topic.id, {key: getattr(topic, key) for key in
                                               ("category", "topic", "pro_position", "con_position")})
     elif isinstance(choice, CustomTopicChoice):
-        pick = TopicPick("custom", None, validate_custom_topic(choice.topic, choice.pro_position, choice.con_position))
-    else:
+        pick = TopicPick("custom", None, validate_custom_topic(
+            choice.topic, choice.pro_position, choice.con_position, effective_game))
+    elif isinstance(choice, RandomTopic):
         pick = TopicPick()
-    return service.set_topic(lobby_id, user.id, pick).public()
+    return service.set_settings(lobby_id, user.id, game=resolved_game, topic=pick).public()
 
 
 @router.put("/{lobby_id}/seats/{seat}", dependencies=[action_limit])
@@ -245,7 +263,7 @@ async def start(lobby_id: UUID, request: Request, user: CurrentUserDependency, s
             raise LobbyNotReadyError(
                 f"{names[player]}'s device isn't ready: run bilc run, and check it still offers {pick.name}.")
 
-    topic_id = await save_topic(session, plan.topic)
+    topic_id = await save_topic(session, plan.topic, plan.game)
     if not service.still_planned(plan):
         raise LobbyNotReadyError("The lobby changed while starting. Try again.")
     match_id = uuid4()
@@ -264,7 +282,7 @@ async def start(lobby_id: UUID, request: Request, user: CurrentUserDependency, s
     return {"match_id": str(match_id)}
 
 
-async def save_topic(session: AsyncSession, pick: TopicPick) -> UUID | None:
+async def save_topic(session: AsyncSession, pick: TopicPick, game: str = "Debate") -> UUID | None:
     """The topic the engine plays: a listed one (still active), a typed one saved as a hidden custom
     topic, or None for a random one."""
     if pick.kind == "listed":
@@ -273,7 +291,7 @@ async def save_topic(session: AsyncSession, pick: TopicPick) -> UUID | None:
             raise LobbyNotReadyError("That topic was removed. Pick another.")
         return topic.id
     if pick.kind == "custom":
-        topic = Topic(**pick.topic, is_active=False, is_custom=True)
+        topic = Topic(**pick.topic, game=game, is_active=False, is_custom=True)
         session.add(topic)
         await session.commit()
         return topic.id
@@ -292,4 +310,5 @@ def build_engine(plan: StartPlan, match_id: UUID, topic_id: UUID | None, service
         match_id, plan.players, model_id,
         devices=devices, bilc=bilc, endpoints=endpoints, device_models=device_models, player_models=cloud,
         custom=True, topic_id=topic_id, may_watch=service.may_watch(plan.lobby_id), lobby_id=plan.lobby_id,
+        game_type=get_game_type(plan.game),
     )

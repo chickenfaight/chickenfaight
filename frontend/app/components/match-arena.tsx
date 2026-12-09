@@ -8,7 +8,7 @@ import { nextTier, TIER_FLOOR, TIER_LABEL, TIER_TEXT, tierRank } from "../lib/le
 import { displayName, formatSideLabel, getGameMeta, ROUNDS, TIERS, type ArenaRatingChange, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
 import Button, { buttonClass } from "./button";
 import CountUp from "./count-up";
-import DebateThread, { ROUND_TITLE, type ThreadPlayer, type ThreadRound } from "./debate-thread";
+import DebateThread, { getRoundTitle, type ThreadPlayer, type ThreadRound } from "./debate-thread";
 import FaceOff, { type FaceOffPlayer } from "./face-off";
 import JudgeScorecard from "./judge-scorecard";
 import LobbyChat from "./lobby-chat";
@@ -252,11 +252,13 @@ export default function MatchArena() {
   const VerdictHeading = topic ? "h2" : "h1";
   const ReasonHeading = topic ? "h3" : "h2";
   const live = !completed && !disconnected;
+  const openingTitle = getRoundTitle("opening", state.game);
+  const rebuttalTitle = state.game === "Debate" ? "Response time" : getRoundTitle("rebuttal", state.game);
   const stage = spectating && composing ? { title: "Writing prompts", note: "Each player has two minutes to give their model a strategy. You won’t see the prompts." }
-    : phase === "revealed" ? { title: state.round === "rebuttal" ? "Response time" : ROUND_TITLE.opening, note: "" }
+    : phase === "revealed" ? { title: state.round === "rebuttal" ? rebuttalTitle : openingTitle, note: "" }
     : phase === "judging" ? { title: "The judge is deciding", note: "The judge reads all four messages. Your prompts stay private." }
-    : state.round === "rebuttal" ? { title: "Response time", note: "Each model is answering the other’s opening. Both appear together when they’re done." }
-    : { title: "Opening statements", note: "Both models are writing. Nothing shows until both are done." };
+    : state.round === "rebuttal" ? { title: rebuttalTitle, note: "Each model is answering the other’s opening. Both appear together when they’re done." }
+    : { title: openingTitle, note: "Both models are writing. Nothing shows until both are done." };
   const leaveTitle = judging ? "Leave before the verdict?" : disconnected ? "Connection lost" : "Leave and forfeit?";
   const leaveDescription = judging ? "The judge will finish the debate. Your verdict and any rewards will appear in debate history."
     : disconnected ? "Return to the lobby and check debate history for the outcome."
@@ -320,7 +322,7 @@ export default function MatchArena() {
           </h1>
           {playerSide && !spectating && game.has_positions && <p id="intro-position" className="mt-2 whitespace-pre-wrap wrap-anywhere text-base leading-relaxed text-ink-muted sm:text-xl">{topic[`${playerSide}_position`]}</p>}
         </div>
-        <div className="panel w-full max-w-4xl px-3 py-5 sm:px-7 sm:py-8"><FaceOff you={me} opponent={them} presentation="intro" /></div>
+        <div className="panel w-full max-w-4xl px-3 py-5 sm:px-7 sm:py-8"><FaceOff you={me} opponent={them} presentation="intro" game={state.game} /></div>
         <p className="max-w-2xl wrap-anywhere text-center text-lg font-semibold text-balance text-ink-muted sm:text-xl">{topic.topic}</p>
       </>}
       {error && <p role="alert" className="max-w-xl text-center text-sm text-danger">{error}</p>}
@@ -329,7 +331,7 @@ export default function MatchArena() {
         : <div aria-hidden="true"><Skeleton label="Waiting for both players…" variant="block" height="h-16" /></div>}
     </main> : <main id="main-content" tabIndex={-1} className={`mx-auto w-full min-w-0 scroll-mt-28 px-gutter pb-12 pt-4 sm:pt-7 ${completed ? "max-w-[980px]" : "max-w-[880px]"}`}>
       {!completed && <div className="mb-5 rounded-control border border-line bg-surface px-3 py-2 sm:mb-6 sm:px-5 sm:py-3">
-        <FaceOff you={me} opponent={them} presentation="compact" />
+        <FaceOff you={me} opponent={them} presentation="compact" game={state.game} />
       </div>}
 
       {topic && <section aria-labelledby="topic-title" className="sm:text-center">
@@ -366,7 +368,7 @@ export default function MatchArena() {
           <VerdictHeading ref={verdictTitle} tabIndex={-1} id="verdict-title" className={`headline scroll-mt-28 rounded-control text-6xl focus-ring ${result.winner === null ? "text-ink-muted" : won ? "text-gold" : "text-ink"}`}>
             {result.winner === null ? `${game.name} voided.` : spectating ? `${sideLabel(result.winner)} won.` : won ? "You won." : ownSide ? "You lost." : `${game.name} ended.`}
           </VerdictHeading>
-          {result.scorecard && <JudgeScorecard scorecard={result.scorecard} you={ownSide} heading={ReasonHeading} />}
+          {result.scorecard && <JudgeScorecard scorecard={result.scorecard} you={ownSide} heading={ReasonHeading} game={state.game} />}
           <div className={result.scorecard ? "mt-6 border-t border-line pt-5" : "mt-4"}>
             <ReasonHeading className="text-lg font-semibold">{result.end_reason !== "judged" ? `Why the ${game.name === "Debate" ? "debate" : "match"} ended`
               : spectating && result.winner ? `Why the judge chose ${sideLabel(result.winner)}` : won ? "Why the judge chose you" : "Why the judge chose your opponent"}</ReasonHeading>
@@ -374,11 +376,11 @@ export default function MatchArena() {
           </div>
           {!spectating && <EloLine result={result} side={ownSide} custom={custom} />}
           <LeagueLine change={ownChange} />
-          {playerSide && <div className="well mx-auto mt-5 max-w-3xl px-3 py-3 text-left sm:px-5 sm:py-4"><FaceOff you={me} opponent={them} label="Ratings after the match" /></div>}
+          {playerSide && <div className="well mx-auto mt-5 max-w-3xl px-3 py-3 text-left sm:px-5 sm:py-4"><FaceOff you={me} opponent={them} label="Ratings after the match" game={state.game} /></div>}
         </section>
         {resultRounds.length > 0 && <section aria-labelledby="debate-title" className="panel mt-stack p-panel">
           <h2 id="debate-title" className="mb-5 text-lg font-semibold">The {game.name === "Debate" ? "debate" : "match"}</h2>
-          <DebateThread players={threadPlayers} rounds={resultRounds} headingLevel="h3" />
+          <DebateThread players={threadPlayers} rounds={resultRounds} headingLevel="h3" game={state.game} />
           {state.prompt !== null && <details className="mt-6 border-t border-line pt-4">
             <summary className="cursor-pointer rounded-sm text-sm font-semibold focus-ring">Your prompt</summary>
             <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-base leading-relaxed">{state.prompt}</p>
@@ -396,7 +398,7 @@ export default function MatchArena() {
           <h2 ref={argumentTitle} tabIndex={-1} className="headline mx-auto w-fit scroll-mt-28 rounded-control text-4xl focus-ring sm:text-5xl">{stage.title}</h2>
           {stage.note && <p className="mt-1.5 text-sm text-ink-muted">{stage.note}</p>}
         </div>
-        <DebateThread players={threadPlayers} rounds={liveRounds} animate waiting={phase === "revealed"} headingLevel="h3" />
+        <DebateThread players={threadPlayers} rounds={liveRounds} animate waiting={phase === "revealed"} headingLevel="h3" game={state.game} />
         {/* Room below the thread, so the newest message can scroll to the middle of the screen. */}
         <div aria-hidden="true" className="h-[40svh]" />
       </div>}

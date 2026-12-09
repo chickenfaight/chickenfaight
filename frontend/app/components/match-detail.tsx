@@ -27,7 +27,7 @@ function Debate({ match }: { match: Match }) {
   const trimmed = match.turns.some(turn => turn.truncated);
   return <section aria-labelledby="debate-title" className="panel mt-stack p-panel">
     <h2 id="debate-title" className="mb-5 text-sm font-bold">The {match.game === "Debate" ? "debate" : "match"}</h2>
-    <DebateThread players={players} rounds={rounds} headingLevel="h3" />
+    <DebateThread players={players} rounds={rounds} headingLevel="h3" game={match.game} />
     {trimmed && <p className="mt-4 text-xs text-ink-faint">Some messages were trimmed to the {TURN_LIMIT}-character limit.</p>}
   </section>;
 }
@@ -90,13 +90,13 @@ export default function MatchDetail({ matchId }: { matchId: string }) {
         {match.custom && <span className="text-sm text-ink-muted">Custom match · unranked</span>}
       </div>
       <p className="mt-3 wrap-anywhere text-lg font-semibold">{match.topic ?? "Topic removed"}</p>
-      <div className="well mt-6 px-5 py-5"><FaceOff you={player(match, match.you)} opponent={player(match, otherSide(match.you))} label="Who debated" /></div>
+      <div className="well mt-6 px-5 py-5"><FaceOff you={player(match, match.you)} opponent={player(match, otherSide(match.you))} label={match.game === "Debate" ? "Who debated" : "Who played"} game={match.game} /></div>
       <dl className="mt-6 grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2 xl:grid-cols-3">
         <div className="min-w-0"><dt className="eyebrow">Your model</dt><dd className="mt-1 wrap-anywhere">{modelLabel(match)}</dd></div>
         <div className="min-w-0"><dt className="eyebrow">Played</dt><dd className="mt-1"><time dateTime={match.ended_at}>{new Date(match.ended_at).toLocaleString()}</time></dd></div>
         <div className="min-w-0"><dt className="eyebrow">Ended</dt><dd className="mt-1">{endReasonLabel(match)}</dd></div>
       </dl>
-      {match.scorecard && <JudgeScorecard scorecard={match.scorecard} you={match.you} />}
+      {match.scorecard && <JudgeScorecard scorecard={match.scorecard} you={match.you} game={match.game} />}
       {match.verdict_reasoning && <div className="mt-6 border-t border-line pt-5">
         <h2 className="text-sm font-bold">{match.end_reason === "judged" ? "The judge’s verdict" : "Why it ended"}</h2>
         <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-muted">{match.verdict_reasoning}</p>

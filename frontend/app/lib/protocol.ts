@@ -91,6 +91,8 @@ const FALLBACK_GAMES: Record<string, GameOption> = {
   },
 };
 
+export const DEFAULT_GAME_OPTIONS: GameOption[] = Object.values(FALLBACK_GAMES);
+
 export function getGameMeta(game?: string | null): GameOption {
   if (!game) return FALLBACK_GAMES[DEFAULT_GAME];
   return FALLBACK_GAMES[game] ?? {
@@ -720,22 +722,25 @@ export function parseFriendPage(data: unknown): { items: Friend[]; next_offset: 
   return { items: data.items.map(item => ({ ...parseUserPublic(item), online: isObject(item) && item.online === true })), next_offset: data.next_offset };
 }
 
-export type ListedTopic = ArenaTopic & { id: string; category: string };
+export type ListedTopic = ArenaTopic & { id: string; category: string; game: string };
 export function parseTopicPage(data: unknown): { items: ListedTopic[]; next_offset: number | null } {
   if (!isObject(data) || !Array.isArray(data.items) || !optionalNumber(data.next_offset)) throw new Error("Invalid topic page");
   return { items: data.items.map(item => {
     if (!isObject(item) || typeof item.id !== "string" || typeof item.category !== "string" || !arenaTopic(item)) throw new Error("Invalid topic");
-    const { id, category } = item as unknown as { id: string; category: string };
-    return { id, category, topic: item.topic, pro_position: item.pro_position, con_position: item.con_position };
+    const { id, category, game } = item as unknown as { id: string; category: string; game?: unknown };
+    return {
+      id, category, game: typeof game === "string" && game.trim() ? game : DEFAULT_GAME,
+      topic: item.topic, pro_position: item.pro_position, con_position: item.con_position,
+    };
   }), next_offset: data.next_offset };
 }
 
 export type LobbyModel = { kind: "cloud" | "device" | "endpoint"; id: string; name: string; chicken: Chicken | null };
 export type LobbySeat = { user_id: string | null; model: LobbyModel | null };
-export type LobbyTopic = { kind: "random" | "listed" | "custom"; topic_id: string | null; topic: (ArenaTopic & { category: string }) | null };
+export type LobbyTopic = { kind: "random" | "listed" | "custom"; topic_id: string | null; topic: (ArenaTopic & { category: string; game?: string }) | null };
 export type LobbyMessage = { id: string; sender: UserPublic; text: string; sent_at: string };
 export type Lobby = {
-  id: string; host_id: string; members: { user: UserPublic; joined_at: string }[]; seats: [LobbySeat, LobbySeat];
+  id: string; host_id: string; game: string; members: { user: UserPublic; joined_at: string }[]; seats: [LobbySeat, LobbySeat];
   topic: LobbyTopic; invited: UserPublic[]; messages: LobbyMessage[]; match_id: string | null; created_at: string;
 };
 export type LobbyInvite = { lobby_id: string; host: UserPublic; members: number; expires_at: string };
@@ -764,6 +769,7 @@ export function parseLobby(data: unknown): Lobby {
   });
   return {
     id: data.id, host_id: data.host_id,
+    game: typeof data.game === "string" && data.game.trim() ? data.game : DEFAULT_GAME,
     members: data.members.map(member => {
       if (!isObject(member) || typeof member.joined_at !== "string") throw new Error("Invalid member");
       return { user: parseUserPublic(member.user), joined_at: member.joined_at };

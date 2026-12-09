@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID, uuid4
 
+from app.engine.game_types import DEFAULT_GAME, get_game_type
 from app.services.exceptions import (
     FriendOfflineError,
     InLobbyError,
@@ -56,19 +57,29 @@ def validate_message(text: str) -> str:
     return text
 
 
-def validate_custom_topic(topic: str, pro: str | None, con: str | None) -> dict:
-    """The host's typed topic, trimmed and checked; positions default to For and Against."""
-    fields = {
-        "topic": (topic.strip(), MAX_TOPIC_CHARS, "The topic"),
-        "pro_position": ((pro or "").strip() or DEFAULT_POSITIONS[0], MAX_POSITION_CHARS, "The pro position"),
-        "con_position": ((con or "").strip() or DEFAULT_POSITIONS[1], MAX_POSITION_CHARS, "The con position"),
+def validate_custom_topic(topic: str, pro: str | None, con: str | None, game: str = DEFAULT_GAME) -> dict:
+    """The host's typed topic, trimmed and checked; Debate positions default to For and Against."""
+    game_type = get_game_type(game)
+    topic_text = topic.strip()
+    fields: dict[str, tuple[str, int, str]] = {
+        "topic": (topic_text, MAX_TOPIC_CHARS, "The topic"),
     }
+    if game_type.has_positions:
+        fields["pro_position"] = ((pro or "").strip() or DEFAULT_POSITIONS[0], MAX_POSITION_CHARS, "The pro position")
+        fields["con_position"] = ((con or "").strip() or DEFAULT_POSITIONS[1], MAX_POSITION_CHARS, "The con position")
     for value, limit, name in fields.values():
         if not 1 <= len(value) <= limit or not _plain(value):
             raise TopicInvalidError(f"{name} must be 1–{limit} characters of plain text.")
         if is_profane(value):
             raise TopicInvalidError(f"{name} isn't allowed. Try different wording.")
-    return {"category": CUSTOM_CATEGORY, **{key: value for key, (value, _, _) in fields.items()}}
+    result = {"category": CUSTOM_CATEGORY, "topic": topic_text}
+    if game_type.has_positions:
+        result["pro_position"] = fields["pro_position"][0]
+        result["con_position"] = fields["con_position"][0]
+    else:
+        result["pro_position"] = ""
+        result["con_position"] = ""
+    return result
 
 
 @dataclass(frozen=True)
@@ -116,6 +127,7 @@ class Lobby:
     created_at: datetime
     seats: list[UUID | None] = field(default_factory=lambda: [None, None])
     models: dict[UUID, ModelPick] = field(default_factory=dict)  # by seated player
+    game: str = DEFAULT_GAME
     topic: TopicPick = field(default_factory=TopicPick)
     invites: dict[UUID, Invite] = field(default_factory=dict)
     messages: deque = field(default_factory=lambda: deque(maxlen=MAX_MESSAGES))
@@ -126,6 +138,7 @@ class Lobby:
         return {
             "id": str(self.id),
             "host_id": str(self.host_id),
+            "game": self.game,
             "members": [{"user": member.user, "joined_at": member.joined_at.isoformat()}
                         for member in self.members.values()],
             "seats": [{"user_id": str(user_id) if user_id else None,
@@ -146,6 +159,7 @@ class StartPlan:
     players: tuple[UUID, UUID]
     picks: tuple[ModelPick, ModelPick]
     topic: TopicPick
+    game: str = DEFAULT_GAME
 
 
 class LobbyService:
@@ -206,11 +220,22 @@ class LobbyService:
         self._update(lobby)
         return lobby
 
-    def set_topic(self, lobby_id: UUID, user_id: UUID, topic: TopicPick) -> Lobby:
+    def set_settings(self, lobby_id: UUID, user_id: UUID, *, game: str | None = None,
+                     topic: TopicPick | None = None) -> Lobby:
         lobby = self.hosted_lobby(lobby_id, user_id)
-        lobby.topic = topic
+        if lobby.match_id is not None:
+            raise LobbyNotReadyError("Wait for the current match to end.")
+        if game is not None and game != lobby.game:
+            lobby.game = game
+            if topic is None:
+                lobby.topic = TopicPick()
+        if topic is not None:
+            lobby.topic = topic
         self._update(lobby)
         return lobby
+
+    def set_topic(self, lobby_id: UUID, user_id: UUID, topic: TopicPick) -> Lobby:
+        return self.set_settings(lobby_id, user_id, topic=topic)
 
     def set_seat(self, lobby_id: UUID, user_id: UUID, seat: int, target: UUID | None) -> Lobby:
         lobby = self.hosted_lobby(lobby_id, user_id)
@@ -325,14 +350,14 @@ class LobbyService:
         if missing:
             name = missing[0].get("username") or missing[0].get("tag") or "A player"
             raise LobbyNotReadyError(f"{name} hasn't picked a model yet.")
-        return StartPlan(lobby.id, (first, second), (lobby.models[first], lobby.models[second]), lobby.topic)
+        return StartPlan(lobby.id, (first, second), (lobby.models[first], lobby.models[second]), lobby.topic, lobby.game)
 
     def still_planned(self, plan: StartPlan) -> bool:
         """Nothing changed while the route checked models and saved the topic."""
         lobby = self.lobbies.get(plan.lobby_id)
         return (lobby is not None and lobby.match_id is None and tuple(lobby.seats) == plan.players
                 and tuple(lobby.models.get(player) for player in plan.players) == plan.picks
-                and lobby.topic == plan.topic)
+                and lobby.topic == plan.topic and lobby.game == plan.game)
 
     def started(self, plan: StartPlan, match_id: UUID) -> None:
         lobby = self.lobbies[plan.lobby_id]

@@ -48,9 +48,11 @@ class TopicRepository:
                      .order_by(Topic.created_at.desc(), Topic.id.desc()).limit(limit))
         return list(await self.session.scalars(statement))
 
-    async def search_active(self, query: str | None, limit: int, offset: int) -> list[Topic]:
+    async def search_active(self, query: str | None, limit: int, offset: int, game: str | None = None) -> list[Topic]:
         """Active topics by category then topic, matching `query` in either, ignoring case."""
         statement = select(Topic).where(Topic.is_active.is_(True))
+        if game:
+            statement = statement.where(Topic.game == game)
         if query:
             pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             statement = statement.where(
