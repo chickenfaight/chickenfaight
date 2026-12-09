@@ -17,9 +17,9 @@ function ModelLogo({ arena }: { arena: Arena }) {
 function modelLabel(arena: Arena) {
   const parts = arena.display_name.split(": ");
   const brand = modelBrand(arena);
-  const author = parts.length > 1 ? parts[0] : brand?.name ?? "Cloud model";
+  const author = parts.length > 1 ? parts[0] : brand?.name ?? "Provided model";
   return { name: parts.length > 1 ? parts.slice(1).join(": ") : arena.display_name,
-    detail: arena.id === "quick" ? "Find an available cloud arena" : author };
+    detail: arena.id === "quick" ? "Find an available provided model" : author };
 }
 
 export default function ModelPicker({ arenas, value, locked, queueLabel, placeholder, onChange }: {

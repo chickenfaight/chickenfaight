@@ -203,7 +203,7 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       </div>
     </>}
     <div className="flex min-h-12 items-center justify-between gap-2 text-xs text-ink-faint">
-      <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the debate starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue finds an available cloud arena for you." : "Your opponent may pick a different model."}</span>
+      <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the debate starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue picks an available provided model for you." : "Your opponent may pick a different model."}</span>
       {queue && phase !== "matched" && <QueueElapsed since={queue.elapsedSince} className="stat text-2xl text-accent-ink" />}
     </div>
     <div role="status" id={lobbyNoticeId}>

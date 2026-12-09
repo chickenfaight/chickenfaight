@@ -257,11 +257,11 @@ function ModelName({ model, mine }: { model: LobbyModel; mine: boolean }) {
   return <p className="mt-1 flex items-center gap-2 text-sm font-semibold">
     {model.chicken && <ChickenArt chicken={model.chicken} size={24} still />}
     <span className="min-w-0 truncate">{model.name}</span>
-    <span className="font-normal text-ink-faint">{model.kind === "cloud" ? "Cloud" : model.kind === "device" ? `${owner} device` : `${owner} endpoint`}</span>
+    <span className="font-normal text-ink-faint">{model.kind === "cloud" ? "Provided model" : model.kind === "device" ? `${owner} device` : `${owner} endpoint`}</span>
   </p>;
 }
 
-type Option = { value: string; label: string; group: "Cloud models" | "Your devices" | "Your endpoints"; body: Record<string, string> };
+type Option = { value: string; label: string; group: "Provided models" | "Your devices" | "Your endpoints"; body: Record<string, string> };
 
 function ModelChoice({ lobby, current, act }: { lobby: Lobby; current: LobbyModel | null; act: Act }) {
   const [options, setOptions] = useState<Option[] | null>(null);
@@ -275,7 +275,7 @@ function ModelChoice({ lobby, current, act }: { lobby: Lobby; current: LobbyMode
         const devices: BilcDevice[] = parseBilcDevices(deviceData);
         const endpoints: ModelEndpoint[] = parseEndpoints(endpointData);
         setOptions([
-          ...arenas.map(arena => ({ value: `cloud:${arena.id}`, label: arena.display_name, group: "Cloud models" as const, body: { model_id: arena.id } })),
+          ...arenas.map(arena => ({ value: `cloud:${arena.id}`, label: arena.display_name, group: "Provided models" as const, body: { model_id: arena.id } })),
           ...devices.flatMap(device => device.models.map(model => ({ value: `device:${model.id}`, label: `${model.name} on ${device.name}${device.status === "idle" ? "" : device.status === "busy" ? " (in a debate)" : " (offline)"}`,
             group: "Your devices" as const, body: { bilc_model_id: model.id } }))),
           ...endpoints.map(endpoint => ({ value: `endpoint:${endpoint.id}`, label: endpoint.name, group: "Your endpoints" as const, body: { endpoint_id: endpoint.id } })),
@@ -284,7 +284,7 @@ function ModelChoice({ lobby, current, act }: { lobby: Lobby; current: LobbyMode
     return () => controller.abort();
   }, [lobby.id]);
 
-  const groups = useMemo(() => (["Cloud models", "Your devices", "Your endpoints"] as const)
+  const groups = useMemo(() => (["Provided models", "Your devices", "Your endpoints"] as const)
     .map(group => [group, (options ?? []).filter(option => option.group === group)] as const).filter(([, list]) => list.length), [options]);
   if (failed) return <p className="mt-1 text-sm text-danger">Couldn’t load your models.</p>;
   if (!options) return <p className="mt-1 text-sm text-ink-faint">Loading your models…</p>;
