@@ -108,9 +108,12 @@ PY
 )
 api_health=http://$BIND_HOST:$BACKEND_PORT/health
 web_health=http://$BIND_HOST:$FRONTEND_PORT/login
+backend_url_hash=$(printf '%s' "$NEXT_PUBLIC_BACKEND_URL" | sha256sum)
+checkout=$root/releases/app-$release-${backend_url_hash:0:16}
 probe() { curl --noproxy '*' -fsS --max-time 3 "$1" >/dev/null 2>&1; }
 if ! "$prepare_only" && [[ -f $run/active-release && $(<"$run/active-release") == "$release" ]] &&
     systemctl --user is-active --quiet "$api" && systemctl --user is-active --quiet "$web" &&
+    [[ $(systemctl --user show "$web.service" -p WorkingDirectory --value) == "$checkout/frontend" ]] &&
     systemctl --user is-active --quiet "$postgres" && probe "$api_health" && probe "$web_health"; then
     printf 'App %s is already healthy.\n' "$release"
     exit 0
@@ -137,7 +140,6 @@ container=api-${release//./-}
 create_container "$container" "ghcr.io/chickenfaight/backend:$release"
 create_container postgres docker.io/library/postgres:18-bookworm
 
-checkout=$root/releases/app-$release
 if [[ ! -f $checkout/.git/dahj-build-ready || ! -f $checkout/frontend/.next/BUILD_ID ]]; then
     if [[ ! -d $checkout/.git ]]; then
         git clone --depth 1 --branch "app/v$release" "https://github.com/$repo.git" "$checkout"

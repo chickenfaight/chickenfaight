@@ -248,6 +248,10 @@ Keep `FRONTEND_URL`, the Google OAuth callback, and cookie settings aligned
 with the actual public origins. Set `BIND_HOST`, `FRONTEND_PORT`, `BACKEND_PORT`,
 `POSTGRES_PORT`, `NEXT_PUBLIC_BACKEND_URL`, or `NODE_BIN` in
 `$root/config/deploy.conf` to override the defaults before building.
+For the Dahj hostname, use `FRONTEND_URL=http://dahj.cs.purdue.edu:13000`
+in `backend.env` and `NEXT_PUBLIC_BACKEND_URL=http://dahj.cs.purdue.edu:18080`
+in `deploy.conf`. Password sign-in uses the same hostname on both ports.
+Google sign-in requires an authorized HTTPS callback.
 
 #### Deploy or recover manually
 
@@ -264,6 +268,8 @@ upgrade, the script pulls the image, builds the frontend, and validates
 `config/backend.env` with the new backend image before stopping the app
 for migration, seeding, and restart. A failed upgrade can require operator
 attention because the database may have advanced to a newer schema.
+Changing `NEXT_PUBLIC_BACKEND_URL` builds a separate checkout and switches
+the frontend to it, even when the release version stays the same.
 Append `--prepare` to fetch the images and build the frontend without starting
 or stopping services.
 
