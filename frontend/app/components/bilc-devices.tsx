@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
+import { backendUrl } from "../lib/auth";
 import { parseBilcDevices, parsePairingCode, SIZE_CLASS_LABELS, type BilcDevice, type BilcModel, type PairingCode } from "../lib/protocol";
 import AppDownload from "./app-download";
 import Button, { linkClass } from "./button";
@@ -21,6 +22,9 @@ const INSTALL = "curl -fsSL https://raw.githubusercontent.com/chickenfaight/chic
 // While a code is showing, look for the new device often; otherwise just keep online dots fresh.
 const POLL_PAIRING_MS = 3000;
 const POLL_MS = 15000;
+
+// Released BILC builds default to whatever server they were built for, so name this site's own.
+const SERVER = `--server ${backendUrl}`;
 
 function grouped(code: string): string {
   return `${code.slice(0, 4)}-${code.slice(4)}`;
@@ -89,7 +93,7 @@ function PairPanel({ code, error, creating, onCreate }: { code: PairingCode | nu
       <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-4"><span className="stat text-3xl text-accent-ink">3</span><div>
         <p className="mb-2 text-ink-muted">Get a code, then run these three commands. Each code works once, for 10 minutes.</p>
         {active
-          ? <BilcCommands args={[`pair ${grouped(code.code)}`, `model set --model ${MODEL}`, "run"]} />
+          ? <BilcCommands args={[`pair ${grouped(code.code)} ${SERVER}`, `model set --model ${MODEL}`, "run"]} />
           // aria-disabled, not disabled: Firefox restores a stale disabled state on reload (frontend/AGENTS.md).
           : <Button variant="primary" onClick={() => { if (!creating) onCreate(); }} aria-disabled={creating}>{creating ? "Getting a code…" : code ? "Get a new code" : "Get pairing code"}</Button>}
         {active && !error && <p className="mt-2 text-xs text-ink-faint">Expires in <span role="timer" aria-label="Pairing code expires in" aria-live="off" className="stat text-base text-ink">{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</span>.</p>}
@@ -101,7 +105,7 @@ function PairPanel({ code, error, creating, onCreate }: { code: PairingCode | nu
     <details className="mt-6 text-sm">
       <summary className="w-fit cursor-pointer rounded-control font-semibold text-ink-muted transition-colors duration-(--duration-fast) hover:text-ink focus-ring">Run two devices on one computer</summary>
       <p className="mb-2 mt-3 max-w-2xl leading-relaxed text-ink-muted">To play a debate against yourself, sign in to a second account in a private window and get a code there. Keep your first <span className="font-mono">bilc run</span> going. In a second terminal, give that device its own config folder, then pair it.</p>
-      <BilcCommands setup={'export BILC_CONFIG_DIR="$HOME/.bilc-b"'} args={["pair <code> --name device-b", `model set --model ${MODEL}`, "run"]} />
+      <BilcCommands setup={'export BILC_CONFIG_DIR="$HOME/.bilc-b"'} args={[`pair <code> --name device-b ${SERVER}`, `model set --model ${MODEL}`, "run"]} />
       <p className="mt-2 max-w-2xl leading-relaxed text-ink-muted">Then choose Bring your own model in both windows and join.</p>
     </details>
   </section>;
