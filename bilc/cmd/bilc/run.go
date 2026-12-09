@@ -24,7 +24,6 @@ import (
 )
 
 const (
-	installCommand = "curl -fsSL https://raw.githubusercontent.com/chickenfaight/chickenfaight/main/bilc/install.sh | sh"
 	// Starting to play matters more than this check, so it gets little time.
 	updateCheckTimeout = 5 * time.Second
 )
@@ -201,7 +200,7 @@ func (c *cli) checkForUpdate(ctx context.Context, serverURL, current string, ver
 	case update.Unsupported:
 		return conn.ErrOutdated
 	case update.Available:
-		fmt.Fprintf(c.stderr, "BILC %s is available (you have %s). To update: %s\n", result.Latest, current, installCommand)
+		fmt.Fprintf(c.stderr, "BILC %s is available (you have %s). To update: bilc update\n", result.Latest, current)
 	}
 	return nil
 }

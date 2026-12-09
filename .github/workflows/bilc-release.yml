@@ -132,6 +132,25 @@ jobs:
       - name: Add the desktop apps to checksums.txt
         run: (cd dist && sha256sum bilc-app_* >> checksums.txt)
 
+      # bilc update installs only releases signed by a key compiled into BILC (BILC.md, "Updates").
+      # Fails if the secret is missing or its public key isn't in update.TrustedKeys.
+      - name: Sign the release
+        env:
+          BILC_SIGNING_KEY: ${{ secrets.BILC_SIGNING_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: go run ./cmd/bilc-sign sign -version "$VERSION" -dir dist
+
+      - name: Check the released bilc accepts the signed release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 -m http.server 8799 --bind 127.0.0.1 --directory dist &
+          server=$!
+          sleep 1
+          out="$(BILC_DOWNLOAD_URL=http://127.0.0.1:8799 "$RUNNER_TEMP/bin/bilc" update)"
+          kill "$server"
+          test "$out" = "BILC $VERSION is up to date."
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -143,5 +162,5 @@ jobs:
             --verify-tag \
             --latest \
             --title "BILC $VERSION" \
-            --notes "Install or update on Linux and macOS: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/bilc/install.sh | sh\`. Windows: download the zip for your CPU. Desktop app (unsigned, the CLI included): Ubuntu/Debian bilc-app_linux_amd64.deb, macOS bilc-app_darwin_universal.dmg (right-click BILC and choose Open the first time), Windows bilc-app_windows_amd64.exe (More info, then Run anyway). Verify downloads against checksums.txt." \
-            dist/*.tar.gz dist/*.zip dist/bilc-app_* dist/checksums.txt install.sh uninstall.sh
+            --notes "Install on Linux and macOS: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/bilc/install.sh | sh\`; already installed: \`bilc update\`. Windows: download the zip for your CPU. Desktop app (unsigned, the CLI included): Ubuntu/Debian bilc-app_linux_amd64.deb, macOS bilc-app_darwin_universal.dmg (right-click BILC and choose Open the first time), Windows bilc-app_windows_amd64.exe (More info, then Run anyway). Verify downloads against checksums.txt." \
+            dist/*.tar.gz dist/*.zip dist/bilc-app_* dist/checksums.txt dist/bilc-release.txt dist/bilc-release.txt.sig install.sh uninstall.sh

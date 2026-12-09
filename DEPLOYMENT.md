@@ -334,8 +334,20 @@ The BILC release workflow tests and publishes OS/architecture archives and
 `checksums.txt` through GitHub Releases. Confirm the installer and backend
 `/v1/bilc/releases/latest` resolve the intended compatible release. Coordinate the
 minimum supported version with distribution so existing players can upgrade.
-Checksums are implemented; signed releases/self-update remain planned. See
-[BILC.md](bilc/BILC.md#updates) for the installer and update contract.
+Every release is signed, and the workflow fails without the key. Once, before the
+first signed release, make the key from `bilc/` and store it as the
+`BILC_SIGNING_KEY` repository secret:
+
+```bash
+go run ./cmd/bilc-sign keygen -out key.txt   # prints the public key
+gh secret set BILC_SIGNING_KEY < key.txt
+```
+
+Add the printed public key to `TrustedKeys` in `bilc/internal/update/manifest.go`
+and merge that before tagging. Keep an offline backup of `key.txt` and delete the
+working copy: a lost key means devices can't take updates past the release that
+trusts its replacement, and a leaked one lets anyone sign BILC releases. Rotation
+is in [BILC.md](bilc/BILC.md#updates), as is the installer and update contract.
 
 ## Rollout, shutdown, and operations
 

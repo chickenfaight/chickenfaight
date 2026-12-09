@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +29,9 @@ type cli struct {
 	store auth.Store
 	// Nil uses the real Ollama lifecycle; tests inject an isolated service.
 	ensureOllama func(context.Context) (ollamaService, error)
+	// For bilc update: empty means this binary; nil means the keys built into BILC.
+	executable  string
+	releaseKeys []ed25519.PublicKey
 }
 
 func main() {
@@ -65,6 +69,8 @@ func (c *cli) run(args []string) error {
 		return c.unpair(args[1:])
 	case "status":
 		return c.status(args[1:])
+	case "update":
+		return c.update(args[1:])
 	case "model":
 		if len(args) >= 2 {
 			switch args[1] {
@@ -148,6 +154,7 @@ Commands:
   model list   Show the models this device offers
   run          Connect to the server and serve matches until Ctrl-C
   status       Show pairing, server, and model status
+  update       Update BILC to the latest signed release
   unpair       Delete this machine's credentials
   version      Print the version
   help         Show this help
