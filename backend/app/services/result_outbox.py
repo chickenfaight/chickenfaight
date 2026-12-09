@@ -50,6 +50,9 @@ class ResultOutbox:
         self.lock = asyncio.Lock()
 
     def _sync_directory(self):
+        # Windows does not permit opening or fsyncing a directory descriptor with os.open().
+        if os.name == "nt":
+            return
         fd = os.open(self.directory, os.O_RDONLY)
         try:
             os.fsync(fd)
@@ -59,6 +62,8 @@ class ResultOutbox:
     def _prepare(self):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(self.directory, 0o700)
+        if os.name == "nt":
+            return
         # Persist each newly created directory entry up through its existing parents.
         for parent in (self.directory, *self.directory.parents):
             fd = os.open(parent, os.O_RDONLY)
@@ -142,4 +147,4 @@ class ResultOutbox:
             await asyncio.sleep(self.RETRY_SECONDS)
 
 
-#pending_results = ResultOutbox(settings.match_result_directory)
+pending_results = ResultOutbox(settings.match_result_directory)

@@ -33,6 +33,7 @@ class MatchReport:
     model_names: dict[UUID, str | None] = field(default_factory=dict)  # user_id -> the model they used
     truncated: frozenset[str] = frozenset()  # sides whose argument hit the length limit
     rating_ladder_slug: str | None = None
+    game: str = "Debate"
 
 
 def _storable(text: str) -> str:
@@ -86,7 +87,7 @@ async def record_match(session: AsyncSession, report: MatchReport) -> None:
         model_id = report.model_id if report.model_id and await session.get(Model, report.model_id) else None
         topic_id = report.topic_id if report.topic_id and await session.get(Topic, report.topic_id) else None
         inserted = await session.scalar(insert(Match).values(
-            id=report.match_id, model_id=model_id, topic_id=topic_id,
+            id=report.match_id, model_id=model_id, topic_id=topic_id, game=report.game,
             status=result["status"], winner_side=result.get("winner"), end_reason=result["end_reason"],
             verdict_reasoning=_storable(result["reason"]) if result.get("reason") else None,
             challenge_day=report.challenge_day, ended_at=report.ended_at,

@@ -125,6 +125,7 @@ class TopicRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     category: str
+    game: str = "Debate"
     topic: str
     pro_position: str
     con_position: str
@@ -152,6 +153,16 @@ class ArenaRead(BaseModel):
     kind: Literal["provided", "byom"] = "provided" # TODO default to provided before BYOM is implemented
 
 
+class GameOption(BaseModel):
+    id: str
+    name: str
+    description: str
+    side_names: tuple[str, str]
+    has_positions: bool
+    topic_label: str
+    output_label: str
+
+
 class TipsMessage(BaseModel):
     role: Literal["user", "assistant"]  # never "system": only the server writes the system prompt
     content: str = Field(min_length=1, max_length=2000)
@@ -168,6 +179,7 @@ class TipsTip(BaseModel):
 
 class QueueRequest(BaseModel):
     model_id: UUID | None
+    game: str = "Debate"
     daily: bool = False  # join today's daily-challenge queue for this model
     bilc_id: UUID | None = None  # required for, and only for, the BYOM arena
 

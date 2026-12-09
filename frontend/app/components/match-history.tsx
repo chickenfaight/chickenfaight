@@ -15,7 +15,7 @@ const secondary = `rounded-full border border-white/20 px-5 py-2 text-sm text-wh
 
 function MatchRow({ match }: { match: MatchSummary }) {
   const change = eloChange(match);
-  const details = [`vs ${opponentName(match)}`, modelLabel(match), new Date(match.ended_at).toLocaleString(), ...(match.status === "forfeited" ? ["Forfeit"] : []), ...(match.challenge_day ? ["Daily challenge"] : [])];
+  const details = [match.game, `vs ${opponentName(match)}`, modelLabel(match), new Date(match.ended_at).toLocaleString(), ...(match.status === "forfeited" ? ["Forfeit"] : []), ...(match.challenge_day ? ["Daily challenge"] : [])];
   return <li>
     <Link href={`/matches/${encodeURIComponent(match.id)}`} className={`flex items-center gap-4 rounded-2xl border border-white/[0.07] p-4 transition-colors hover:border-white/20 ${focus}`}>
       <span className={`w-14 shrink-0 rounded-full border py-1 text-center text-xs font-bold ${OUTCOME_COLOR[match.outcome]}`}>{OUTCOME_LABEL[match.outcome]}</span>

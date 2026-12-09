@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
+from app.engine.game_types import DEFAULT_GAME, get_game_type
 from app.models.user import User
 from app.models.ladder_rating import DEFAULT_ELO, Ladder
 from sqlalchemy import select
@@ -41,9 +42,16 @@ async def queue_match(
 ) -> dict[str, str]:
     """Registers user to the matchmaking queue."""
     require_tag(user)
+    try:
+        game = get_game_type(body.game).name
+    except ValueError as exc:
+        raise ByomQueueInvalidError(str(exc)) from exc
+    if body.daily and game != DEFAULT_GAME:
+        raise ByomQueueInvalidError("The daily challenge is only available for Debate.")
+
     matchmaker: Matchmaker = request.app.state.matchmaker
     if body.model_id == BYOM_ARENA_ID:
-        await queue_byom(body, request, user, session)
+        await queue_byom(body, request, user, session, game=game)
         return matchmaker.get_status(user.id)
     if body.bilc_id is not None:
         raise ByomQueueInvalidError("Only the BYOM arena takes a device.")
@@ -65,12 +73,12 @@ async def queue_match(
             raise ArenaNotFoundError()
         rating = await rating_service.get_rating(user.id, ladder.id)
     elo = rating.elo if rating is not None else DEFAULT_ELO
-    matchmaker.register(user.id, body.model_id, elo, challenge_day)
+    matchmaker.register(user.id, body.model_id, elo, challenge_day, game=game)
 
     return matchmaker.get_status(user.id)
 
 
-async def queue_byom(body: QueueRequest, request: Request, user: User, session: AsyncSession) -> None:
+async def queue_byom(body: QueueRequest, request: Request, user: User, session: AsyncSession, *, game: str = DEFAULT_GAME) -> None:
     """The BYOM arena needs one of the caller's own devices, connected and not already playing."""
     if body.daily:
         raise ByomQueueInvalidError("The daily challenge isn't played in the BYOM arena.")
@@ -86,7 +94,7 @@ async def queue_byom(body: QueueRequest, request: Request, user: User, session: 
     size_class = bilc.size_class(device.id)
     if size_class is None:  # disconnected since the status check
         raise BilcOfflineError()
-    request.app.state.matchmaker.register_byom(user.id, device.id, size_class)
+    request.app.state.matchmaker.register_byom(user.id, device.id, size_class, game=game)
 
 @router.delete("/queue", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_queue(request: Request, user: CurrentUserDependency) -> Response:

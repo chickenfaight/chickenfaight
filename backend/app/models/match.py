@@ -40,6 +40,7 @@ class Match(Base):
     # Kept if the model or topic is later removed from the catalog.
     model_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("models.id", ondelete="SET NULL"), index=True)
     topic_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("topics.id", ondelete="SET NULL"), index=True)
+    game: Mapped[str] = mapped_column(String(255), nullable=False, default="Debate", server_default="Debate")
     status: Mapped[MatchStatus] = mapped_column(_enum(MatchStatus, "match_status"))
     winner_side: Mapped[Side | None] = mapped_column(_enum(Side, "match_winner_side"))
     end_reason: Mapped[str] = mapped_column(String(32))

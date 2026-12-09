@@ -38,8 +38,9 @@ ARGUMENT = '<img src=x onerror="window.modelExecuted=true"> Literal argument.'
 
 
 class ScriptedModel:
-    def __init__(self, model):
+    def __init__(self, model, game_type=None):
         self.model = model
+        self.game_type = game_type
         self.client = self
 
     async def close(self):
@@ -77,7 +78,11 @@ async def test_lifespan(app):
         session.add_all([
             Model(id=MODEL_ID, provider_id=provider.id, api_model_id="test-model", display_name="Test model"),
             Model(id=FAILED_MODEL_ID, provider_id=provider.id, api_model_id="failed-test-model", display_name="Failing model"),
-            Topic(topic="Should transit be free?", category="Cities", pro_position="Transit should be free.", con_position="Transit should not be free."),
+            Topic(topic="Should transit be free?", category="Cities", game="Debate", pro_position="Transit should be free.", con_position="Transit should not be free."),
+            Topic(topic="A sudden summer thunderstorm", category="Nature", game="Poem", pro_position="", con_position=""),
+            Topic(topic="The Apollo 11 Moon landing in 1969", category="Exploration", game="Historical Event Description", pro_position="", con_position=""),
+            Topic(topic="A locked lighthouse during a blackout", category="Mystery", game="Short Story", pro_position="", con_position=""),
+            Topic(topic="Jurassic Park (1993)", category="Sci-Fi", game="Movie Summary", pro_position="", con_position=""),
         ])
         await session.commit()
         await provision_ladders(session)

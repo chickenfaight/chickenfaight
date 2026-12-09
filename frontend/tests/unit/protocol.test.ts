@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node executes the TypeScript source directly; Next disallows .ts imports.
-import { parseMatchMessage, parseQueueStatus, parseArenaStats } from "../../app/lib/protocol.ts";
+import { parseMatchMessage, parseQueueStatus, parseArenaStats, parseGames, formatSideLabel, getGameMeta } from "../../app/lib/protocol.ts";
 
 const state = { type: "MATCH_STATE", payload: { model_display_name: "Test", topic: { category: "T", topic: "Topic", pro_position: "P", con_position: "C" }, you: "pro", deadline: "2026-11-15T12:00:00Z", challenge: null } };
 test("match parser accepts every implemented message", () => {
@@ -34,4 +34,20 @@ test("stats reject impossible totals and rates", () => {
   for (const bad of [{ points: -1 }, { win_rate: 101 }, { wins: 1.5 }, { recent_form: ["X"] }]) {
     assert.throws(() => parseArenaStats({ ...empty, ...bad }));
   }
+});
+test("game parser validates game options and side labels adapt", () => {
+  const games = parseGames([
+    { id: "Debate", name: "Debate", description: "Argue.", side_names: ["pro", "con"], has_positions: true, topic_label: "Topic", output_label: "argument" },
+    { id: "Poem", name: "Poem", description: "Poetry.", side_names: ["Player 1", "Player 2"], has_positions: false, topic_label: "Theme", output_label: "poem" },
+  ]);
+  assert.equal(games.length, 2);
+  assert.throws(() => parseGames([{ id: "Poem" }]));
+  assert.equal(formatSideLabel("pro", "Debate"), "pro");
+  assert.equal(formatSideLabel("pro", "Poem"), "Player 1");
+  assert.equal(formatSideLabel("con", "Poem"), "Player 2");
+  assert.equal(getGameMeta("Short Story").output_label, "story");
+  const poemState = parseMatchMessage(JSON.stringify({ ...state, payload: { ...state.payload, game: "Poem" } }));
+  assert.equal(poemState.type === "MATCH_STATE" && poemState.payload.game, "Poem");
+  const fallbackState = parseMatchMessage(JSON.stringify(state));
+  assert.equal(fallbackState.type === "MATCH_STATE" && fallbackState.payload.game, "Debate");
 });

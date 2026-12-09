@@ -20,8 +20,8 @@ app/
   repositories/   SQLAlchemy queries only, one class per table/aggregate
   models/         ORM classes, one file per aggregate, all exported in __init__.py
   schemas/        Pydantic: request/response bodies, WS messages, JSONB shapes
-  engine/         PLANNED — game engine, prompt templates, verdict parsing
-  inference/      PLANNED — ModelClient interface + implementations
+  engine/         game engine, game types (`game_types.py`), prompt templates, verdict parsing
+  inference/      ModelClient interface + OpenAI/BILC implementations
   db/             base.py, session.py, migrate.py, migrations/ (Alembic), seed.py (topics), seed_models.py (free OpenRouter models)
 ```
 
@@ -45,7 +45,7 @@ State the auth of every endpoint explicitly; PROTOCOL.md lists which are public.
 
 ## Game engine (partially built)
 
-`app/engine/` — one `GameEngine` instance per match, run as its own asyncio task started by the matchmaker. It owns the match's in-memory state and both player sockets, and follows the match flow and failure table in PROTOCOL.md.
+`app/engine/` — one `GameEngine` instance per match, run as its own asyncio task started by the matchmaker. It owns the match's in-memory state, active `BaseGameType` (`app/engine/game_types.py`: `Debate`, `Poem`, `Historical Event Description`, `Short Story`, `Movie Summary`), and both player sockets, and follows the match flow and failure table in PROTOCOL.md.
 
 **BYOM** (implemented): an engine created with `devices` (user → device ID) and `bilc` (`BilcConnections`) skips the model lookup, sends each device `MATCH_ASSIGN` once the topic is chosen, and gives each BYOM player a `BilcModelClient`, which sends `TURN_REQUEST`s through `BilcConnections.turn()` and yields the device's `MATCH_RESPONSE` deltas. Device turns get the same 30 s/90 s timeouts but no retry: any failure (`DeviceTurnError`, a model error, a timeout, empty output) raises `DeviceFailure`, the side forfeits, and its device gets `FORFEIT`. `run()`'s `finally` always sends both devices `MATCH_END` and frees them. `BilcConnections` holds each device's reservation (`assignments`), separate from its socket, so a device that reconnects mid-match keeps playing and is re-sent `MATCH_ASSIGN`.
 
@@ -56,7 +56,7 @@ The current engine keeps one receiver and one heartbeat task per browser connect
 | `link_user(user_id)` | Wait for the player's socket to `JOIN` (join deadline); send `MATCH_STATE` |
 | `receive_messages(player, socket, activity)` | Receive and validate `SUBMIT_PROMPT`; store the accepted prompt and signal that player's generation task, then keep reading heartbeat replies. No `PLAYER_READY` notification is currently emitted |
 | `generate_arguments(player)` | After both sockets connect, wait only for this player's accepted prompt and immediately stream their opening argument; the opponent's prompt is not required. Both arguments must finish before judging |
-| `format_game(prompt)` | Build the fixed-template `messages` for a turn; player prompt goes only inside delimiters, with delimiter strings stripped from it |
+| `format_game(prompt)` | Build the fixed-template `messages` for a turn using `self.game_type`; player prompt goes only inside delimiters, with delimiter strings stripped from it |
 | `call_model(messages)` | Stream a turn from a `ModelClient`, forwarding `TURN_DELTA`s; also used for the judge |
 | `unlink_user(socket)` | Send `MATCH_RESULT` and close the socket |
 | `report_game()` | Journals the decided result to disk before sending `MATCH_RESULT`, then commits history, rewards, and Elo via `record_match()`; marks success only after commit. Database failures retain the journal for retry; disk failures prevent acknowledgement (implemented) |
@@ -123,13 +123,13 @@ The homepage reads `/v1/users/me/arena-stats` via `app/services/arena_stats.py`:
 
 The arena repository lists active `models` rows. `ArenaService.list_active()` validates each row as `ArenaRead`, returning the model's UUID `id`, `display_name`, and `kind` defaulted to `provided`, then appends the BYOM arena (`BYOM_ARENA`, fixed `BYOM_ARENA_ID`, in `app/services/arena.py`). `GET /v1/arenas` exposes this list to signed-in users.
 
-Cloud matchmaking keeps separate queues for each model UUID and daily challenge date. The queue endpoint checks that the model is active and its ladder exists. Each entry holds a user UUID, enqueue time, and Elo. A user can occupy one queue or match at a time. Each pass takes the first eligible pair in queue order. A pair qualifies if its Elo gap is under 50 or the earlier player has waited more than 15 seconds. When no pair qualifies, the queue waits for the next pass.
+Cloud matchmaking keeps separate queues for each `(model_id, challenge_day, game)`. The queue endpoint checks that the model is active, the `game` is valid (defaulting to `"Debate"`), and its ladder exists. Each entry holds a user UUID, enqueue time, and Elo. A user can occupy one queue or match at a time. Each pass takes the first eligible pair in queue order. A pair qualifies if its Elo gap is under 50 or the earlier player has waited more than 15 seconds. When no pair qualifies, the queue waits for the next pass.
 
-Quick Queue holds players who joined without selecting a model and only fills regular queues, never daily-challenge queues. When the matchmaker moves a player into a model queue, it preserves the enqueue time, uses Elo 1000, and updates the player's queue index. Cancellation removes the entry from its current queue, including after a transfer that did not produce a match.
+Quick Queue holds players per game who joined without selecting a model and only fills regular queues for the same game, never daily-challenge queues. When the matchmaker moves a player into a model queue, it preserves the enqueue time, uses Elo 1000, and updates the player's queue index. Cancellation removes the entry from its current queue, including after a transfer that did not produce a match.
 
 `uv run python -m app.db.seed_models` provisions ladders after importing models (`provision_ladders` in `app/db/seed_ladders.py`, which adds any missing `ladder-{model id}` and the BYOM ladder, and leaves existing ones alone); `uv run python -m app.db.seed_ladders` does just that step. Queue requests for a cloud model whose ladder is missing return 404 and log a warning naming that command. The engine resolves the model UUID at startup to get the API model ID and display name. Inference uses the configured OpenRouter base URL and API key.
 
-- **BYOM queue** (implemented): `Matchmaker.byom_queue` holds `ByomEntry(user, device, size class, joined time)`, filled by `register_byom()` after the queue route checks the device (`app/api/matchmaking.py`). Each tick, `pair_byom()` (a pure function) pairs idle-device entries by size class (`app/services/bilc_rules.py`), widening to a neighboring class after `BYOM_WIDEN_AFTER` (30 s); the matchmaker reserves both devices before starting the engine, and `run_match` frees them again if the engine crashed. The `Matchmaker` and the app share one `BilcConnections`.
+- **BYOM queue** (implemented): `Matchmaker.byom_queue` holds `ByomEntry(user, device, size class, joined time, game)`, filled by `register_byom()` after the queue route checks the device (`app/api/matchmaking.py`). Each tick, `pair_byom()` pairs idle-device entries for the same `game` by size class (`app/services/bilc_rules.py`), widening to a neighboring class after `BYOM_WIDEN_AFTER` (30 s); the matchmaker reserves both devices before starting the engine, and `run_match` frees them again if the engine crashed. The `Matchmaker` and the app share one `BilcConnections`.
 - **Elo** is tracked per user and ladder. Unrated players enter the queue at 1000. Completed matches use K = 32 and calculate both updates from the pre-match ratings. History, rewards, challenge completion, and both rating changes commit in one transaction. Participant user rows are locked in UUID order, serializing overlapping results and account deletion. Reports are idempotent by match ID; if either participant has already been deleted, history/rewards survive and ratings are skipped. Forfeits and voids leave Elo unchanged.
 - **Leaderboards** read the current top 50 from each active ladder, ordered by Elo. Only tagged players with a recorded rated match on that ladder are eligible.
 
@@ -149,8 +149,8 @@ Postgres. Constraint and index names come from the naming convention in `app/db/
 | `friendships` (implemented) | PK(`user_id`, `friend_id`), both FKs to `users` with `ON DELETE CASCADE`, CHECK `user_id <> friend_id` | Two rows per friendship, one each way; see "Friends". Replaced the unused `friends` table |
 | `blocks` (implemented) | PK(`user_id`, `blocked_id`), both FKs to `users` with `ON DELETE CASCADE`, CHECK `user_id <> blocked_id`, index on `blocked_id` | `user_id` blocked `blocked_id`; see "Friends" |
 | `friend_requests` (implemented) | PK(`sender_id`, `receiver_id`), both FKs to `users` with `ON DELETE CASCADE`, CHECK `sender_id <> receiver_id` | Pending only: answering deletes the row. Its migration turned old one-way adds into requests |
-| `topics` (implemented) | `id` UUID, `category`, `topic`, `pro_position`, `con_position`, `is_active` | Text fields are limited to 255 characters; category defaults to `General`; active by default |
-| `matches` (results implemented) | `id` UUID (the engine's match ID), `model_id?` and `topic_id?` (`SET NULL`), `status`, `winner_side?`, `end_reason`, `verdict_reasoning?`, `challenge_day?` (UTC date, for daily-challenge matches), `ended_at` | Written once per decided match. `judge_metadata` and `started_at` remain PLANNED |
+| `topics` (implemented) | `id` UUID, `category`, `game` (defaults to `Debate`), `topic`, `pro_position`, `con_position`, `is_active` | Text fields are limited to 255 characters; category defaults to `General`; `game` defaults to `Debate`; active by default |
+| `matches` (results implemented) | `id` UUID (the engine's match ID), `model_id?` and `topic_id?` (`SET NULL`), `game` (defaults to `Debate`), `status`, `winner_side?`, `end_reason`, `verdict_reasoning?`, `challenge_day?` (UTC date, for daily-challenge matches), `ended_at` | Written once per decided match. `judge_metadata` and `started_at` remain PLANNED |
 | `match_participants` (implemented, without PLANNED columns) | PK(`match_id`, `side`), `user_id?` (unique with `match_id`; `SET NULL` when the account is deleted, so the opponent's history survives without user data) | Also `model_name?` (the model this player used; older rows may have none), `elo_before?`, `elo_after?` (set when the match changed ratings). `bilc_device_id?` remains PLANNED. Player prompts are deliberately not stored |
 | `challenge_completions` (implemented) | PK(`user_id`, `day`), `match_id?` | Its primary key is what limits the challenge bonus to once per day, even when matches finish at the same moment |
 | `turns` (implemented, without `usage`) | `id` UUID, `match_id` (`CASCADE`), `index` (unique with `match_id`), `side`, `phase`, `content`, `truncated` | Written with the match result, in play order. `usage` JSONB remains PLANNED |
@@ -208,9 +208,9 @@ The temporary topic importer lives in `app/db/seed.py`; its parser and duplicate
 Migrations create the `topics` table; from `backend/`, run
 `uv run python -m app.db.seed topics.example.txt`.
 New topics are active by default; pass `--inactive` to add inactive topics. Each UTF-8 line is
-`category | topic | pro position | con position` (no embedded pipes); blank lines and `#` comments are ignored.
-All fields must contain 1–255 characters. The whole file is validated before writing,
-and imported in one transaction. Identical category/topic/position entries are skipped, including duplicates
+`category | topic | pro position | con position` (Debate), `category | game | topic | pro position | con position`, or `category | game | topic` (non-Debate games; no embedded pipes); blank lines and `#` comments are ignored.
+All supplied fields must contain 1–255 characters, and `game` (when given) must name a valid game type. The whole file is validated before writing,
+and imported in one transaction. Identical category/game/topic/position entries are skipped, including duplicates
 within the file; existing rows are unchanged. Run one importer at a time, since the
 model has no uniqueness constraint on topic content.
 

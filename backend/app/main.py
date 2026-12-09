@@ -15,6 +15,7 @@ from app.api.friends import router as friends_router
 from app.api.blocks import router as blocks_router
 from app.api.matches import router as matches_router
 from app.api.arenas import router as arenas_router
+from app.api.games import router as games_router
 from app.api.ladders import router as ladders_router
 from app.api.tips import router as tips_router
 from app.api.challenge import router as challenge_router
@@ -39,7 +40,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         allow_reset=settings.app_env == "development",
     )
 
-    #await result_outbox.pending_results._io(result_outbox.pending_results._prepare)
+    await result_outbox.pending_results._io(result_outbox.pending_results._prepare)
 
     bilc_connections = BilcConnections()
     app.state.bilc_connections = bilc_connections
@@ -51,7 +52,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with SessionFactory() as session:
             await record_match(session, report)
 
-    #recovery = asyncio.create_task(result_outbox.pending_results.run(write_result))
+    recovery = asyncio.create_task(result_outbox.pending_results.run(write_result))
     task = asyncio.create_task(matchmaker.run())
 
     try:
@@ -65,8 +66,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             try:
                 await matchmaker.close()
             finally:
-                #recovery.cancel()
-                #await asyncio.gather(recovery, return_exceptions=True)
+                recovery.cancel()
+                await asyncio.gather(recovery, return_exceptions=True)
                 await engine.dispose()
 
 
@@ -110,6 +111,7 @@ app.include_router(friends_router, prefix="/v1")
 app.include_router(blocks_router, prefix="/v1")
 app.include_router(matches_router, prefix="/v1")
 app.include_router(arenas_router, prefix="/v1")
+app.include_router(games_router, prefix="/v1")
 app.include_router(ladders_router, prefix="/v1")
 app.include_router(tips_router, prefix="/v1")
 app.include_router(challenge_router, prefix="/v1")

@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine.game_types import DEFAULT_GAME
 from app.models import Topic
 
 CHALLENGE_POINTS = 50
@@ -47,7 +48,9 @@ def twist_for(day: date) -> Twist:
 async def topic_for(session: AsyncSession, day: date) -> Topic | None:
     """Today's topic: a stable pick from the active topics, so every player gets the same one."""
     topics = (await session.scalars(
-        select(Topic).where(Topic.is_active.is_(True)).order_by(Topic.created_at, Topic.id)
+        select(Topic)
+        .where(Topic.is_active.is_(True), Topic.game == DEFAULT_GAME)
+        .order_by(Topic.created_at, Topic.id)
     )).all()
     return topics[day.toordinal() % len(topics)] if topics else None
 

@@ -15,8 +15,8 @@ from pydantic import ValidationError
 
 from app.config import settings
 from app.db.session import SessionFactory
-from app.engine.game_types import *
-from app.inference.model_client import *
+from app.engine.game_types import BaseGameType, DEFAULT_GAME, DebateGame
+from app.inference.model_client import BilcModelClient, DeviceTurnError, Message, ModelClient, OpenAIModelClient
 from app.models import Topic
 from app.repositories.topic import TopicRepository
 from app.services.challenge import Twist, check_prompt, topic_for, twist_for
@@ -76,15 +76,15 @@ class GameEngine:
         match_id: UUID,
         players: tuple[UUID, UUID],
         model_id: UUID,
-        game_type: BaseGameType,
         challenge_day: date | None = None,
         devices: dict[UUID, UUID] | None = None,
         bilc=None,
+        game_type: BaseGameType | None = None,
     ):
         self.players = players
         self.match_id = match_id
         self.model_id = model_id
-        self.game_type = game_type
+        self.game_type = game_type if game_type is not None else DebateGame()
         # BYOM: each player's BILC device (dict[user_id, device_id]) and the registry that reaches it
         # (`BilcConnections`). Their turns go to their own device instead of a cloud model.
         self.devices: dict[UUID, UUID] = devices or {}
@@ -113,7 +113,10 @@ class GameEngine:
 
         self.connections: dict[UUID, WebSocket] = {} # dict[user_id, WebSocket]
         self.model_clients: dict[UUID, ModelClient] = {}
-        self.judge_clients: OpenAIModelClient = OpenAIModelClient(model=settings.inference_judge_model, game_type=self.game_type)
+        self.judge_clients: OpenAIModelClient = OpenAIModelClient(model=settings.inference_judge_model)
+        if hasattr(self.judge_clients, "game_type"):
+            self.judge_clients.game_type = self.game_type
+            self.judge_clients.judge_prompt = self.game_type.judge_prompt
 
         self.prompts: dict[UUID, str] = {}
         self.prompt_received = {player: asyncio.Event() for player in players}
@@ -143,7 +146,7 @@ class GameEngine:
                 if self.challenge_day is not None:
                     self.topic = await topic_for(session, self.challenge_day)
                 else:
-                    self.topic = await TopicRepository(session).get_random_active()
+                    self.topic = await TopicRepository(session).get_random_active(self.game_type.name)
                 if self.topic is None:
                     raise RuntimeError("No active topic found")
             self.model_names = {player: self.model_name(player) for player in self.players}
@@ -216,7 +219,7 @@ class GameEngine:
                 if self.api_model_id is None:
                     raise RuntimeError("Model has not been loaded before play")
                 if self.cloud_client is None:
-                    self.cloud_client = OpenAIModelClient(model=self.api_model_id, game_type=self.game_type)
+                    self.cloud_client = OpenAIModelClient(model=self.api_model_id)
                 self.model_clients[player] = self.cloud_client
 
         prompt_expired = model_failed = False
@@ -238,7 +241,7 @@ class GameEngine:
         if model_failed:
             await self.broadcast_result({
                 "winner": None,
-                "reason": "The debate model failed to respond, so this match doesn't count.",
+                "reason": f"The {self.game_type.name.lower()} model failed to respond, so this match doesn't count.",
                 "status": "voided",
                 "end_reason": "model_failure",
             })
@@ -246,9 +249,15 @@ class GameEngine:
         if prompt_expired:
             submitted = [player for player in self.players if player in self.prompts]
             winner = self.sides[submitted[0]] if len(submitted) == 1 else None
+            if winner:
+                winner_label = f"The {winner.upper()} side" if self.game_type.name == DEFAULT_GAME else self.game_type.convert_side(winner)
+                other_label = "the other side" if self.game_type.name == DEFAULT_GAME else "the other player"
+                reason = f"{winner_label} submitted a prompt before the deadline; {other_label} did not."
+            else:
+                reason = "Neither player submitted a prompt in time."
             await self.broadcast_result({
                 "winner": winner,
-                "reason": f"The {winner.upper()} side submitted a prompt before the deadline; the other side did not." if winner else "Neither player submitted a prompt in time.",
+                "reason": reason,
                 "status": "forfeited" if winner else "voided",
                 "end_reason": "no_prompt",
             })
@@ -287,9 +296,16 @@ class GameEngine:
         """The sides whose device failed forfeit; if both failed, the match is void."""
         failed = {failure.side for failure in failures}
         winner = None if len(failed) == 2 else ("con" if "pro" in failed else "pro")
+        failed_side = next(iter(failed))
+        failed_label = (
+            f"The {failed_side.upper()} side's own model"
+            if self.game_type.name == DEFAULT_GAME
+            else f"{self.game_type.convert_side(failed_side)}'s own model"
+        )
+        forfeit_verb = "it forfeits" if self.game_type.name == DEFAULT_GAME else "they forfeit"
         await self.broadcast_result({
             "winner": winner,
-            "reason": (f"The {next(iter(failed)).upper()} side's own model failed to respond, so it forfeits."
+            "reason": (f"{failed_label} failed to respond, so {forfeit_verb}."
                        if winner else "Both players' own models failed to respond, so this match doesn't count."),
             "status": "forfeited" if winner else "voided",
             "end_reason": "model_failure",
@@ -327,6 +343,7 @@ class GameEngine:
                 "type": "MATCH_STATE",
                 "payload": {
                     "match_id": str(self.match_id),
+                    "game": self.game_type.name,
                     "model_display_name": self.display_name(player),
                     "topic": topic,
                     "you": self.sides[player],
@@ -359,20 +376,26 @@ class GameEngine:
                     sides=dict(self.sides), result=self.result, ended_at=datetime.now(timezone.utc),
                     model_names=dict(self.model_names), truncated=frozenset(self.truncated),
                     rating_ladder_slug="byom-arena" if self.devices else f"ladder-{self.model_id}",
+                    game=self.game_type.name,
                 )
             async def write(report):
                 async with SessionFactory() as session:
                     await record_match(session, report)
 
-            #self.reported = await result_outbox.pending_results.record(self.report, write)
+            self.reported = await result_outbox.pending_results.record(self.report, write)
 
     def resign(self, player: UUID) -> None:
         """Forfeit `player`'s side, from `RESIGN` or account deletion. Ignored once a result is
         decided, so it cannot overturn a verdict."""
         side = self.sides[player]
+        reason = (
+            f"The {side.upper()} side left the debate before it ended."
+            if self.game_type.name == DEFAULT_GAME
+            else f"{self.game_type.convert_side(side)} left the match before it ended."
+        )
         if self.decide({
             "winner": "con" if side == "pro" else "pro",
-            "reason": f"The {side.upper()} side left the debate before it ended.",
+            "reason": reason,
             "status": "forfeited",
             "end_reason": "resigned",
         }):
@@ -420,7 +443,7 @@ class GameEngine:
             # A fixed cue, never player text. Without a user turn, small local models (BYOM) tend to
             # print the chat template's "assistant" header and refuse; some providers reject it outright.
             "role": "user",
-            "content": "Give your opening argument now.",
+            "content": self.game_type.user_cue,
         }]
 
     async def generate_arguments(self, player: UUID):

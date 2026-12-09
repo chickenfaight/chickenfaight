@@ -18,7 +18,7 @@ class RegistrationTests(unittest.TestCase):
             matchmaker.register(second, model_id, elo=1049)
         self.assertEqual(matchmaker.get_status(first), {"status": "queued"})
         self.assertEqual(matchmaker.get_status(second), {"status": "queued"})
-        self.assertEqual(matchmaker.queues[(model_id, None)], [
+        self.assertEqual(matchmaker.queues[(model_id, None, "Debate")], [
             (first, 100.0, 1000), (second, 101.0, 1049),
         ])
 
@@ -29,10 +29,10 @@ class RegistrationTests(unittest.TestCase):
         matchmaker.register(user_id, model_id, elo=1000)
         with self.assertRaises(AlreadyQueuedError):
             matchmaker.register(user_id, other_model_id, elo=1100)
-        [(queued_user, _, elo)] = matchmaker.queues[(model_id, None)]
+        [(queued_user, _, elo)] = matchmaker.queues[(model_id, None, "Debate")]
         self.assertEqual((queued_user, elo), (user_id, 1000))
-        self.assertNotIn((other_model_id, None), matchmaker.queues)
-        self.assertEqual(matchmaker.queued_users, {user_id: (model_id, None)})
+        self.assertNotIn((other_model_id, None, "Debate"), matchmaker.queues)
+        self.assertEqual(matchmaker.queued_users, {user_id: (model_id, None, "Debate")})
 
     def test_matched_user_cannot_register_again(self):
         matchmaker = Matchmaker()
@@ -76,7 +76,7 @@ class CancellationTests(unittest.TestCase):
         self.matchmaker = Matchmaker()
         self.matchmaker.register(self.user.id, self.model_id, elo=1000)
         self.matchmaker.register(self.other, self.model_id, elo=1025)
-        self.caller_entry, self.other_entry = self.matchmaker.queues[(self.model_id, None)]
+        self.caller_entry, self.other_entry = self.matchmaker.queues[(self.model_id, None, "Debate")]
         self.app = FastAPI()
         self.app.add_middleware(SessionMiddleware, secret_key="test-only")
         self.app.state.matchmaker = self.matchmaker
@@ -93,9 +93,9 @@ class CancellationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 204)
             self.assertEqual(response.content, b'')
         self.assertEqual(self.matchmaker.get_status(self.user.id), {'status': 'none'})
-        self.assertEqual(self.matchmaker.queues[(self.model_id, None)], [self.other_entry])
+        self.assertEqual(self.matchmaker.queues[(self.model_id, None, "Debate")], [self.other_entry])
         self.matchmaker.register(self.user.id, self.model_id, elo=1000)
-        other_entry, (user_id, _, elo) = self.matchmaker.queues[(self.model_id, None)]
+        other_entry, (user_id, _, elo) = self.matchmaker.queues[(self.model_id, None, "Debate")]
         self.assertEqual(other_entry, self.other_entry)
         self.assertEqual((user_id, elo), (self.user.id, 1000))
 
@@ -103,18 +103,18 @@ class CancellationTests(unittest.TestCase):
         other_model_id = uuid4()
         third = uuid4()
         self.matchmaker.register(third, other_model_id, elo=1100)
-        [third_entry] = self.matchmaker.queues[(other_model_id, None)]
+        [third_entry] = self.matchmaker.queues[(other_model_id, None, "Debate")]
         self.assertEqual(self.client.delete('/match/queue').status_code, 204)
-        self.assertEqual(self.matchmaker.queues[(self.model_id, None)], [self.other_entry])
-        self.assertEqual(self.matchmaker.queues[(other_model_id, None)], [third_entry])
-        self.assertEqual(self.matchmaker.queued_users, {self.other: (self.model_id, None), third: (other_model_id, None)})
+        self.assertEqual(self.matchmaker.queues[(self.model_id, None, "Debate")], [self.other_entry])
+        self.assertEqual(self.matchmaker.queues[(other_model_id, None, "Debate")], [third_entry])
+        self.assertEqual(self.matchmaker.queued_users, {self.other: (self.model_id, None, "Debate"), third: (other_model_id, None, "Debate")})
 
     def test_user_can_choose_another_model_after_cancellation(self):
         other_model_id = uuid4()
         self.matchmaker.cancel(self.user.id)
         self.matchmaker.register(self.user.id, other_model_id, elo=1100)
-        self.assertEqual(self.matchmaker.queues[(self.model_id, None)], [self.other_entry])
-        [(user_id, _, elo)] = self.matchmaker.queues[(other_model_id, None)]
+        self.assertEqual(self.matchmaker.queues[(self.model_id, None, "Debate")], [self.other_entry])
+        [(user_id, _, elo)] = self.matchmaker.queues[(other_model_id, None, "Debate")]
         self.assertEqual((user_id, elo), (self.user.id, 1100))
 
     def test_match_winning_race_returns_conflict_and_keeps_assignment(self):
@@ -130,7 +130,7 @@ class CancellationTests(unittest.TestCase):
         from app.auth.dependencies import get_current_user
         del self.app.dependency_overrides[get_current_user]
         self.assertEqual(self.client.delete('/match/queue').status_code, 401)
-        self.assertEqual(self.matchmaker.queues[(self.model_id, None)], [self.caller_entry, self.other_entry])
+        self.assertEqual(self.matchmaker.queues[(self.model_id, None, "Debate")], [self.caller_entry, self.other_entry])
 
     def test_delete_is_allowed_by_cors(self):
         from app.main import app
@@ -187,13 +187,13 @@ class PairingTests(unittest.IsolatedAsyncioTestCase):
 
                 matchmaker.cancel(quick_player)
                 self.assertEqual(matchmaker.get_status(quick_player), {"status": "none"})
-                self.assertEqual(matchmaker.queues[(model_id, None)], [(waiting, 100.0, 1100)])
+                self.assertEqual(matchmaker.queues[(model_id, None, "Debate")], [(waiting, 100.0, 1100)])
 
                 matchmaker.register(quick_player, model_id, elo=1100)
                 await matchmaker.match_available_players()
                 engine.assert_called_once()
                 self.assertEqual(engine.call_args.args[1], (waiting, quick_player))
-                self.assertFalse(matchmaker.queues[(model_id, None)])
+                self.assertFalse(matchmaker.queues[(model_id, None, "Debate")])
 
     async def test_players_in_different_arenas_do_not_match(self):
         matchmaker = Matchmaker()
@@ -213,7 +213,7 @@ class PairingTests(unittest.IsolatedAsyncioTestCase):
         for index, user in enumerate(users):
             matchmaker.register(user, model_a if index % 2 == 0 else model_b, elo=1000 + index)
 
-        def fake_engine(match_id, players, model_id, challenge_day=None):
+        def fake_engine(match_id, players, model_id, challenge_day=None, **kwargs):
             return SimpleNamespace(match_id=match_id, players=players, model_id=model_id, devices={}, run=AsyncMock())
 
         with patch('app.services.matchmaking.GameEngine', side_effect=fake_engine) as engine:
@@ -221,8 +221,8 @@ class PairingTests(unittest.IsolatedAsyncioTestCase):
         pairs = [call.args[1] for call in engine.call_args_list]
         self.assertEqual(pairs, [(users[0], users[2]), (users[4], users[6]), (users[1], users[3])])
         self.assertEqual([call.args[2] for call in engine.call_args_list], [model_a, model_a, model_b])
-        self.assertEqual(matchmaker.queued_users, {users[5]: (model_b, None)})
-        [(queued_user, _, elo)] = matchmaker.queues[(model_b, None)]
+        self.assertEqual(matchmaker.queued_users, {users[5]: (model_b, None, "Debate")})
+        [(queued_user, _, elo)] = matchmaker.queues[(model_b, None, "Debate")]
         self.assertEqual((queued_user, elo), (users[5], 1005))
         self.assertEqual(len(matchmaker.engines), 3)
         self.assertEqual(matchmaker.assignments[users[0]], matchmaker.assignments[users[2]])
@@ -246,8 +246,8 @@ class PairingTests(unittest.IsolatedAsyncioTestCase):
 
         engine.assert_called_once()
         self.assertEqual(engine.call_args.args[1], (first, eligible))
-        self.assertEqual(matchmaker.queues[(model_id, None)], [(ineligible, 100.0, 950)])
-        self.assertEqual(matchmaker.queued_users, {ineligible: (model_id, None)})
+        self.assertEqual(matchmaker.queues[(model_id, None, "Debate")], [(ineligible, 100.0, 950)])
+        self.assertEqual(matchmaker.queued_users, {ineligible: (model_id, None, "Debate")})
 
     async def test_elo_gap_of_50_requires_waiting_more_than_15_seconds(self):
         matchmaker = Matchmaker()
@@ -256,22 +256,22 @@ class PairingTests(unittest.IsolatedAsyncioTestCase):
         with patch('app.services.matchmaking.time.time', return_value=100.0):
             matchmaker.register(first, model_id, elo=1050)
             matchmaker.register(second, model_id, elo=1000)
-        original_queue = matchmaker.queues[(model_id, None)].copy()
+        original_queue = matchmaker.queues[(model_id, None, "Debate")].copy()
 
         with patch('app.services.matchmaking.GameEngine') as engine, patch.object(matchmaker, 'start'):
             # Bound clock reads so a matchmaking pass that retries the same pair fails promptly.
             with patch('app.services.matchmaking.time.time', side_effect=[115.0] * 10):
                 await matchmaker.match_available_players()
             engine.assert_not_called()
-            self.assertEqual(matchmaker.queues[(model_id, None)], original_queue)
-            self.assertEqual(matchmaker.queued_users, {first: (model_id, None), second: (model_id, None)})
+            self.assertEqual(matchmaker.queues[(model_id, None, "Debate")], original_queue)
+            self.assertEqual(matchmaker.queued_users, {first: (model_id, None, "Debate"), second: (model_id, None, "Debate")})
             self.assertFalse(matchmaker.assignments)
 
             with patch('app.services.matchmaking.time.time', return_value=115.1):
                 await matchmaker.match_available_players()
             engine.assert_called_once()
             self.assertEqual(engine.call_args.args[1], (first, second))
-            self.assertFalse(matchmaker.queues[(model_id, None)])
+            self.assertFalse(matchmaker.queues[(model_id, None, "Debate")])
             self.assertFalse(matchmaker.queued_users)
 
 
@@ -321,7 +321,7 @@ class QueueApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json(), {'status': 'queued'})
         self.assertEqual(self.client.get('/v1/match/status').json(), {'status': 'queued'})
-        [(user_id, _, elo)] = self.matchmaker.queues[(self.model_id, None)]
+        [(user_id, _, elo)] = self.matchmaker.queues[(self.model_id, None, "Debate")]
         self.assertEqual((user_id, elo), (self.user.id, 1234))
 
     def test_invalid_or_missing_model_id_does_not_register(self):
@@ -363,10 +363,10 @@ class QueueApiTests(unittest.TestCase):
         response = self.client.post('/v1/match/queue', json={'model_id': str(self.model_id)})
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['code'], 'ALREADY_QUEUED')
-        self.assertNotIn((self.model_id, None), self.matchmaker.queues)
-        [(user_id, _, elo)] = self.matchmaker.queues[(original_model_id, None)]
+        self.assertNotIn((self.model_id, None, "Debate"), self.matchmaker.queues)
+        [(user_id, _, elo)] = self.matchmaker.queues[(original_model_id, None, "Debate")]
         self.assertEqual((user_id, elo), (self.user.id, 1100))
-        self.assertEqual(self.matchmaker.queued_users, {self.user.id: (original_model_id, None)})
+        self.assertEqual(self.matchmaker.queued_users, {self.user.id: (original_model_id, None, "Debate")})
 
 
 class ByomPairingTests(unittest.TestCase):

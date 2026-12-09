@@ -69,3 +69,31 @@ Hypothetical | Should humans try to talk to aliens if they arrive? | Humanity sh
 Hypothetical | Would you rather have fingers for toes or toes for fingers? | Fingers for toes is the better deal. | Toes for fingers is the better deal.
 Hypothetical | Is a straw one hole or two? | A straw has one hole. | A straw has two holes.
 Hypothetical | Does water make things wet, or is water itself wet? | Water is wet. | Water is not wet; it only makes things wet.
+
+# Poem themes: category | game | theme
+Nature | Poem | A sudden summer thunderstorm
+Space | Poem | Watching Earth rise from the Moon
+Food | Poem | Midnight leftovers in the fridge
+Seasons | Poem | The first snowfall on an empty street
+City | Poem | A late-night subway ride home
+
+# Historical Event Description topics: category | game | event
+Ancient | Historical Event Description | The eruption of Mount Vesuvius in 79 AD
+Exploration | Historical Event Description | The Apollo 11 Moon landing in 1969
+Science | Historical Event Description | The discovery of penicillin in 1928
+Aviation | Historical Event Description | The Wright brothers' first flight at Kitty Hawk
+Engineering | Historical Event Description | The completion of the Transcontinental Railroad
+
+# Short Story themes: category | game | theme
+Mystery | Short Story | A locked lighthouse during a blackout
+Sci-Fi | Short Story | An AI that refuses to write any more emails
+Fantasy | Short Story | A bakery where every pastry grants a tiny wish
+Adventure | Short Story | Finding an unmarked door in a library basement
+Comedy | Short Story | Two rival pigeons negotiating over a single french fry
+
+# Movie Summary topics: category | game | movie
+Action | Movie Summary | Die Hard (1988)
+Sci-Fi | Movie Summary | Jurassic Park (1993)
+Animation | Movie Summary | Toy Story (1995)
+Mystery | Movie Summary | Knives Out (2019)
+Comedy | Movie Summary | Groundhog Day (1993)

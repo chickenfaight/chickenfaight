@@ -3,6 +3,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine.game_types import DEFAULT_GAME
 from app.models.topic import Topic
 
 
@@ -13,10 +14,10 @@ class TopicRepository:
     async def get_by_id(self, topic_id: UUID) -> Topic | None:
         return await self.session.get(Topic, topic_id)
 
-    async def get_random_active(self) -> Topic | None:
+    async def get_random_active(self, game: str = DEFAULT_GAME) -> Topic | None:
         statement = (
             select(Topic)
-            .where(Topic.is_active.is_(True))
+            .where(Topic.is_active.is_(True), Topic.game == game)
             .order_by(func.random())
             .limit(1)
         )
@@ -24,10 +25,11 @@ class TopicRepository:
         return result.scalar_one_or_none()
 
     async def get_by_content(
-        self, topic: str, pro_position: str, con_position: str, category: str
+        self, topic: str, pro_position: str, con_position: str, category: str, game: str = DEFAULT_GAME
     ) -> Topic | None:
         statement = select(Topic).where(
             Topic.category == category,
+            Topic.game == game,
             Topic.topic == topic,
             Topic.pro_position == pro_position,
             Topic.con_position == con_position,

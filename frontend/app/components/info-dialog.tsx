@@ -6,7 +6,7 @@ import Icon from "./line-icon";
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white";
 
 const details = {
-  "How to play": { intro: "Your words. Your strategy. Your AI.", items: ["Choose a model and join its matchmaking queue.", "Once matched, you’ll enter a separate debate page and write one prompt to guide your AI.", "Watch both AIs debate through opening, rebuttal, and closing arguments.", "An AI judge picks the winner. Your rating belongs to that model’s ladder."] },
+  "How to play": { intro: "Your words. Your strategy. Your AI.", items: ["Choose a game mode and an AI model, then join the matchmaking queue.", "Once matched, you’ll enter a dedicated arena and write one prompt to guide your AI.", "Watch your AI generate its response for that game’s topic or theme.", "An AI judge picks the winner. Your rating belongs to that model’s ladder."] },
   "Bring your own model": { intro: "Homegrown intelligence. Same arena.", items: ["The BYOM arena connects a model on your machine through BILC, the BYOM Interface Layer Client.", "Device pairing is easy and can be found on the left sidebar."] },
 } satisfies Record<string, { intro: string; items: string[] }>;
 

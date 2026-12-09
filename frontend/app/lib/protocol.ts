@@ -55,6 +55,78 @@ export function parseTagAvailability(data: unknown): TagAvailability {
 
 export type Arena = { id: string; display_name: string; kind: "provided" | "byom" };
 
+export type GameOption = {
+  id: string;
+  name: string;
+  description: string;
+  side_names: [string, string];
+  has_positions: boolean;
+  topic_label: string;
+  output_label: string;
+};
+
+export const DEFAULT_GAME = "Debate";
+
+const FALLBACK_GAMES: Record<string, GameOption> = {
+  Debate: {
+    id: "Debate", name: "Debate", description: "Two AIs argue opposing sides of a topic.",
+    side_names: ["pro", "con"], has_positions: true, topic_label: "Topic", output_label: "argument",
+  },
+  Poem: {
+    id: "Poem", name: "Poem", description: "Two AIs write original poems on a shared theme.",
+    side_names: ["Player 1", "Player 2"], has_positions: false, topic_label: "Theme", output_label: "poem",
+  },
+  "Historical Event Description": {
+    id: "Historical Event Description", name: "Historical Event Description",
+    description: "Two AIs describe a historical event with accuracy and style.",
+    side_names: ["Player 1", "Player 2"], has_positions: false, topic_label: "Event", output_label: "description",
+  },
+  "Short Story": {
+    id: "Short Story", name: "Short Story", description: "Two AIs craft short stories inspired by a shared theme.",
+    side_names: ["Player 1", "Player 2"], has_positions: false, topic_label: "Theme", output_label: "story",
+  },
+  "Movie Summary": {
+    id: "Movie Summary", name: "Movie Summary", description: "Two AIs summarize a movie with clarity and flair.",
+    side_names: ["Player 1", "Player 2"], has_positions: false, topic_label: "Movie", output_label: "summary",
+  },
+};
+
+export function getGameMeta(game?: string | null): GameOption {
+  if (!game) return FALLBACK_GAMES[DEFAULT_GAME];
+  return FALLBACK_GAMES[game] ?? {
+    id: game, name: game, description: "", side_names: ["Player 1", "Player 2"],
+    has_positions: false, topic_label: "Topic", output_label: "response",
+  };
+}
+
+export function formatSideLabel(side: Side, game?: string | null): string {
+  const meta = getGameMeta(game);
+  return side === "pro" ? meta.side_names[0] : meta.side_names[1];
+}
+
+export function parseGames(data: unknown): GameOption[] {
+  if (!Array.isArray(data)) throw new Error("Invalid game list");
+  const ids = new Set<string>();
+  return data.map((item: unknown) => {
+    if (!isObject(item) || typeof item.id !== "string" || !item.id.trim()
+      || typeof item.name !== "string" || !item.name.trim()
+      || typeof item.description !== "string"
+      || !Array.isArray(item.side_names) || item.side_names.length !== 2
+      || typeof item.side_names[0] !== "string" || typeof item.side_names[1] !== "string"
+      || typeof item.has_positions !== "boolean"
+      || typeof item.topic_label !== "string" || typeof item.output_label !== "string"
+      || ids.has(item.id)) {
+      throw new Error("Invalid game option");
+    }
+    ids.add(item.id);
+    return {
+      id: item.id, name: item.name, description: item.description,
+      side_names: [item.side_names[0], item.side_names[1]],
+      has_positions: item.has_positions, topic_label: item.topic_label, output_label: item.output_label,
+    };
+  });
+}
+
 export function parseArenas(data: unknown): Arena[] {
   if (!Array.isArray(data)) throw new Error("Invalid arena list");
   const ids = new Set<string>();
@@ -194,7 +266,7 @@ export function parseChallengeToday(data: unknown): ChallengeToday {
 
 // Current arena wire format in PROTOCOL.md; full reconnect snapshots are planned.
 export type Side = "pro" | "con";
-export type ArenaTopic = { topic: string; pro_position: string; con_position: string };
+export type ArenaTopic = { game?: string; topic: string; pro_position: string; con_position: string };
 export type ArenaResult = {
   winner: Side | null;
   reason: string;
@@ -203,7 +275,7 @@ export type ArenaResult = {
   arguments: Record<Side, string>;
 };
 export type MatchMessage =
-  | { type: "MATCH_STATE"; payload: { model_display_name: string; topic: ArenaTopic; you: Side; deadline: string | null; challenge: MatchChallenge | null } }
+  | { type: "MATCH_STATE"; payload: { game: string; model_display_name: string; topic: ArenaTopic; you: Side; deadline: string | null; challenge: MatchChallenge | null } }
   | { type: "TURN_DELTA"; payload: { delta: string } }
   | { type: "TURN_END" | "JUDGING"; payload: Record<string, unknown> }
   | { type: "MATCH_RESULT"; payload: ArenaResult }
@@ -223,8 +295,23 @@ export function parseMatchMessage(raw: string): MatchMessage {
     case "MATCH_STATE":
       if (typeof p.model_display_name === "string" && p.model_display_name.trim() && record(p.topic) && typeof p.topic.topic === "string" && typeof p.topic.pro_position === "string"
         && typeof p.topic.con_position === "string" && side(p.you)
+        && (p.game === undefined || typeof p.game === "string")
+        && (p.topic.game === undefined || typeof p.topic.game === "string")
         && (p.deadline === null || (typeof p.deadline === "string" && Number.isFinite(Date.parse(p.deadline))))) {
-        return { type: data.type, payload: { model_display_name: p.model_display_name, topic: p.topic as ArenaTopic, you: p.you, deadline: p.deadline, challenge: parseChallenge(p.challenge) } };
+        const game = typeof p.game === "string" && p.game.trim()
+          ? p.game
+          : (typeof p.topic.game === "string" && p.topic.game.trim() ? p.topic.game : DEFAULT_GAME);
+        return {
+          type: data.type,
+          payload: {
+            game,
+            model_display_name: p.model_display_name,
+            topic: { ...(p.topic as ArenaTopic), game },
+            you: p.you,
+            deadline: p.deadline,
+            challenge: parseChallenge(p.challenge),
+          },
+        };
       }
       break;
     case "TURN_DELTA":
@@ -282,7 +369,7 @@ export function parseBilcDevices(data: unknown): BilcDevice[] {
 export type MatchOutcome = "win" | "loss" | "void";
 export type MatchParticipant = { side: Side; user: UserPublic | null; elo_before: number | null; elo_after: number | null };
 export type MatchSummary = {
-  id: string; topic: string | null; status: "completed" | "forfeited" | "voided"; winner_side: Side | null; end_reason: string;
+  id: string; game: string; topic: string | null; status: "completed" | "forfeited" | "voided"; winner_side: Side | null; end_reason: string;
   challenge_day: string | null; you: Side; outcome: MatchOutcome; model: string | null; participants: MatchParticipant[]; ended_at: string;
 };
 export type MatchTurn = { id: string; index: number; side: Side; phase: string; content: string; truncated: boolean };
@@ -303,6 +390,7 @@ function parseMatchParticipant(data: unknown): MatchParticipant {
 
 function parseMatchSummary(data: unknown): MatchSummary {
   if (!isObject(data) || typeof data.id !== "string" || !optionalString(data.topic)
+    || !(data.game === undefined || typeof data.game === "string")
     || !["completed", "forfeited", "voided"].includes(String(data.status)) || !(data.winner_side === null || isSide(data.winner_side))
     || typeof data.end_reason !== "string" || !optionalString(data.challenge_day) || !isSide(data.you)
     || !["win", "loss", "void"].includes(String(data.outcome)) || !optionalString(data.model)
@@ -310,7 +398,8 @@ function parseMatchSummary(data: unknown): MatchSummary {
     throw new Error("Invalid match");
   }
   return {
-    id: data.id, topic: data.topic, status: data.status as MatchSummary["status"], winner_side: data.winner_side, end_reason: data.end_reason,
+    id: data.id, game: typeof data.game === "string" && data.game.trim() ? data.game : DEFAULT_GAME,
+    topic: data.topic, status: data.status as MatchSummary["status"], winner_side: data.winner_side, end_reason: data.end_reason,
     challenge_day: data.challenge_day, you: data.you, outcome: data.outcome as MatchOutcome, model: data.model,
     participants: data.participants.map(parseMatchParticipant), ended_at: data.ended_at,
   };
@@ -339,7 +428,7 @@ export function parseMatchDetail(data: unknown): MatchDetail {
 }
 
 export type AdminTopic = {
-  id: string; category: string; topic: string; pro_position: string; con_position: string; is_active: boolean; created_at: string;
+  id: string; category: string; game: string; topic: string; pro_position: string; con_position: string; is_active: boolean; created_at: string;
 };
 export type AdminTopicsPage = { total: number; topics: AdminTopic[] };
 export type TopicUploadResult = { added: number; skipped: number };
@@ -351,7 +440,7 @@ function isCount(value: unknown): value is number {
 export function parseAdminTopicsPage(data: unknown): AdminTopicsPage {
   if (!isObject(data) || !isCount(data.total) || !Array.isArray(data.topics)
     || !data.topics.every(topic => isObject(topic)
-      && [topic.id, topic.category, topic.topic, topic.pro_position, topic.con_position, topic.created_at].every(value => typeof value === "string")
+      && [topic.id, topic.category, topic.game, topic.topic, topic.pro_position, topic.con_position, topic.created_at].every(value => typeof value === "string")
       && typeof topic.is_active === "boolean")) {
     throw new Error("Invalid topics page");
   }

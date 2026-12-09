@@ -49,8 +49,8 @@ async def test_upload_can_add_inactive_topics_and_list_shows_newest(client, log_
     page = (await client.get("/v1/admin/topics")).json()
     assert page["total"] >= 1
     newest = page["topics"][0]
-    assert (newest["category"], newest["topic"], newest["is_active"]) == ("Life", "Naps?", False)
-    assert set(newest) == {"id", "category", "topic", "pro_position", "con_position", "is_active", "created_at"}
+    assert (newest["category"], newest["game"], newest["topic"], newest["is_active"]) == ("Life", "Debate", "Naps?", False)
+    assert set(newest) == {"id", "category", "game", "topic", "pro_position", "con_position", "is_active", "created_at"}
 
 
 async def test_admin_check_ignores_tag_case(client, log_in, make_user):

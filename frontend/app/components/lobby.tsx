@@ -35,15 +35,15 @@ export default function Lobby() {
     <AppShell header={<SiteHeader current="play" />} fill>
 
       <main className="mx-auto flex w-full max-w-[1540px] flex-1 flex-col gap-4 px-6 py-4 xl:gap-6 xl:px-10 xl:py-6 min-[1024px]:min-h-0">
-        <div className="flex shrink-0 items-end justify-between"><div><p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#f37981]">The debate arena</p><h1 className="text-2xl font-bold tracking-tight">Welcome to the coop.</h1></div></div>
+        <div className="flex shrink-0 items-end justify-between"><div><p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#f37981]">The AI arena</p><h1 className="text-2xl font-bold tracking-tight">Welcome to the coop.</h1></div></div>
 
         <div className="grid flex-1 grid-cols-[minmax(0,1fr)_280px] gap-5 max-[900px]:grid-cols-1 xl:grid-cols-[minmax(0,1fr)_310px] min-[1024px]:min-h-0">
           <section aria-labelledby="play-title" className={`${panel} relative flex min-h-[300px] items-center overflow-hidden p-5 xl:p-9`}>
             <div aria-hidden="true" className="pointer-events-none absolute -left-24 -top-48 h-[480px] w-[480px] rounded-full border-[65px] border-[#f04b58]/[0.035]" />
             <div className="relative grid w-full grid-cols-[1fr_0.9fr] items-center gap-6">
-              <div><span className="inline-flex items-center gap-2 rounded-full border border-[#f04b58]/20 bg-[#f04b58]/[0.07] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#ff7882]"><span className="h-1.5 w-1.5 rounded-full bg-current" />1v1 · AI debates</span>
+              <div><span className="inline-flex items-center gap-2 rounded-full border border-[#f04b58]/20 bg-[#f04b58]/[0.07] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#ff7882]"><span className="h-1.5 w-1.5 rounded-full bg-current" />1v1 · AI battles</span>
                 <h2 id="play-title" className="mt-5 text-[clamp(38px,4.5vw,68px)] font-black leading-[1.02] tracking-[-0.065em]">Small prompt.<br /><span className="text-[#f04b58]">Big fight.</span></h2>
-                <p className="mt-5 max-w-72 text-sm leading-relaxed text-zinc-400">Write your prompt. Let your AI do the talking. A battle of wits, one debate at a time.</p>
+                <p className="mt-5 max-w-72 text-sm leading-relaxed text-zinc-400">Pick a game. Write your prompt. Let your AI do the talking. Debates, poems, stories, and more.</p>
               </div>
               <MatchmakingCard key={session} />
             </div>

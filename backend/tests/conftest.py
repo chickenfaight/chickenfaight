@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from uuid import uuid4
 
@@ -20,6 +21,10 @@ from app.services.bilc_connections import BilcConnections
 from app.services.bilc_releases import BilcReleases
 from app.services.matchmaking import Matchmaker
 from database_safety import require_test_database
+
+if sys.platform == "win32":
+    def pytest_asyncio_loop_factories():
+        return {"selector": asyncio.SelectorEventLoop}
 
 
 @pytest.fixture(autouse=True)

@@ -25,9 +25,14 @@ export async function account(context: BrowserContext) {
   return { ...(await (await context.request.get(`${backend}/auth/me`)).json()), tag };
 }
 
-export async function join(page: Page, model = modelId) {
+export async function join(page: Page, model = modelId, game = "Debate") {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Join game", exact: true })).toBeVisible();
+  if (game !== "Debate") {
+    const gameSelect = page.getByLabel("Game", { exact: true });
+    await gameSelect.selectOption(game);
+    await expect(gameSelect).toHaveValue(game);
+  }
   const selection = page.getByLabel("AI model", { exact: true });
   await selection.selectOption(model);
   await selection.press("Tab");
@@ -35,7 +40,9 @@ export async function join(page: Page, model = modelId) {
   await expect(page.getByRole("button", { name: "Join game", exact: true })).toHaveAttribute("aria-disabled", "false");
   const registration = page.waitForRequest(request => request.url().endsWith("/v1/match/queue") && request.method() === "POST");
   await page.getByRole("button", { name: "Join game", exact: true }).click();
-  expect((await registration).postDataJSON().model_id).toBe(model);
+  const body = (await registration).postDataJSON();
+  expect(body.model_id).toBe(model);
+  expect(body.game).toBe(game);
 }
 
 export async function submit(page: Page, prompt = "Use concrete evidence.") {

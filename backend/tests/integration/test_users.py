@@ -175,7 +175,7 @@ async def test_queue_allowed_with_tag(client, log_in, make_user, make_model, see
     response = await client.post("/v1/match/queue", json={"model_id": str(model.id)})
     assert response.status_code == 202
     assert response.json() == {"status": "queued"}
-    [(queued_user, _, elo)] = app.state.matchmaker.queues[(model.id, None)]
+    [(queued_user, _, elo)] = app.state.matchmaker.queues[(model.id, None, "Debate")]
     assert (queued_user, elo) == (user.id, 1234)
 
 
@@ -191,7 +191,7 @@ async def test_queue_for_unrated_user(client, log_in, make_user, make_model, db_
     response = await client.post("/v1/match/queue", json={"model_id": str(model.id)})
     if has_ladder:
         assert response.status_code == 202
-        [(queued_user, _, elo)] = app.state.matchmaker.queues[(model.id, None)]
+        [(queued_user, _, elo)] = app.state.matchmaker.queues[(model.id, None, "Debate")]
         assert (queued_user, elo) == (user.id, 1000)
     else:
         assert response.status_code == 404
