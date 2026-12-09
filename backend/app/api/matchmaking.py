@@ -7,14 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
 from app.models.user import User
-from app.models.ladder_rating import CLOUD_LADDER_SLUG, DEFAULT_ELO, Ladder
+from app.models.ladder_rating import BYOM_LADDER_SLUG, CLOUD_LADDER_SLUG, DEFAULT_ELO, Ladder
 from sqlalchemy import select
 from app.schemas.schemas import QueueRequest, QueueStatus
 from app.services.arena import BYOM_ARENA_ID, ArenaService
 from app.services.bilc import BilcService
 from app.services.endpoints import EndpointService
 from app.services.bilc_connections import BilcConnections
-from app.services.bilc_rules import size_class
 from app.services.matchmaking import Matchmaker
 from app.services.challenge import today
 from app.services.exceptions import (
@@ -80,6 +79,13 @@ async def queue_match(
     return matchmaker.get_status(user.id)
 
 
+async def byom_elo(session: AsyncSession, user: User) -> int:
+    """The caller's Elo on the BYOM ladder, which is all BYOM pairing looks at."""
+    ladder = (await session.execute(select(Ladder).where(Ladder.slug == BYOM_LADDER_SLUG))).scalars().one_or_none()
+    rating = await RatingService(session).get_rating(user.id, ladder.id) if ladder is not None else None
+    return rating.elo if rating is not None else DEFAULT_ELO
+
+
 async def queue_byom(body: QueueRequest, request: Request, user: User, session: AsyncSession) -> None:
     """The BYOM arena needs one of the caller's own devices, connected and not already playing, or one
     of their saved endpoints."""
@@ -89,8 +95,7 @@ async def queue_byom(body: QueueRequest, request: Request, user: User, session: 
         raise QueueInvalidError("Choose one of your BILC devices or saved endpoints to play with.")
     if body.endpoint_id is not None:
         endpoint = await EndpointService(session).get_owned(user, body.endpoint_id)
-        # Its size is unknown, and an unknown size counts as large (PROTOCOL.md, "BYOM arena").
-        request.app.state.matchmaker.register_byom(user.id, None, "large", endpoint_id=endpoint.id)
+        request.app.state.matchmaker.register_byom(user.id, None, await byom_elo(session, user), endpoint_id=endpoint.id)
         return
     service = BilcService(session)
     local_name = None
@@ -110,7 +115,10 @@ async def queue_byom(body: QueueRequest, request: Request, user: User, session: 
     played = bilc.offered_model(device.id, local_name)
     if played is None:
         raise BilcModelOfflineError()
-    request.app.state.matchmaker.register_byom(user.id, device.id, size_class(played.model_dump()), device_model=played.name)
+    elo = await byom_elo(session, user)
+    if bilc.hello(device.id) is None:  # disconnected while the rating loaded
+        raise BilcOfflineError()
+    request.app.state.matchmaker.register_byom(user.id, device.id, elo, device_model=played.name)
 
 @router.delete("/queue", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_queue(request: Request, user: CurrentUserDependency) -> Response:

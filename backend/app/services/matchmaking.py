@@ -16,7 +16,6 @@ from app.repositories.arena import ArenaRepository
 from app.schemas.schemas import QueueMode, QueueStatus
 from app.services.arena import BYOM_ARENA, BYOM_ARENA_ID
 from app.services.bilc_connections import BilcConnections
-from app.services.bilc_rules import SizeClass, class_distance
 from app.services.challenge import today
 from app.services.exceptions import AlreadyMatchedError, AlreadyQueuedError
 
@@ -30,19 +29,19 @@ CLOUD_QUEUE_ID = UUID("00000000-0000-4000-8000-0000000c10d0")
 CLOUD_KEY: QueueKey = (CLOUD_QUEUE_ID, None)
 DAILY_QUEUE_ID = UUID("00000000-0000-4000-8000-00000000da11")
 
-# How long a BYOM player waits for their own size class before neighboring classes are allowed,
-# and then before any class is, so a lone small device and a large one still meet.
-BYOM_WIDEN_AFTER = 30.0
-BYOM_ANY_AFTER = 60.0
+# Like the cloud queue: players within this much Elo pair at once, anyone once either has waited
+# this long. Model size plays no part.
+ELO_WINDOW = 50
+WIDEN_AFTER = 15.0
 
 
 @dataclass(frozen=True)
 class ByomEntry:
     user_id: UUID
     device_id: UUID | None  # a BILC device, or
-    size_class: SizeClass
+    elo: int  # on the BYOM ladder
     joined_at: float  # time.monotonic()
-    endpoint_id: UUID | None = None  # a saved endpoint (BYOK), which is always ready and counts as large
+    endpoint_id: UUID | None = None  # a saved endpoint (BYOK), which is always ready
     device_model: str | None = None  # which of the device's offered models plays (`HELLO.models`)
 
 
@@ -55,23 +54,17 @@ class QueueEntry:
     model_id: UUID | None = None  # the model the player picked; None for Quick Queue
 
 
-def pair_byom(entries: list[ByomEntry], now: float, widen_after: float = BYOM_WIDEN_AFTER,
-              any_after: float = BYOM_ANY_AFTER) -> list[tuple[ByomEntry, ByomEntry]]:
-    """Pair BYOM players, longest-waiting first: within a size class, with a neighboring class
-    once either of the two has waited `widen_after` seconds, and with any class after `any_after`.
-    `entries` is in join order."""
+def pair_byom(entries: list[ByomEntry], now: float) -> list[tuple[ByomEntry, ByomEntry]]:
+    """Pair BYOM players by Elo, longest-waiting first: within `ELO_WINDOW` at once, or anyone once
+    either of the two has waited `WIDEN_AFTER` seconds. `entries` is in join order."""
     waiting = list(entries)
     pairs = []
     while waiting:
         first = waiting.pop(0)
-        partner = next((other for other in waiting if other.size_class == first.size_class), None)
-        for limit, distance in ((widen_after, 1), (any_after, None)):
-            if partner is None:
-                partner = next((
-                    other for other in waiting
-                    if (distance is None or class_distance(first.size_class, other.size_class) == distance)
-                    and now - min(first.joined_at, other.joined_at) >= limit
-                ), None)
+        partner = next((
+            other for other in waiting
+            if abs(first.elo - other.elo) < ELO_WINDOW or now - min(first.joined_at, other.joined_at) > WIDEN_AFTER
+        ), None)
         if partner is not None:
             waiting.remove(partner)
             pairs.append((first, partner))
@@ -81,7 +74,7 @@ def pair_byom(entries: list[ByomEntry], now: float, widen_after: float = BYOM_WI
 class Matchmaker:
     def __init__(self, bilc: BilcConnections | None = None):
         self.bilc = bilc if bilc is not None else BilcConnections()
-        # BYOM players wait here instead of `queues`: they pair by device size class (`pair_byom`).
+        # BYOM players wait here instead of `queues`: they pair by BYOM-ladder Elo (`pair_byom`).
         self.byom_queue: list[ByomEntry] = []
         # Every cloud player waits in CLOUD_KEY, or (DAILY_QUEUE_ID, day) for today's challenge, so any two
         # can meet whatever models they picked; each keeps their own.
@@ -262,12 +255,12 @@ class Matchmaker:
             self.queued_users[user_id] = QueueEntry(key, "daily" if challenge_day else "model", joined_at,
                                                     model_display_name, model_id)
 
-    def register_byom(self, user_id: UUID, device_id: UUID | None, size_class: SizeClass,
+    def register_byom(self, user_id: UUID, device_id: UUID | None, elo: int,
                       endpoint_id: UUID | None = None, device_model: str | None = None) -> None:
         """Queue for the BYOM arena with one of the user's devices (the route checked it's idle) or
         saved endpoints."""
         self.check_free(user_id)
-        self.byom_queue.append(ByomEntry(user_id, device_id, size_class, time.monotonic(), endpoint_id, device_model))
+        self.byom_queue.append(ByomEntry(user_id, device_id, elo, time.monotonic(), endpoint_id, device_model))
         self.queued_users[user_id] = QueueEntry(BYOM_KEY, "byom", time.time(), BYOM_ARENA.display_name)
 
     def check_free(self, user_id: UUID) -> None:
