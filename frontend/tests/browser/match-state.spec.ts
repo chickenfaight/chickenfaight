@@ -69,6 +69,16 @@ test("the side chooser is keyboard accessible on a phone and reveals the opponen
   await expect(page.getByRole("heading", { name: "Your side · Con", level: 2 })).toBeFocused();
   await expect(editor).toBeVisible();
   await expect(page.getByRole("timer", { name: "Time remaining to submit" })).toHaveText("02:00");
+  const timer = page.getByRole("timer", { name: "Time remaining to submit" });
+  await editor.fill("Keep the argument concrete.");
+  const shortenedDeadline = new Date(now.getTime() + 60000).toISOString();
+  socket!.send(JSON.stringify({ type: "PLAYER_READY", payload: { side: "pro", deadline: shortenedDeadline } }));
+  await expect(page.getByRole("banner").getByRole("status")).toHaveText("Your opponent has submitted their prompt.");
+  await expect(timer).toHaveText("01:00");
+  await expect(timer).toHaveClass(/text-gold/);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue("Keep the argument concrete.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
 test("one socket in Strict Mode, rejected prompts can retry, heartbeat echoes, result survives closure", async ({ page, context }) => {

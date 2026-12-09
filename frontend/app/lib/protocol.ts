@@ -355,7 +355,7 @@ export type SideSelectionState = { match_id: string; model_display_name: string;
 export type MatchMessage =
   | { type: "SIDE_SELECTION_OPEN"; payload: SideSelectionState }
   | { type: "MATCH_INTRO" | "MATCH_STATE"; payload: MatchState }
-  | { type: "PLAYER_READY"; payload: { side: Side } }
+  | { type: "PLAYER_READY"; payload: { side: Side; deadline?: string } }
   | { type: "TURN_PROGRESS"; payload: { side: Side; phase: Round; chars: number; done: boolean } }
   | { type: "ROUND_REVEAL"; payload: { phase: Round; turns: Record<Side, string>; deadline: string } }
   | { type: "JUDGING"; payload: Record<string, unknown> }
@@ -438,7 +438,9 @@ export function parseMatchMessage(raw: string): MatchMessage {
       }
       break;
     case "PLAYER_READY":
-      if (side(p.side)) return { type: data.type, payload: { side: p.side } };
+      if (side(p.side) && (p.deadline === undefined || deadline(p.deadline))) {
+        return { type: data.type, payload: { side: p.side, ...(p.deadline && { deadline: p.deadline }) } };
+      }
       break;
     case "TURN_PROGRESS":
       if (side(p.side) && round(p.phase) && typeof p.chars === "number" && Number.isFinite(p.chars) && typeof p.done === "boolean") {

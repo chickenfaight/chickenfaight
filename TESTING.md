@@ -148,7 +148,7 @@ CI runs one browser and one Playwright worker per job, each with its own Postgre
   uses the UI and awaits its redirect rather than starting a competing navigation.
 - `match-state.spec.ts`: controlled WebSocket messages verify one connection in
   Strict Mode, keyboard side selection at 320 px with reduced motion, an anonymous chooser, the opponent reveal,
-  and a fresh prompt timer, focus after assignment, submission and rejection, a copyable expired draft, mobile prompt
+  and a fresh prompt timer, the opponent-ready notice and 60-second countdown with draft and focus preserved, submission and rejection, a copyable expired draft, mobile prompt
   controls and sticky judging status, early no-show results, heartbeat echo and cleanup,
   plain-text streaming, verdict retention, the Elo warning, the leave dialog's transition to judging, and unconfirmed surrender recovery. The real two-player journeys also verify the saved Elo loss, judging rewards, and return to matchmaking.
 - `homepage.spec.ts`: focused lobby hierarchy, complete challenge text and retry, single navigation entries, the How to play rubric, model-picker keyboard/dismissal/persistence, Quick Queue payload, daily model restrictions and account-menu Settings.

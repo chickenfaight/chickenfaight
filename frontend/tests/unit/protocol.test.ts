@@ -150,7 +150,10 @@ test("match state carries each side's model, the ready sides, and a host's judge
   assert.ok(older.type === "MATCH_STATE" && older.payload.ready.length === 0 && older.payload.judge === null);
 });
 
-test("a ready notice names a side and nothing else", () => {
+test("a ready notice carries a side and can update the prompt deadline", () => {
   assert.deepEqual(parseMatchMessage(JSON.stringify({ type: "PLAYER_READY", payload: { side: "pro" } })), { type: "PLAYER_READY", payload: { side: "pro" } });
+  const ready = { type: "PLAYER_READY", payload: { side: "con", deadline: "2026-12-09T20:01:00.000Z" } };
+  assert.deepEqual(parseMatchMessage(JSON.stringify(ready)), ready);
+  assert.throws(() => parseMatchMessage(JSON.stringify({ ...ready, payload: { ...ready.payload, deadline: "soon" } })));
   assert.throws(() => parseMatchMessage(JSON.stringify({ type: "PLAYER_READY", payload: { side: "both" } })));
 });
