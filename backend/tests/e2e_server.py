@@ -30,7 +30,9 @@ from app.engine import game_engine
 from app.models import InferenceAdapter, Model, Provider, Topic
 from app.services import bilc_connections
 from app.services.bilc_releases import BilcReleases
+from app.services.lobbies import LobbyService
 from app.services.matchmaking import Matchmaker
+from app.services.social import SocialHub
 from verdict_fixture import scored_verdict
 
 MODEL_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -95,6 +97,9 @@ async def test_lifespan(app):
 
     app.state.bilc_releases = BilcReleases(fetch=no_release)
     app.state.matchmaker = Matchmaker(bilc=app.state.bilc_connections)
+    app.state.social = SocialHub()
+    app.state.lobbies = LobbyService(app.state.social)
+    main.connect_lobbies(app.state.matchmaker, app.state.lobbies)
     task = asyncio.create_task(app.state.matchmaker.run())
     try:
         yield
@@ -102,6 +107,8 @@ async def test_lifespan(app):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await app.state.matchmaker.close()
+        app.state.lobbies.close_all()
+        app.state.social.close_all()
         await engine.dispose()
         journal.cleanup()
 

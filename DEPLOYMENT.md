@@ -8,7 +8,8 @@ Choose and validate those before launch. Local setup is in
 ## Topology and capacity
 
 - Run **one backend process and one active backend instance**. Matchmaking,
-  assignments, live engines, BILC connections, and rate limits are process-local.
+  assignments, live engines, BILC connections, social sockets and presence, custom
+  lobbies, and rate limits are process-local.
   Sticky sessions alone do not make multiple instances safe. Disable overlapping
   rolling deployments and autoscaling until shared-state coordination exists.
 - Run PostgreSQL on private networking with persistent storage, restricted access,

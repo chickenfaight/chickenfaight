@@ -21,7 +21,8 @@ test("match parser accepts every implemented message", () => {
 });
 test("selection carries a deadline but exposes no players and the reveal starts no prompt timer", () => {
   const withPlayers = { ...selection, payload: { ...selection.payload, participants: [{ user_id: "u1" }] } };
-  assert.deepEqual(parseMatchMessage(JSON.stringify(withPlayers)), selection);
+  // A player's selection message: not a spectator, not a custom lobby's match.
+  assert.deepEqual(parseMatchMessage(JSON.stringify(withPlayers)), { ...selection, payload: { ...selection.payload, spectating: false, custom: false } });
   assert.throws(() => parseMatchMessage(JSON.stringify({ ...selection, payload: { ...selection.payload, deadline: null } })));
   assert.throws(() => parseMatchMessage(JSON.stringify({ ...intro, payload: state.payload })));
 });

@@ -7,6 +7,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from json import JSONDecodeError
+from collections.abc import Callable
 from typing import Literal
 from uuid import UUID
 
@@ -89,6 +90,8 @@ class GameEngine:
     FIRST_TOKEN_TIMEOUT = 30
     TURN_TIMEOUT = 90
     JUDGE_TIMEOUT = 120
+    MAX_SPECTATORS = 6
+    SPECTATOR_MODEL_NAME = "Watching this match"
 
     def __init__(
         self,
@@ -101,6 +104,11 @@ class GameEngine:
         endpoints: dict[UUID, UUID] | None = None,
         device_models: dict[UUID, str] | None = None,
         player_models: dict[UUID, UUID] | None = None,
+        *,
+        custom: bool = False,
+        topic_id: UUID | None = None,
+        may_watch: Callable[[UUID], bool] | None = None,
+        lobby_id: UUID | None = None,
     ):
         self.players = players
         self.match_id = match_id
@@ -116,6 +124,14 @@ class GameEngine:
         self.endpoints: dict[UUID, UUID] = endpoints or {}
         self.endpoint_configs: dict[UUID, EndpointConfig | None] = {}
         self.byom = bool(self.devices or self.endpoints)
+        # A custom lobby's match: unranked, played on the lobby's topic (`topic_id`; random if None),
+        # and watched by lobby members for whom `may_watch` is true (PROTOCOL.md, "Spectators").
+        self.custom = custom
+        self.topic_id = topic_id
+        self.lobby_id = lobby_id
+        self.may_watch: Callable[[UUID], bool] = may_watch or (lambda _user_id: False)
+        self.watchers: dict[UUID, WebSocket] = {}
+        self.watching: set[UUID] = set()  # watchers whose current socket sent JOIN
         # Set for a daily-challenge match: today's topic, and a twist every prompt must follow.
         self.challenge_day = challenge_day
         self.twist: Twist | None = twist_for(challenge_day) if challenge_day else None
@@ -182,17 +198,21 @@ class GameEngine:
     async def run(self):
         try:
             async with SessionFactory() as session:
-                if not self.byom:
+                # A custom match can mix a cloud model with a device or endpoint.
+                cloud_players = [player for player in self.players if not self.plays_own_model(player)]
+                if cloud_players:
                     arenas = ArenaService(session)
                     model = await arenas.get_active(self.model_id)
                     self.api_model_id = model.api_model_id
                     self.model_display_name = model.display_name
-                    for player in self.players:
+                    for player in cloud_players:
                         model_id = self.player_models.get(player, self.model_id)
                         chosen = model if model_id == self.model_id else await arenas.get_active(model_id)
                         self.cloud_models[player] = (chosen.api_model_id, chosen.display_name)
                 if self.challenge_day is not None:
                     self.topic = await topic_for(session, self.challenge_day)
+                elif self.topic_id is not None:
+                    self.topic = await TopicRepository(session).get_by_id(self.topic_id)
                 else:
                     self.topic = await TopicRepository(session).get_random_active()
                 if self.topic is None:
@@ -445,6 +465,14 @@ class GameEngine:
     def ladder_slug(self) -> str:
         return BYOM_LADDER_SLUG if self.byom else CLOUD_LADDER_SLUG
 
+    def plays_own_model(self, player: UUID) -> bool:
+        return player in self.devices or player in self.endpoints
+
+    def player_ladder(self, player: UUID) -> str:
+        """The ladder whose Elo and league introduce this player: the match's, or in a custom match
+        that mixes cloud and BYOM models, the one their own model plays on."""
+        return BYOM_LADDER_SLUG if self.plays_own_model(player) else CLOUD_LADDER_SLUG
+
     async def load_players(self, session) -> None:
         """Both players' public profiles and current Elo, for the arena's face-off. Display only:
         a failure leaves them unknown rather than stopping the match."""
@@ -452,11 +480,13 @@ class GameEngine:
             users = await session.scalars(select(User).where(User.id.in_(self.players)))
             users_by_id = {user.id: user for user in users if isinstance(user, User)}
             info = {user.id: UserPublic.model_validate(user).model_dump(mode="json") for user in users_by_id.values()}
-            ratings = await session.scalars(
-                select(Rating).join(Ladder, Ladder.id == Rating.ladder_id)
-                .where(Ladder.slug == self.ladder_slug, Rating.user_id.in_(self.players))
+            rows = await session.execute(
+                select(Rating, Ladder.slug).join(Ladder, Ladder.id == Rating.ladder_id)
+                .where(Ladder.slug.in_({self.player_ladder(player) for player in self.players}),
+                       Rating.user_id.in_(self.players))
             )
-            ratings = {rating.user_id: rating for rating in ratings if isinstance(rating, Rating)}
+            ratings = {rating.user_id: rating for rating, slug in rows
+                       if isinstance(rating, Rating) and slug == self.player_ladder(rating.user_id)}
             elo = {user_id: rating.elo for user_id, rating in ratings.items()}
             looks = {user.id: {"league": ratings[user.id].league if user.id in ratings else None,
                                "title": title_name(user.title_id), "frame": user.frame_id}
@@ -507,19 +537,25 @@ class GameEngine:
             return f"Your model: {name}" if name else "Your own model"
         return self.cloud_models[player][1] if player in self.cloud_models else self.model_display_name
 
-    async def send_setup_state(self, player: UUID, socket: WebSocket, kind: str = "MATCH_STATE") -> None:
-        if self.connections.get(player) is not socket or self.result is not None:
+    async def send_setup_state(self, player: UUID, socket: WebSocket, kind: str = "MATCH_STATE",
+                               *, watcher: bool = False) -> None:
+        """Send a setup message to a player, or with `watcher` to a spectator (`you: null`)."""
+        current = (self.watchers if watcher else self.connections).get(player)
+        if current is not socket or self.result is not None:
             return
-        if self.topic is None or (self.model_display_name is None and not self.byom):
+        if self.topic is None or (self.model_display_name is None and any(
+                not self.plays_own_model(other) for other in self.players)):
             raise RuntimeError("Topic has not been loaded when broadcasting")
 
         selecting = kind == "SIDE_SELECTION_OPEN"
         deadline = self.side_selection_deadline if selecting else self.prompt_deadline
         payload = {
             "match_id": str(self.match_id),
-            "model_display_name": self.display_name(player),
+            "model_display_name": self.SPECTATOR_MODEL_NAME if watcher else self.display_name(player),
             "topic": TopicRead.model_validate(self.topic).model_dump(mode="json"),
             "deadline": deadline.isoformat() if deadline else None,
+            "spectating": watcher,
+            "custom": self.custom,
         }
         if not selecting:
             payload["participants"] = [
@@ -529,7 +565,7 @@ class GameEngine:
                  **self.player_looks.get(user_id, {"league": None, "title": None, "frame": None})}
                 for user_id in self.players
             ]
-            payload["you"] = self.sides[player]
+            payload["you"] = None if watcher else self.sides[player]
             payload["challenge"] = {
                 "title": self.twist.title,
                 "description": self.twist.description,
@@ -543,7 +579,11 @@ class GameEngine:
                 await socket.send_json({"type": kind, "payload": payload})
 
     async def broadcast_initial_game_state(self, kind: str = "MATCH_STATE") -> None:
-        await asyncio.gather(*(self.send_setup_state(player, self.connections[player], kind) for player in self.joined))
+        await asyncio.gather(
+            *(self.send_setup_state(player, self.connections[player], kind) for player in self.joined),
+            *(self.send_setup_state(user_id, self.watchers[user_id], kind, watcher=True)
+              for user_id in self.watching if user_id in self.watchers),
+        )
 
     async def broadcast_verdict(self):
         await self.broadcast_result({
@@ -563,7 +603,8 @@ class GameEngine:
                     topic_id=getattr(self.topic, "id", None), challenge_day=self.challenge_day,
                     sides=dict(self.sides), result=self.result, ended_at=datetime.now(timezone.utc),
                     model_names=dict(self.model_names), truncated=frozenset(self.truncated),
-                    rating_ladder_slug=self.ladder_slug, rated_surrender=self.rated_surrender,
+                    rating_ladder_slug=None if self.custom else self.ladder_slug,
+                    rated_surrender=self.rated_surrender, custom=self.custom,
                 )
             async def write(report):
                 # The outbox also flushes other matches' pending results through this writer.
@@ -616,7 +657,9 @@ class GameEngine:
             await self.broadcast_notification(message)
 
     async def broadcast_notification(self, message: dict) -> None:
-        await asyncio.gather(*(self.send_notification(socket, message) for socket in self.connections.values()))
+        watchers = [socket for user_id, socket in self.watchers.items() if user_id in self.watching]
+        await asyncio.gather(*(self.send_notification(socket, message)
+                               for socket in [*self.connections.values(), *watchers]))
 
     async def send_notification(self, socket: WebSocket, message: dict) -> None:
         with suppress(TimeoutError, WebSocketDisconnect, OSError, RuntimeError):
@@ -946,18 +989,86 @@ class GameEngine:
                     continue
                 next_heartbeat = time.monotonic() + self.HEARTBEAT_INTERVAL
 
+    def can_watch(self, user_id: UUID) -> bool:
+        """A lobby member who isn't playing may watch, while there's room (or replacing their own socket)."""
+        return (user_id not in self.players and self.may_watch(user_id)
+                and (user_id in self.watchers or len(self.watchers) < self.MAX_SPECTATORS))
+
+    async def drop_watcher(self, user_id: UUID) -> None:
+        """Close a spectator's socket, e.g. when they leave the lobby."""
+        socket = self.watchers.pop(user_id, None)
+        self.watching.discard(user_id)
+        if socket is not None:
+            with suppress(TimeoutError, WebSocketDisconnect, OSError, RuntimeError):
+                async with asyncio.timeout(self.NOTIFICATION_SEND_TIMEOUT):
+                    await socket.close(code=4403, reason="Not in the lobby")
+
+    async def acknowledge_watcher(self, user_id: UUID, socket: WebSocket) -> None:
+        """A spectator's JOIN: catch them up on the current stage, like a rejoining player."""
+        async with self.setup_lock:
+            if self.watchers.get(user_id) is not socket or user_id in self.watching or self.result is not None:
+                return
+            self.watching.add(user_id)
+            if self.generation_complete:
+                await self.send_notification(socket, {"type": "JUDGING", "payload": {}})
+            elif (
+                not self.sides and self.side_selection_ends_at is not None
+                and asyncio.get_running_loop().time() < self.side_selection_ends_at
+            ):
+                await self.send_setup_state(user_id, socket, "SIDE_SELECTION_OPEN", watcher=True)
+            elif self.introducing:
+                await self.send_setup_state(user_id, socket, "MATCH_INTRO", watcher=True)
+            elif self.prompt_deadline is not None:
+                await self.send_setup_state(user_id, socket, watcher=True)
+
+    async def receive_watcher_messages(self, user_id: UUID, socket: WebSocket, activity: ConnectionActivity) -> None:
+        """Spectators may only JOIN and echo heartbeats."""
+        while True:
+            try:
+                message = await socket.receive_json()
+                if self.watchers.get(user_id) is not socket:
+                    return
+                activity.last_received = time.monotonic()
+            except (JSONDecodeError, KeyError, UnicodeDecodeError):
+                activity.last_received = time.monotonic()
+                await self.send_message_error(socket, "BAD_MESSAGE", "Malformed JSON")
+                continue
+            if not isinstance(message, dict) or not isinstance(message.get("type"), str):
+                await self.send_message_error(socket, "BAD_MESSAGE", "Malformed message")
+                continue
+            kind, payload = message["type"], message.get("payload")
+            if kind == "HEARTBEAT":
+                continue
+            if kind != "JOIN":
+                await self.send_message_error(socket, "FORBIDDEN", "Spectators can only watch.")
+                continue
+            version = payload.get("protocol_version") if isinstance(payload, dict) else None
+            if type(version) is not int:
+                await self.send_message_error(socket, "BAD_MESSAGE", "JOIN requires an integer protocol version.")
+            elif version != MATCH_PROTOCOL_VERSION:
+                await socket.close(code=4426, reason="Unsupported match protocol version")
+                return
+            else:
+                await self.acknowledge_watcher(user_id, socket)
+
     async def handle_connection(self, user_id: UUID, websocket: WebSocket) -> None:
-        previous = self.connections.get(user_id)
-        self.connections[user_id] = websocket
+        watcher = user_id not in self.players
+        sockets = self.watchers if watcher else self.connections
+        previous = sockets.get(user_id)
+        sockets[user_id] = websocket
         if previous is not None and previous is not websocket:
-            self.joined.discard(user_id)
-            self.both_joined.clear()
+            if watcher:
+                self.watching.discard(user_id)
+            else:
+                self.joined.discard(user_id)
+                self.both_joined.clear()
             with suppress(TimeoutError, WebSocketDisconnect, OSError, RuntimeError):
                 async with asyncio.timeout(self.NOTIFICATION_SEND_TIMEOUT):
                     await previous.close(code=4409, reason="Replaced by another connection")
         activity = ConnectionActivity()
 
-        reader = asyncio.create_task(self.receive_messages(user_id, websocket, activity))
+        receive = self.receive_watcher_messages if watcher else self.receive_messages
+        reader = asyncio.create_task(receive(user_id, websocket, activity))
         heartbeat = asyncio.create_task(self.heartbeat(websocket, activity))
         finished = asyncio.create_task(self.finished.wait())
         tasks = (reader, heartbeat, finished)
@@ -968,10 +1079,13 @@ class GameEngine:
         except (WebSocketDisconnect, OSError):
             pass
         finally:
-            if self.connections.get(user_id) is websocket:
-                del self.connections[user_id]
-                self.joined.discard(user_id)
-                self.both_joined.clear()
+            if sockets.get(user_id) is websocket:
+                del sockets[user_id]
+                if watcher:
+                    self.watching.discard(user_id)
+                else:
+                    self.joined.discard(user_id)
+                    self.both_joined.clear()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

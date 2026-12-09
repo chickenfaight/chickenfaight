@@ -4,6 +4,7 @@ import random
 import time
 from uuid import UUID, uuid4
 from collections import deque, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -85,6 +86,8 @@ class Matchmaker:
         self.randomqueue: deque[tuple[UUID, float]] = deque()
         self.engines: dict[UUID, GameEngine] = {}       # dict[match_id, engine]
         self.tasks: dict[UUID, asyncio.Task[None]] = {} # dict[match_id, async task]
+        # Told (lobby_id, match_id) when a custom lobby's match ends (`LobbyService.match_ended`).
+        self.on_lobby_match_end: Callable[[UUID, UUID], None] | None = None
 
     async def run(self):
         while True:
@@ -213,6 +216,11 @@ class Matchmaker:
 
             self.engines.pop(game.match_id, None)
             self.tasks.pop(game.match_id, None)
+            if getattr(game, "lobby_id", None) is not None and self.on_lobby_match_end is not None:
+                try:
+                    self.on_lobby_match_end(game.lobby_id, game.match_id)
+                except Exception:
+                    logger.exception("Match %s: couldn't return its lobby to waiting", game.match_id)
 
     async def close(self) -> None:
         """Await match cancellation before disposing the database."""

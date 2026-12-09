@@ -10,6 +10,7 @@ Everything here is PLANNED unless marked **(implemented)**. Remove a PLANNED sta
 |---|---|---|
 | Web → Server | REST | Session cookie |
 | Web ↔ Engine | WebSocket, one per match | Session cookie |
+| Web ↔ Server (social) | WebSocket, one per signed-in tab | Session cookie |
 | BILC → Server | REST | Pairing code / refresh token |
 | BILC ↔ Server | WebSocket, one per device | Bearer access JWT |
 | Server → cloud provider | OpenAI Chat Completions, SSE stream | Provider API key (env) |
@@ -69,6 +70,12 @@ Everything here is PLANNED unless marked **(implemented)**. Remove a PLANNED sta
 | `FRIEND_SELF` | 422 | — | Players can't send themselves a friend request (implemented) |
 | `BLOCK_SELF` | 422 | — | Players can't block themselves (implemented) |
 | `INVALID_CREDENTIALS` | 401 | — | Password sign-in failed. Same response for a wrong password, an unknown tag, or an account without a password (implemented) |
+| `IN_LOBBY` | 409 | — | The caller is in a custom lobby, so can't queue, or can't create another |
+| `LOBBY_FULL` | 409 | — | The lobby already has 8 members |
+| `LOBBY_NOT_READY` | 409 | — | Start refused: a seat is empty, a seated player has no model, a model isn't available (device offline or busy, endpoint deleted), a seated player is in a queue or another match, or a match from this lobby is running; `detail` says which. Also a kick of a player in that running match |
+| `FRIEND_OFFLINE` | 409 | — | Invites go only to friends who are online |
+| `MESSAGE_INVALID` | 422 | — | A chat message is blank after trimming, over 300 characters, or contains control or invisible formatting characters |
+| `TOPIC_INVALID` | 422 | — | A custom topic or position is blank, too long, or fails the profanity filter; `detail` says which |
 | `RATE_LIMITED` | 429 | — | Too many requests; the response carries a `Retry-After` header in whole seconds (implemented) |
 | `INTERNAL` | 500 | 1011 | Server fault; never include internals in `detail` |
 
@@ -100,6 +107,9 @@ Server-side constants; clients read deadlines from messages rather than hard-cod
 | Match history rate limit (implemented) | A burst of 20 and 60/min per user, on each of the two routes |
 | Profile picture rate limits (implemented) | Upload: a burst of 5 and 10/min per user. Viewing pictures: a burst of 100 and 300/min per user, since one page can show 20 |
 | Sign-in and signup rate limits (implemented) | `POST /auth/login`: a burst of 10 and 10/min per client IP, then a burst of 4 and 1 per 2 min per IP and tag pair, then a shared burst of 5 and 1/min per tag. Both tag checks ignore case. `POST /auth/signup`: a burst of 5 and 1/min per client IP |
+| Social socket | At most 5 per user (a sixth closes the oldest with 4409). Heartbeat every 15 s, closed after 45 s silent. A user goes offline 10 s after their last social socket closes. Each socket's outgoing queue holds 256 messages; a client that falls further behind is closed with 4408 |
+| Custom lobbies | 8 members; one lobby per user; invites expire after 2 min; chat messages ≤ 300 characters, the last 100 kept for the lobby's life; custom topic ≤ 200 characters, each position ≤ 255; 6 spectators per match |
+| Lobby rate limits | Chat: a burst of 5, then 30/min per user. Invites: a burst of 10 and 20/min per user. Creating a lobby: a burst of 5 and 10/min per user. Every other lobby action: a burst of 20 and 60/min per user. `GET /v1/topics`: a burst of 20 and 60/min per user |
 | HTTP request body limits (implemented) | 8 KiB by default, 512 KiB for `POST /v1/tips/chat`, and 2.5 MiB for `POST /v1/admin/topics`. The server enforces the byte limit before JSON parsing, including for requests without `Content-Length`. The avatar upload has its own limit and error. |
 
 Rate limits apply per signed-in user on routes that read other users' data or change the friends list, and per IP or tag on sign-in and signup. They're held in server memory, so they reset when the server restarts.
@@ -138,13 +148,24 @@ EndReason        "judged" | "no_show" | "no_prompt" | "resigned" | "model_failur
 Participant      { side: Side, user: UserPublic|null, elo_before: int|null, elo_after: int|null }   (`user` is null once the player deleted their account; Elo is null unless the match changed ratings)
 Turn             { id: uuid, index: int, side: Side, phase: Phase, content: str, truncated: bool }   (`truncated`: the 2000-char limit cut it off)
 MatchSummary     { id: uuid, topic: str|null, status: MatchStatus, winner_side: Side|null, end_reason: EndReason,
-                   challenge_day: str|null, you: Side, outcome: "win"|"loss"|"void", model: str|null,
-                   participants: [Participant], ended_at: str }   (implemented; `you` and `outcome` are the caller's, and `model` is the one the caller used, so an opponent's BYOM model stays private; `topic` is null if the topic was removed, `model` if it wasn't recorded)
+                   challenge_day: str|null, custom: bool, you: Side, outcome: "win"|"loss"|"void", model: str|null,
+                   participants: [Participant], ended_at: str }   (implemented; `custom`: played from a custom lobby, unranked (see "Custom lobbies"); `you` and `outcome` are the caller's, and `model` is the one the caller used, so an opponent's BYOM model stays private; `topic` is null if the topic was removed, `model` if it wasn't recorded)
 CategoryScore    { pro: int, con: int } (each 0–5)
 Scorecard        { argument_quality: CategoryScore, support_for_claims: CategoryScore,
                    weighing_and_persuasiveness: CategoryScore, clarity_and_structure: CategoryScore }
 MatchRead        MatchSummary + { pro_position: str|null, con_position: str|null, verdict_reasoning: str|null,
                    scorecard: Scorecard|null, turns: [Turn] } (implemented; never includes player prompts)
+Friend           UserPublic + { online: bool }   (`online`: see "WebSocket — social")
+LobbyModel       { kind: "cloud"|"device"|"endpoint", id: uuid, name: str, chicken: Chicken|null }   (`id` is the cloud model's, device model's, or endpoint's; `name` the model's display name, the device model's name, or the endpoint's name; `chicken` null for cloud)
+ListedTopic      { id: uuid, category: str, topic: str, pro_position: str, con_position: str }
+LobbyTopic       { kind: "random"|"listed"|"custom", topic_id: uuid|null, topic: { category, topic, pro_position, con_position }|null }   (`topic` null for random, picked when the match starts; `topic_id` set for listed)
+LobbySeat        { user_id: uuid|null, model: LobbyModel|null }
+LobbyMember      { user: UserPublic, joined_at: str }
+LobbyMessage     { id: uuid, sender: UserPublic, text: str, sent_at: str }
+Lobby            { id: uuid, host_id: uuid, members: [LobbyMember], seats: [LobbySeat, LobbySeat], topic: LobbyTopic,
+                   invited: [UserPublic], messages: [LobbyMessage], match_id: uuid|null, created_at: str }
+                   (`members` in join order, which is also the order host passes in; `invited`: pending invites, shown to every member; `messages`: up to the last 100, oldest first; `match_id`: the lobby's running match, else null)
+LobbyInvite      { lobby_id: uuid, host: UserPublic, members: int, expires_at: str }
 BilcDevice       { id: uuid, name: str, platform: str, client_version: str, model_name: str|null, models: [BilcModel],
                    size_class: "small"|"medium"|"large"|null, online: bool, status: "offline"|"idle"|"busy",
                    last_seen_at: str|null, created_at: str }   (implemented; `models` are the models it offered in its last `HELLO`, default first, removed ones included; `model_name` is `HELLO.model.name`, null until the device first connects; `size_class` is from the live connection's `HELLO`, else the last one stored (see "BYOM arena"); `online` means its socket finished `HELLO`; `status` is `busy` while reserved for a match, which outlasts a dropped socket; `last_seen_at` is the last pairing, token refresh, or `HELLO`)
@@ -182,7 +203,7 @@ Player prompts are never returned by any endpoint or message except to their aut
 | POST | `/v1/endpoints/{id}/test` | session | `{id}: uuid` | `EndpointCheck` after one short streamed completion; the result is saved as `last_test_ok` (implemented) |
 | GET | `/v1/users/{id}` | session | `{id}: uuid` | `UserProfile` |
 | GET | `/v1/users/{id}/matches` | session | `{id}: uuid`, `limit` 1–50 (default 20), `offset` ≥ 0 (default 0) | `{ items: [MatchSummary], next_offset: int\|null }`, finished matches, newest first. Your own only: 404 `NOT_FOUND` for anyone else's, until profile privacy settings decide who else may see it (implemented) |
-| GET | `/v1/friends` | session | `?limit=` (1–100, default 50), `?offset=` (≥ 0, default 0) | `{ items: [UserPublic], next_offset: int\|null }`: the caller's own friends only, ordered by tag ignoring case. A player can have any number of friends. No route lists another player's friends (implemented) |
+| GET | `/v1/friends` | session | `?limit=` (1–100, default 50), `?offset=` (≥ 0, default 0) | `{ items: [Friend], next_offset: int\|null }`: the caller's own friends only, ordered by tag ignoring case. A player can have any number of friends. No route lists another player's friends (implemented) |
 | DELETE | `/v1/friends/{user_id}` | session | `{user_id}: uuid` | 204, also if not a friend. Ends the friendship for both players (implemented) |
 | GET | `/v1/friends/requests` | session | `?direction=incoming\|outgoing` (default `incoming`), `?limit=` (1–100, default 50), `?offset=` (≥ 0, default 0) | `{ items: [UserPublic], next_offset: int\|null }`: the caller's own pending requests only, newest first (implemented) |
 | PUT | `/v1/friends/requests/{user_id}` | session | `{user_id}: uuid` | `{ is_friend: bool, friend_request: "sent"\|"received"\|null }`. Asks that player to be friends; asking again changes nothing. If they already asked the caller, this accepts and the two are friends; asking a current friend changes nothing. 403 `TAG_REQUIRED` if the caller has no tag; 404 `NOT_FOUND` if no tagged player has that ID or either player has blocked the other; 422 `FRIEND_SELF` for the caller's own ID (implemented) |
@@ -195,6 +216,7 @@ Player prompts are never returned by any endpoint or message except to their aut
 | GET | `/v1/challenge/today` | session | — | `{ day: date, topic: TopicRead\|null, twist: { title, description, max_chars: int\|null }, reward_points: int, completed: bool, resets_at: datetime }`. The same for everyone each UTC day: the topic is a stable pick from active topics, and the twist rotates (implemented) |
 | GET | `/v1/tips` | session | — | `{ tips: [str] }`: the coach's predefined tips (implemented) |
 | POST | `/v1/tips/chat` | session | `{ model_id: uuid, messages: [{ role: "user"\|"assistant", content: str (1–2,000) }] }` (1–20 messages, alternating, starting and ending with `user`, ≤ 8,000 characters in total) | 200 `text/plain` stream of the coach's reply (≤ 500 tokens); 404 `NOT_FOUND` for an inactive or unknown model; `CONVERSATION_*` errors; 502 `MODEL_UNAVAILABLE` if the model fails before replying; a failure mid-reply ends the stream with `[The model stopped responding.]`. Nothing is stored (implemented) |
+| GET | `/v1/topics` | session | `?q=` (≤ 100 chars; matches topic or category ignoring case), `?limit=` (1–50, default 20), `?offset=` (≥ 0) | `{ items: [ListedTopic], next_offset: int\|null }`: active topics only, by category then topic, for the custom lobby's picker (implemented) |
 | GET | `/v1/arenas` | session | — | `[ArenaRead]` (active models only, in `arena_models.txt` order, so the first is the default; implemented) |
 | GET | `/v1/ladders/{slug}/leaderboard` | session | `limit` 1–50 (default 20), `offset` ≥ 0 (default 0) | `[{ rank: int, user: UserPublic, rating: Rating }]` from the top 50 tagged players who finished placement (3 rated matches) on this ladder. Order by Elo descending, then tag ascending (ignoring case); rank is the 1-based position, including across pages. An offset of 50 or more returns an empty list. Unknown or inactive ladder → 404 `NOT_FOUND` (implemented) |
 | POST | `/v1/matchmaking/queue` | session | `{ ladder: str, bilc_id?: uuid }` (`bilc_id` required iff ladder is BYOM, must be caller's online idle device) | 202 `{ status: "queued" }` (superseded by `/v1/match/queue`, below) |
@@ -263,6 +285,34 @@ The floors assume an established pool spread with a standard deviation of about 
 - **Unlocks:** the first time a player reaches a league on a ladder (`peak_league` rises), they unlock that league's title for that ladder and its three avatar frames (Band, Crest, Aura), plus those of every lower league. Unlocks are permanent, survive demotion, and are recorded once per player and item. Six titles (Rookie, Debater, Contrarian, Devil's Advocate, Wordsmith, Free Thinker) and six frames (Plain, Ember, Sky, Sun, Dashed, Twin) are owned from the start. Tier titles are "<Tier> Debater" on Cloud and "<Tier> Builder" on BYOM / BYOK, with "Cloud Champion" and "BYOM Champion" at the top. IDs: `title.<starter>`, `title.<cloud|byom>.<tier>`, `frame.<starter>`, `frame.<tier>.<band|crest|aura>`.
 - **Equipping:** `PUT /v1/users/me/cosmetics`. The title shows on the profile and in the match introduction; the frame around the avatar on the profile and in the arena.
 
+### Custom lobbies (implemented)
+
+A player hosts a lobby, invites friends who are online, and starts an unranked match between any two members. Lobbies live in server memory, like matchmaking, and vanish on restart. Every route is session-only and member-only: a lobby the caller isn't in is 404 `NOT_FOUND`, except joining with a pending invite. Members get every change as `LOBBY_UPDATE` on the social socket.
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| POST | `/v1/lobbies` | — | 201 `Lobby`; the caller is host and alone, with a random topic. 409 `IN_LOBBY`, `ALREADY_QUEUED`, or `IN_MATCH`; 403 `TAG_REQUIRED` |
+| GET | `/v1/lobbies/current` | — | `{ lobby: Lobby\|null, invites: [LobbyInvite] }`: the caller's lobby and pending invites to them, newest first |
+| PATCH | `/v1/lobbies/{id}` | `{ topic: { kind: "random" } \| { kind: "listed", topic_id: uuid } \| { kind: "custom", topic: str, pro_position?: str, con_position?: str } }` | `Lobby`. Host only (403 `FORBIDDEN`). A listed topic must be active (404 `NOT_FOUND`). A custom topic is trimmed, ≤ 200 characters, each position ≤ 255, positions default to "For" and "Against", and none may be blank, contain control or invisible formatting characters, or fail the profanity filter (422 `TOPIC_INVALID`) |
+| PUT | `/v1/lobbies/{id}/seats/{seat}` | `{seat}`: 0 or 1; `{ user_id: uuid\|null }` | `Lobby`. Host only. Seats a member (404 `NOT_FOUND` if not one), moving them from the other seat if they're in it, or empties the seat. A seat change clears that seat's model |
+| PUT | `/v1/lobbies/{id}/model` | exactly one of `{ model_id }` (an active cloud model from `GET /v1/arenas`), `{ bilc_model_id }`, `{ endpoint_id }` (the caller's own, as in "BYOM arena") | `Lobby`. Seated players only, for their own seat (403 `FORBIDDEN`). Neither or several is 422 `VALIDATION_ERROR`; an unknown, inactive, or someone else's model is 404 `NOT_FOUND`. Availability is checked again at start |
+| POST | `/v1/lobbies/{id}/invites` | `{ user_id: uuid }` | 204. Host only. The invitee must be the host's friend (404 `NOT_FOUND`) and online (409 `FRIEND_OFFLINE`), and the lobby not full (409 `LOBBY_FULL`). Inviting again renews the invite. They get `LOBBY_INVITE` |
+| DELETE | `/v1/lobbies/{id}/invites/{user_id}` | — | 204, also if there's none. The host withdraws an invite, or the invitee declines with their own ID. Either way both sides get `LOBBY_INVITE_CLOSED` or `LOBBY_UPDATE` |
+| POST | `/v1/lobbies/{id}/join` | — | `Lobby`. Needs a pending, unexpired invite (else 404 `NOT_FOUND`); uses it up. A caller in another lobby leaves it first; 409 `ALREADY_QUEUED`, `IN_MATCH`, or `LOBBY_FULL` |
+| DELETE | `/v1/lobbies/{id}/members/{user_id}` | — | 204. With the caller's own ID, leaves. With another member's ID, kicks them: host only (403 `FORBIDDEN`), never a player in a running match from this lobby (409 `LOBBY_NOT_READY`). A kicked player gets `LOBBY_REMOVED { reason: "kicked" }`, loses any invite, and can rejoin only with a new one |
+| POST | `/v1/lobbies/{id}/messages` | `{ text: str }` | 204. Any member, also during a match. 422 `MESSAGE_INVALID`; 429 `RATE_LIMITED` with `Retry-After`. Everyone in the lobby gets `LOBBY_CHAT` |
+| POST | `/v1/lobbies/{id}/start` | — | 202 `{ match_id: uuid }`. Host only. 409 `LOBBY_NOT_READY` |
+
+- **Host:** the creator. When the host leaves or is removed, the member who joined earliest becomes host. An empty lobby closes.
+- **Leaving:** a member goes when they leave, are kicked, delete their account, or go offline (see "WebSocket — social"). A player in the lobby's running match stays until it ends, then goes if they are still offline. Leaving empties their seat and model. Everyone left gets `LOBBY_UPDATE`.
+- **Starting:** both seats are filled, each with a model; each device is online and idle and offers that model, each endpoint still exists; neither player is queued or in another match; no match from this lobby is running. The engine plays it like any match, with the lobby's topic (a random active one for `random`), each player's own model (a cloud model, a device, and an endpoint can meet), and the usual side selection. All members get `LOBBY_MATCH`; the two players open `/match/{id}` and everyone else watches (see "Spectators"). Queueing while in a lobby is 409 `IN_LOBBY`.
+- **Custom matches are unranked:** no Elo, league, placement, points, streak, daily bonus, or score averages; `MATCH_RESULT` participants carry null Elo and leagues and no unlocks. The match is saved to both players' history with `custom: true`. A custom topic is saved as an inactive topic in category `Custom` that never appears in ranked play, `GET /v1/topics`, or the admin list. Failures, resignations, and forfeits play out as in "Failure outcomes" without rating changes. When the match ends, `match_id` returns to null and the lobby is ready for a rematch.
+- **Chat:** plain text from members only, shown as text, never HTML or Markdown. Kept in memory for the lobby's life (up to 100), so a member who joins sees what came before; gone when the lobby closes.
+
+### Spectators (implemented)
+
+During a custom match, lobby members who aren't playing may open `GET /v1/game/{match_id}/ws` and send `JOIN` like a player (up to 6 spectators per match). They get every broadcast the players get: `SIDE_SELECTION_OPEN`, `MATCH_INTRO`, `MATCH_STATE` (with `you: null`, `deadline` still set), `TURN_PROGRESS`, `ROUND_REVEAL`, `JUDGING`, and `MATCH_RESULT`. They never get a prompt or a prompt-related `ERROR`. Anything but `JOIN` and `HEARTBEAT` from a spectator gets `ERROR` `FORBIDDEN`. A spectator who leaves the lobby is closed with 4403.
+
 ### Current matchmaking integration
 
 Quick Queue first fills odd regular model queues (never daily-challenge or BYOM queues). After all arena queues are processed, remaining Quick Queue players pair in join order, with a random active cloud model with an active cloud ladder chosen independently for each pair. An odd player stays queued. If no eligible model is available or the catalogue lookup fails, players stay queued for the next pass (implemented).
@@ -311,12 +361,12 @@ Heartbeat (both sockets): the server sends `HEARTBEAT { ts }` every interval; th
 
 ## WebSocket — match (web ↔ engine)
 
-`GET /v1/game/{match_id}/ws` (`{match_id}: uuid`), session cookie (implemented). Server closes 4401 if unauthenticated, 4403 if not a participant. The arena opens the socket after navigation on `matched` and sends `JOIN` on open. The browser handshake uses `protocol_version: 1`; unsupported versions close with 4426. Full reconnect snapshots remain planned.
+`GET /v1/game/{match_id}/ws` (`{match_id}: uuid`), session cookie (implemented). Server closes 4401 if unauthenticated, 4403 if neither a participant nor a spectator (see "Spectators"). The arena opens the socket after navigation on `matched` and sends `JOIN` on open. The browser handshake uses `protocol_version: 1`; unsupported versions close with 4426. Full reconnect snapshots remain planned.
 
 | Type | Direction | Payload |
 |---|---|---|
 | `JOIN` | client → server | `{ protocol_version: int }` — acknowledges the match and must be the first application message (implemented) |
-| `SIDE_SELECTION_OPEN` | server → client | `{ match_id: uuid, model_display_name, topic, deadline: str }` — sent to both acknowledged browsers when selection opens, and replayed with the same deadline to a browser that rejoins during selection (implemented) |
+| `SIDE_SELECTION_OPEN` | server → client | `{ match_id: uuid, model_display_name, topic, deadline: str, spectating: bool, custom: bool }` — sent to both acknowledged browsers when selection opens, and replayed with the same deadline to a browser that rejoins during selection (implemented) |
 | `CHOOSE_SIDE` | client → server | `{ side: Side }` — the first valid choice processed before the deadline locks both sides (implemented) |
 | `MATCH_INTRO` | server → client | The same payload as `MATCH_STATE` with `deadline: null`. Reveals both players and their sides. Replayed to a browser that rejoins during the reveal (implemented) |
 | `MATCH_STATE` | server → client | Sent when the prompt window opens. See the implemented payload below. The full reconnect snapshot with `ladder`, `status`, `ready`, and `turns` remains planned. |
@@ -338,7 +388,7 @@ Rounds (implemented): after sides are locked, the engine sends `MATCH_INTRO`. Af
 
 Until the full snapshot/turn contract above ships, the arena uses these payloads:
 
-- `MATCH_STATE`: `{ match_id, model_display_name, topic: { category, topic, pro_position, con_position }, you, participants: [{ user_id, side, user: UserPublic|null, elo: int|null, league: Tier|null, title: str|null, frame: str|null, chicken: Chicken|null }], deadline, challenge }`. `chicken` is the playing device model's or endpoint's chicken in the BYOM arena, else null (the arena draws a robot chicken in a color picked from the match ID and side). Each participant's `user` and `elo` (their rating on this match's ladder when the engine started, 1000 if unrated) introduce both players in the arena, with their league on that ladder (null while placing), equipped title name, and frame ID; all are null if the engine couldn't load them, which never stops the match (implemented). `model_display_name` is the selected model's display name. `deadline` is an ISO UTC timestamp, established after the matchup reveal using the server's 120-second prompt window. `challenge` is `{ title, description, max_chars: int|null }` for a daily-challenge match, else null; a prompt breaking it gets `ERROR` `PROMPT_BREAKS_CHALLENGE` and may be resubmitted (implemented).
+- `MATCH_STATE`: `{ match_id, model_display_name, topic: { category, topic, pro_position, con_position }, you, spectating, custom, participants: [{ user_id, side, user: UserPublic|null, elo: int|null, league: Tier|null, title: str|null, frame: str|null, chicken: Chicken|null }], deadline, challenge }`. `chicken` is the playing device model's or endpoint's chicken in the BYOM arena, else null (the arena draws a robot chicken in a color picked from the match ID and side). Each participant's `user` and `elo` (their rating on this match's ladder when the engine started, 1000 if unrated) introduce both players in the arena, with their league on that ladder (null while placing), equipped title name, and frame ID; all are null if the engine couldn't load them, which never stops the match (implemented). `model_display_name` is the selected model's display name. `spectating` is true (and `you` null) for a spectator (see "Spectators"); `custom` is true for a custom lobby's unranked match. `deadline` is an ISO UTC timestamp, established after the matchup reveal using the server's 120-second prompt window. `challenge` is `{ title, description, max_chars: int|null }` for a daily-challenge match, else null; a prompt breaking it gets `ERROR` `PROMPT_BREAKS_CHALLENGE` and may be resubmitted (implemented).
 - `TURN_PROGRESS`, `ROUND_REVEAL`: as in the table above.
 - `MATCH_RESULT`: `{ winner: "pro"|"con"|null, reason, status: "completed"|"forfeited"|"voided", end_reason: "judged"|"no_show"|"no_prompt"|"resigned"|"model_failure"|"judge_failure", turns: [{ side, phase, content }], participants: [{ user_id, side, elo_before: int|null, elo_after: int|null, league_before: Tier|null, league_after: Tier|null, league_at_risk: bool, placement_left: int|null, unlocks: [str] }], scorecard?: Scorecard|null }`. `participants` gives each side's saved Elo before and after the match, or null for an unrated result or a pending database commit; with it, the league before and after (null while placing), whether the player is now one result from demotion, placement matches left, and the IDs of titles and frames this result unlocked (see "Leagues"). `turns` are the finished turns in order (openings, then responses); only generated text is shared. A no-show or resignation before sides lock gets a random side mapping for history. See the failure outcomes below for deadlines, retries, and ratings. Once a match has a result, `GET /v1/match/status` stops reporting it as `matched`. The server journals the result, attempts to commit history, rewards, and Elo, then sends `MATCH_RESULT`. During a database outage the result may arrive before history. A recovery worker retries pending results after restart. Failure to journal prevents sending the result.
 - `ERROR` also includes `PROMPT_DEADLINE_PASSED` when a submission arrives after the server deadline.
@@ -346,6 +396,26 @@ Until the full snapshot/turn contract above ships, the arena uses these payloads
 The browser retains `model_display_name` from `MATCH_STATE` and displays it throughout composition, generation, judging, and results (implemented). It echoes heartbeats, retains its submitted prompt in page memory, shows each side writing from `TURN_PROGRESS`, reveals rounds as chat bubbles, and changes the waiting message on `JUDGING`. A player who rejoins while their prompt window is open and has no accepted prompt receives `MATCH_STATE` with the original deadline. Recovery of accepted prompts and live turns remains planned.
 
 Disconnecting after submitting a prompt leaves the match running. Once judging starts, players can leave without sending `RESIGN`. The judge continues and history shows the outcome and its normal rewards, even if both players leave.
+
+## WebSocket — social (web ↔ server) (implemented)
+
+`GET /v1/social/ws`, session cookie. The signed-in app opens one per tab and keeps it while the tab is open. Unauthenticated is 4401. The client's first message is `HELLO { protocol_version: 1 }`; anything else first gets `BAD_MESSAGE`, another version closes 4426, and 15 s without `HELLO` closes 4408. After `HELLO` the client only echoes `HEARTBEAT`; everything else is server → client, and actions go through REST ("Custom lobbies").
+
+| Type | Direction | Payload |
+|---|---|---|
+| `HELLO` | client → server | `{ protocol_version: int }` |
+| `SOCIAL_READY` | server → client | `{ online_friends: [uuid], lobby: Lobby\|null, invites: [LobbyInvite] }`, the starting state, after `HELLO` |
+| `FRIEND_PRESENCE` | server → client | `{ user_id: uuid, online: bool }`, when a friend comes online or goes offline |
+| `LOBBY_INVITE` | server → client | `LobbyInvite` |
+| `LOBBY_INVITE_CLOSED` | server → client | `{ lobby_id: uuid }`: the invite expired, was withdrawn or used, or the lobby closed |
+| `LOBBY_UPDATE` | server → client | `Lobby`, after any change but chat |
+| `LOBBY_CHAT` | server → client | `{ lobby_id: uuid, message: LobbyMessage }` |
+| `LOBBY_MATCH` | server → client | `{ lobby_id: uuid, match_id: uuid, players: [uuid, uuid] }` |
+| `LOBBY_REMOVED` | server → client | `{ lobby_id: uuid, reason: "kicked"\|"left"\|"offline" }` |
+| `HEARTBEAT` | both | `{ ts }` |
+| `ERROR` | server → client | `{ code, message }` |
+
+**Presence.** A user is online while they have at least one social socket that sent `HELLO`, and goes offline 10 s after the last one closes, so a reload doesn't flicker. Only their friends learn it, through `Friend.online`, `SOCIAL_READY`, and `FRIEND_PRESENCE` on a change; nobody else can see it. The server holds presence in memory, with each online user's friend IDs loaded once when they come online and kept current as friendships change, so a change never reads the database. Like matchmaking, this needs a single server process.
 
 ## WebSocket — BILC
 

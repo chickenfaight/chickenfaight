@@ -22,6 +22,8 @@ from app.api.challenge import router as challenge_router
 from app.api.bilc import router as bilc_router
 from app.api.admin import router as admin_router
 from app.api.endpoints import router as endpoints_router
+from app.api.lobbies import router as lobbies_router, topics_router
+from app.api.social import router as social_router
 from app.config import settings
 from app.services.auth_session import SESSION_LIFETIME
 from app.db.migrate import migrate
@@ -31,6 +33,8 @@ from app.services.rewards import record_match
 from app.services.bilc_connections import BilcConnections
 from app.services.bilc_releases import BilcReleases
 from app.services.matchmaking import Matchmaker
+from app.services.lobbies import LobbyService
+from app.services.social import SocialHub
 
 
 @asynccontextmanager
@@ -48,6 +52,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.bilc_releases = BilcReleases()
     matchmaker = Matchmaker(bilc=bilc_connections)
     app.state.matchmaker = matchmaker
+    social = SocialHub()
+    app.state.social = social
+    lobbies = LobbyService(social)
+    app.state.lobbies = lobbies
+    connect_lobbies(matchmaker, lobbies)
 
     async def write_result(report):
         async with SessionFactory() as session:
@@ -66,10 +75,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         finally:
             try:
                 await matchmaker.close()
+                lobbies.close_all()
+                social.close_all()
             finally:
                 recovery.cancel()
                 await asyncio.gather(recovery, return_exceptions=True)
                 await engine.dispose()
+
+
+def connect_lobbies(matchmaker: Matchmaker, lobbies: LobbyService) -> None:
+    """A lobby's match ending returns its members to the lobby; a member leaving mid-match stops watching."""
+    matchmaker.on_lobby_match_end = lobbies.match_ended
+    watchers: set[asyncio.Task] = set()
+
+    def stop_watching(match_id, user_id) -> None:
+        if (engine := matchmaker.engines.get(match_id)) is not None and user_id in engine.watchers:
+            task = asyncio.create_task(engine.drop_watcher(user_id))
+            watchers.add(task)
+            task.add_done_callback(watchers.discard)
+
+    lobbies.left_during_match = stop_watching
 
 
 # Interactive API docs and the OpenAPI schema map every route, so serve them only in development.
@@ -121,6 +146,9 @@ app.include_router(challenge_router, prefix="/v1")
 app.include_router(bilc_router, prefix="/v1")
 app.include_router(admin_router, prefix="/v1")
 app.include_router(endpoints_router, prefix="/v1")
+app.include_router(lobbies_router, prefix="/v1")
+app.include_router(topics_router, prefix="/v1")
+app.include_router(social_router, prefix="/v1")
 
 
 @app.get("/health")

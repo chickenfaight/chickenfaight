@@ -178,6 +178,15 @@ class FriendsPage(BaseModel):
     next_offset: int | None
 
 
+class Friend(UserPublic):
+    online: bool = False  # PROTOCOL.md, "WebSocket — social"
+
+
+class FriendList(BaseModel):
+    items: list[Friend]
+    next_offset: int | None
+
+
 class ArenaRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

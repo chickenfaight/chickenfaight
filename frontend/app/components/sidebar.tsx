@@ -12,6 +12,7 @@ const PROFILE_ALIAS = "/profile/me";
 
 const SECTIONS: { href: string; label: string; icon: IconName; matches: (path: string) => boolean }[] = [
   { href: "/", label: "Play", icon: "play", matches: (path: string) => path === "/" },
+  { href: "/lobby", label: "Custom lobby", icon: "users", matches: (path: string) => path.startsWith("/lobby") },
   { href: "/challenge", label: "Daily challenge", icon: "bolt", matches: (path: string) => path.startsWith("/challenge") },
   { href: "/leaderboards", label: "Leaderboards", icon: "trophy", matches: (path: string) => path === "/leaderboards" },
   { href: "/tips", label: "Debate tips", icon: "chat", matches: (path: string) => path.startsWith("/tips") },

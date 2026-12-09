@@ -30,6 +30,7 @@ function MatchRow({ match, index }: { match: MatchSummary; index: number }) {
           <span className="min-w-0 break-words [overflow-wrap:anywhere]">{modelLabel(match)}</span>
           {match.status === "forfeited" && <span>Forfeit</span>}
           {match.challenge_day && <span>Daily challenge</span>}
+          {match.custom && <span>Custom · unranked</span>}
         </span>
       </span>
       {change !== null && you?.elo_before != null && you.elo_after != null && <span className="flex shrink-0 flex-col items-end">

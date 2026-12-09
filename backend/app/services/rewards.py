@@ -38,6 +38,7 @@ class MatchReport:
     truncated: frozenset[str] = frozenset()  # "side:phase" of turns trimmed to the length limit
     rating_ladder_slug: str | None = None
     rated_surrender: bool = False  # explicit surrender, including when restored from the result journal
+    custom: bool = False  # from a custom lobby: saved to history, but no Elo, league, points, or streak
 
     @property
     def scorecard(self) -> Scorecard | None:
@@ -181,7 +182,7 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
             id=report.match_id, model_id=model_id, topic_id=topic_id,
             status=result["status"], winner_side=result.get("winner"), end_reason=result["end_reason"],
             verdict_reasoning=_storable(result["reason"]) if result.get("reason") else None,
-            challenge_day=report.challenge_day, ended_at=report.ended_at,
+            challenge_day=report.challenge_day, ended_at=report.ended_at, custom=report.custom,
         ).on_conflict_do_nothing(index_elements=[Match.id]).returning(Match.id))
         if inserted is None:
             # Retrying a committed report must not award anything twice.
@@ -212,6 +213,8 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
                     content=content, truncated=f"{turn['side']}:{turn['phase']}" in report.truncated,
                 ))
         await session.flush()
+        if report.custom:
+            return changes  # unranked: history only
 
         for user_id in _finishers(report):
             # Lock the row: two of this player's matches could finish at the same moment.

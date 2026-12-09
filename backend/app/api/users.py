@@ -103,7 +103,11 @@ async def delete_account(request: Request, user: CurrentUserDependency, session:
     """Permanently delete the caller's account: leave matchmaking (forfeiting before judging), delete
     the user and everything tied to it, and clear the session cookie."""
     request.app.state.matchmaker.remove_user(user.id)
+    if (lobbies := getattr(request.app.state, "lobbies", None)) is not None:
+        lobbies.forget(user.id)
     await UserService(session).delete_account(user)
+    if (social := getattr(request.app.state, "social", None)) is not None:
+        social.forget(user.id)
     # Deleting the user deleted their devices; drop any still connected.
     await request.app.state.bilc_connections.close_user(user.id)
     request.session.clear()

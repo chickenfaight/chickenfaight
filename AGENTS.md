@@ -40,6 +40,7 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 - **Game engine** (`backend/app/engine/`, partially built): runs one match — connects both players, collects prompts, alternates model turns, streams output, calls the judge, extracts the verdict, reports the result. Built so far: two rounds, an opening then a response to the opponent's opening, each capped at 160 characters, revealed together, typed out, and followed by a five-second pause (cloud, or each player's own BILC device or saved endpoint in the BYOM arena), judging, retries and void on cloud model failure, forfeit on device failure or resign, saving results and Elo. The `closing` phase is unused. Lives in the server process but is kept separate from general platform code.
 - **BILC** (`bilc/`, partially built): Go CLI on the user's machine. Holds a persistent WebSocket to the server and forwards turn requests to the user's local OpenAI-compatible model. Built so far: pairing, token rotation, the connection, and playing opening turns from local Ollama, with several models offered per device. The **BILC app** (`bilc/app/`) is a small Fyne window whose buttons run those same commands and show their output.
 - **Database**: PostgreSQL, accessed only through the backend.
+- **Social socket and lobbies** (`backend/app/services/social.py`, `lobbies.py`): one WebSocket per signed-in tab for friends' presence, lobby invites, chat and changes; lobbies are held in server memory and start unranked custom matches that other members can watch.
 - **External services**: Google OAuth; an OpenAI-compatible inference provider chosen by env: OpenRouter (the default) or Purdue GenAI Studio for development; players' own saved endpoints (BYOK).
 
 ## Design decisions
@@ -93,6 +94,8 @@ Use these terms exactly, in code and docs.
 - **BILC** — the BYOM Interface Layer Client. Not "proxy" or "runner". Its GUI is the **BILC app**.
 - **device model** — one local model a device offers (`bilc_device_models`); with saved endpoints, these are a player's "models", each drawn as a **chicken**.
 - **engine** — the game engine for one match.
+- **lobby** — a custom lobby: up to 8 friends, two of them seated for an unranked **custom match** with any models. Not "room" or "party". FRONTEND.md also calls the home page (`/`) the lobby, so say "custom lobby" where it could be confused.
+- **spectator** — a lobby member who watches a custom match without playing.
 
 ## Guardrails (do not)
 

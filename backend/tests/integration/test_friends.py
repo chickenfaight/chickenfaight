@@ -277,7 +277,8 @@ async def test_lists_return_only_public_fields(client, log_in, make_user, db_ses
     log_in(target)
     await client.post(f"{REQUESTS}/{viewer.id}/accept")
     log_in(viewer)
-    assert (await client.get(FRIENDS)).json() == {"items": [public], "next_offset": None}
+    # The friends list adds presence (PROTOCOL.md, "WebSocket — social"); nobody is online in tests.
+    assert (await client.get(FRIENDS)).json() == {"items": [{**public, "online": False}], "next_offset": None}
 
 
 async def test_friends_are_ordered_by_tag_ignoring_case(client, log_in, make_user):

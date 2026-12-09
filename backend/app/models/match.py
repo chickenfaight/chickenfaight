@@ -55,6 +55,8 @@ class Match(Base):
     verdict_reasoning: Mapped[str | None] = mapped_column(Text)
     # The UTC day of the daily challenge this match was played for; null for regular matches.
     challenge_day: Mapped[date | None] = mapped_column(Date, index=True)
+    # Played from a custom lobby: unranked, so no Elo, league, points, or stats (PROTOCOL.md, "Custom lobbies").
+    custom: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

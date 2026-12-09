@@ -22,6 +22,8 @@ def encode(report: MatchReport) -> str:
     payload = asdict(report)
     if not report.rated_surrender:
         del payload['rated_surrender']
+    if not report.custom:
+        del payload['custom']
     payload['result'] = {key: report.result[key] for key in
                          ('status', 'winner', 'end_reason', 'reason', 'arguments', 'turns') if key in report.result}
     if 'arguments' in report.result:

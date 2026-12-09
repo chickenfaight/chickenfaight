@@ -23,6 +23,7 @@ from app.services.exceptions import (
     BilcModelOfflineError,
     BilcOfflineError,
     ChallengeAlreadyCompletedError,
+    InLobbyError,
     QueueInvalidError,
 )
 from app.services.rewards import completed_challenge
@@ -45,6 +46,8 @@ async def queue_match(
     """Registers user to the matchmaking queue."""
     require_tag(user)
     matchmaker: Matchmaker = request.app.state.matchmaker
+    if (lobbies := getattr(request.app.state, "lobbies", None)) is not None and lobbies.lobby_of(user.id):
+        raise InLobbyError("Leave your custom lobby to queue for ranked play.")
     if body.model_id == BYOM_ARENA_ID:
         await queue_byom(body, request, user, session)
         return matchmaker.get_status(user.id)
