@@ -70,6 +70,9 @@ func Check(ctx context.Context, client *http.Client, serverURL, current string) 
 	return result, nil
 }
 
+// ParseVersion reports whether version is a release version (not "dev").
+func ParseVersion(version string) ([3]int, bool) { return parse(version) }
+
 // parse reads MAJOR.MINOR.PATCH, with an optional leading v and suffix.
 func parse(version string) ([3]int, bool) {
 	version = strings.TrimPrefix(version, "v")
