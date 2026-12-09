@@ -88,6 +88,7 @@ class GameEngine:
     SIDE_SELECTION_SECONDS = 15
     MATCH_INTRO_SECONDS = 3
     PROMPT_WINDOW_SECONDS = 120
+    OPPONENT_READY_WINDOW_SECONDS = 60
     SETUP_SEND_TIMEOUT = 3
     NOTIFICATION_SEND_TIMEOUT = 3
     # Each turn is at most MAX_TURN_CHARS characters: the model is told so, generation stops once a
@@ -198,6 +199,7 @@ class GameEngine:
 
         self.prompts: dict[UUID, str] = {}
         self.prompt_received = {player: asyncio.Event() for player in players}
+        self.prompt_timeouts: dict[UUID, asyncio.Timeout] = {}
 
         # Each round's text per side; a round is revealed to both players once both sides finish it.
         self.turns: dict[Round, dict[Side, str]] = {phase: {"pro": "", "con": ""} for phase in ROUNDS}
@@ -821,10 +823,13 @@ class GameEngine:
             remaining = ((self.prompt_deadline - datetime.now(timezone.utc)).total_seconds()
                          if self.prompt_deadline else None)
             try:
-                async with asyncio.timeout(max(0, remaining) if remaining is not None else None):
+                async with asyncio.timeout(remaining) as timeout:
+                    self.prompt_timeouts[player] = timeout
                     await self.prompt_received[player].wait()
             except TimeoutError as exc:
                 raise PromptDeadlineExpired from exc
+            finally:
+                self.prompt_timeouts.pop(player, None)
 
         side = self.sides[player]
         if player in self.devices or player in self.endpoints:
@@ -985,7 +990,8 @@ class GameEngine:
                 await self.send_message_error(socket, "PROMPT_ALREADY_SUBMITTED", "Prompt already accepted")
                 continue
 
-            if datetime.now(timezone.utc) >= self.prompt_deadline:
+            now = datetime.now(timezone.utc)
+            if now >= self.prompt_deadline:
                 await self.send_message_error(socket, "PROMPT_DEADLINE_PASSED", "The prompt window has closed.")
                 continue
 
@@ -1020,9 +1026,22 @@ class GameEngine:
 
             self.prompts[player] = submission.prompt
             self.prompt_received[player].set()
-            # Never the prompt itself: only that this side is ready (PROTOCOL.md, PLAYER_READY).
+            if len(self.prompts) == 1:
+                shortened_deadline = now + timedelta(seconds=self.OPPONENT_READY_WINDOW_SECONDS)
+                if shortened_deadline < self.prompt_deadline:
+                    self.prompt_deadline = shortened_deadline
+                    opponent = next(other for other in self.players if other != player)
+                    if (timeout := self.prompt_timeouts.get(opponent)) is not None:
+                        remaining = (shortened_deadline - datetime.now(timezone.utc)).total_seconds()
+                        timeout.reschedule(asyncio.get_running_loop().time() + remaining)
+
             if (side := self.sides.get(player)) is not None:
-                await self.broadcast_notification({"type": "PLAYER_READY", "payload": {"side": side}})
+                # Setup messages precede readiness updates, including when the opponent rejoins.
+                async with self.setup_lock:
+                    await self.broadcast_notification({
+                        "type": "PLAYER_READY",
+                        "payload": {"side": side, "deadline": self.prompt_deadline.isoformat()},
+                    })
             # Keep reading heartbeat replies after accepting the prompt.
 
     async def heartbeat(self, socket: WebSocket, activity: ConnectionActivity) -> None:

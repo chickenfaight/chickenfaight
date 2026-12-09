@@ -72,7 +72,10 @@ test("two browsers complete a real match and immediately see saved results", asy
     ]);
     await expect(page.getByRole("heading", { name: "Your side · Con", level: 2 })).toBeVisible();
     await expect(other.getByRole("heading", { name: "Your side · Pro", level: 2 })).toBeVisible();
-    await Promise.all([submit(page, "PRIVATE-FIRST"), submit(other, "PRIVATE-SECOND")]);
+    await submit(page, "PRIVATE-FIRST");
+    await expect(other.getByRole("banner").getByRole("status")).toHaveText("Your opponent has submitted their prompt.");
+    await expect(other.getByRole("timer", { name: "Time remaining to submit" })).toHaveText(/^(01:00|00:[0-5][0-9])$/);
+    await submit(other, "PRIVATE-SECOND");
     await expect(page.getByRole("heading", { name: /why the judge/i })).toBeVisible();
     await expect(other.getByRole("heading", { name: /why the judge/i })).toBeVisible();
     const scorecard = (player: typeof page) => player.getByRole("region", { name: "Judge’s scorecard" });

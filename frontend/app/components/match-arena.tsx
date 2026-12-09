@@ -36,7 +36,7 @@ const PHASE_LABEL = {
   completed: "Debate complete",
 };
 
-function Countdown({ deadline, action }: { deadline: string | null; action: "choose" | "submit" }) {
+function Countdown({ deadline, action, opponentReady = false }: { deadline: string | null; action: "choose" | "submit"; opponentReady?: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 250);
@@ -47,7 +47,7 @@ function Countdown({ deadline, action }: { deadline: string | null; action: "cho
   const urgent = seconds <= (action === "submit" ? 15 : 5);
   return <div className="shrink-0 text-right">
     <p className="text-xs font-semibold text-ink-muted">Time to {action}</p>
-    <p className={`stat mt-1 text-3xl transition-colors duration-(--duration-slow) sm:text-4xl ${urgent ? "text-accent-ink" : ""}`} role="timer" aria-label={`Time remaining to ${action}`}>
+    <p className={`stat mt-1 text-3xl transition-colors duration-(--duration-slow) sm:text-4xl ${urgent ? "text-accent-ink" : opponentReady ? "text-gold" : ""}`} role="timer" aria-label={`Time remaining to ${action}`}>
       {`${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`}
     </p>
   </div>;
@@ -189,6 +189,7 @@ export default function MatchArena() {
   const ownSide = spectating ? null : playerSide ?? result?.participants.find(participant => participant.user_id === user?.id)?.side ?? null;
   const canEdit = !disconnected && !promptClosed;
   const opponentReady = opponentSide !== null && state.ready.includes(opponentSide);
+  const promptUrgency = composing && !spectating && canEdit && opponentReady;
   // Before the models start, a player who has submitted is waiting on the other prompt.
   const waitingForOpponent = !spectating && phase === "writing" && state.round === "opening" && !opponentReady
     && !state.progress.opening.pro.chars && !state.progress.opening.con.chars;
@@ -292,6 +293,7 @@ export default function MatchArena() {
 
   const status = disconnected ? topic ? "Connection lost" : "Debate unavailable"
     : composing && promptClosed ? "Prompt window closed"
+    : promptUrgency ? "Your opponent has submitted their prompt."
     : (phase === "writing" || phase === "revealed") && state.round === "rebuttal" ? "Response time"
     : choosing && state.pickPending ? "Locking in your side…"
     : spectating && (choosing || composing) ? (choosing ? "The players are picking sides" : "The players are writing prompts")
@@ -303,7 +305,7 @@ export default function MatchArena() {
     <header className="sticky top-0 z-30 border-b border-line bg-canvas">
       <div className="mx-auto grid min-h-14 max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-gutter py-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <div className="justify-self-start"><Wordmark /></div>
-        <p role="status" className={`order-3 col-span-2 text-sm font-semibold sm:order-none sm:col-span-1 ${disconnected ? "text-danger" : "text-ink-muted"}`}>{status}</p>
+        <p role="status" className={`order-3 col-span-2 text-sm font-semibold sm:order-none sm:col-span-1 ${disconnected ? "text-danger" : promptUrgency ? "text-gold" : "text-ink-muted"}`}>{status}</p>
         <div className="justify-self-end">
           {live && !spectating ? <Button variant="ghost" aria-haspopup="dialog" aria-disabled={!state.connected}
             onClick={() => { if (state.connected) setConfirmLeave(true); }}>Leave debate…</Button>
@@ -355,9 +357,8 @@ export default function MatchArena() {
             <h2 ref={assignedSideTitle} tabIndex={-1} aria-describedby="prompt-position" className={`w-fit scroll-mt-28 rounded-control text-sm font-semibold focus-ring ${SIDE_TEXT[playerSide]}`}>Your side · {SIDE_LABEL[playerSide]}</h2>
             <p id="prompt-position" className="mt-1 wrap-anywhere text-base text-ink-muted">{topic[`${playerSide}_position`]}</p>
           </div>
-          {canEdit && <Countdown deadline={state.deadline} action="submit" />}
+          {canEdit && <Countdown key={state.deadline} deadline={state.deadline} action="submit" opponentReady={opponentReady} />}
         </div> : null}
-        {composing && !spectating && <p role="status" className={`mt-2 text-sm font-semibold ${opponentReady ? "text-win" : "sr-only"}`}>{opponentReady ? "Your opponent has submitted their prompt." : ""}</p>}
         {composing && playerSide && !spectating ? null : playerSide && opponentSide && !spectating && <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold sm:justify-center">
           <span className={SIDE_TEXT[playerSide]}>{completed ? "You" : "Your side"} · {SIDE_LABEL[playerSide]}</span>
           {completed && <span className={SIDE_TEXT[opponentSide]}>Opponent · {SIDE_LABEL[opponentSide]}</span>}

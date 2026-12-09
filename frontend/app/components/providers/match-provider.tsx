@@ -67,7 +67,17 @@ function reducer(state: State, action: Action): State {
         phase: action.type === "MATCH_INTRO" ? "introducing" : "prompting", pickPending: false, error: "" };
     }
     case "SUBMITTED": return { ...state, prompt: action.prompt, phase: "writing", round: "opening", error: "" };
-    case "PLAYER_READY": return state.ready.includes(action.payload.side) ? state : { ...state, ready: [...state.ready, action.payload.side] };
+    case "PLAYER_READY": {
+      const { side, deadline } = action.payload;
+      const ready = state.ready.includes(side) ? state.ready : [...state.ready, side];
+      // Keep the new deadline even if our own submission is in flight and may be rejected.
+      if (state.side && side !== state.side && deadline && state.deadline
+        && (state.phase === "prompting" || state.phase === "writing")
+        && Date.parse(deadline) < Date.parse(state.deadline)) {
+        return { ...state, ready, deadline };
+      }
+      return ready === state.ready ? state : { ...state, ready };
+    }
     case "TURN_PROGRESS": {
       const { side, phase, chars, done } = action.payload;
       const previous = state.progress[phase][side];
