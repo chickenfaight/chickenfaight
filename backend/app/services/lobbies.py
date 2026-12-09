@@ -121,6 +121,7 @@ class Lobby:
     messages: deque = field(default_factory=lambda: deque(maxlen=MAX_MESSAGES))
     match_id: UUID | None = None
     match_players: tuple[UUID, UUID] | None = None
+    judge: ModelPick | None = None  # the host's saved endpoint judging, or None for the site's judge
 
     def public(self) -> dict:
         return {
@@ -135,6 +136,7 @@ class Lobby:
             "invited": [invite.user for invite in self.invites.values()],
             "messages": list(self.messages),
             "match_id": str(self.match_id) if self.match_id else None,
+            "judge": self.judge.public() if self.judge else None,
             "created_at": self.created_at.isoformat(),
         }
 
@@ -146,6 +148,8 @@ class StartPlan:
     players: tuple[UUID, UUID]
     picks: tuple[ModelPick, ModelPick]
     topic: TopicPick
+    host_id: UUID | None = None
+    judge: ModelPick | None = None
 
 
 class LobbyService:
@@ -226,6 +230,15 @@ class LobbyService:
             lobby.seats[lobby.seats.index(target)] = None
             lobby.models.pop(target, None)
         lobby.seats[seat] = target
+        self._update(lobby)
+        return lobby
+
+    def set_judge(self, lobby_id: UUID, user_id: UUID, pick: ModelPick | None) -> Lobby:
+        """The route has checked that `pick` is one of the host's own saved endpoints."""
+        lobby = self.hosted_lobby(lobby_id, user_id)
+        if lobby.match_id is not None:
+            raise LobbyNotReadyError("Wait for the current match to end.")
+        lobby.judge = pick
         self._update(lobby)
         return lobby
 
@@ -325,14 +338,15 @@ class LobbyService:
         if missing:
             name = missing[0].get("username") or missing[0].get("tag") or "A player"
             raise LobbyNotReadyError(f"{name} hasn't picked a model yet.")
-        return StartPlan(lobby.id, (first, second), (lobby.models[first], lobby.models[second]), lobby.topic)
+        return StartPlan(lobby.id, (first, second), (lobby.models[first], lobby.models[second]), lobby.topic,
+                         lobby.host_id, lobby.judge)
 
     def still_planned(self, plan: StartPlan) -> bool:
         """Nothing changed while the route checked models and saved the topic."""
         lobby = self.lobbies.get(plan.lobby_id)
         return (lobby is not None and lobby.match_id is None and tuple(lobby.seats) == plan.players
                 and tuple(lobby.models.get(player) for player in plan.players) == plan.picks
-                and lobby.topic == plan.topic)
+                and lobby.topic == plan.topic and lobby.host_id == plan.host_id and lobby.judge == plan.judge)
 
     def started(self, plan: StartPlan, match_id: UUID) -> None:
         lobby = self.lobbies[plan.lobby_id]
@@ -389,6 +403,7 @@ class LobbyService:
             return
         if lobby.host_id == user_id:
             lobby.host_id = next(iter(lobby.members))  # earliest joined
+            lobby.judge = None  # the old host's endpoint judged; the new host picks their own
         if update:
             self._update(lobby)
 

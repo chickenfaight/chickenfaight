@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import type { ProfileModel } from "../lib/protocol";
 import Button from "./button";
@@ -11,6 +11,22 @@ import Modal from "./modal";
 
 // A player's BYOM models on their profile, each as its chicken. On your own profile each one also
 // has Customize and Remove; the server only lets owners change their models.
+// Clicking a chicken squishes it; the key restarts the animation on every click.
+function Squishy({ label, children }: { label: string; children: ReactNode }) {
+  const [squishes, setSquishes] = useState(0);
+  return <button type="button" aria-label={label} onClick={() => setSquishes(count => count + 1)}
+    className="cursor-pointer rounded-control focus-ring">
+    <span key={squishes} className={`block ${squishes ? "chicken-squish" : ""}`}>{children}</span>
+  </button>;
+}
+
+function ModelRecord({ wins, losses }: { wins: number; losses: number }) {
+  if (!wins && !losses) return <p className="mt-1 text-xs text-ink-faint">No debates yet</p>;
+  return <p className="mt-1 text-xs font-semibold tabular-nums" aria-label={`${wins} ${wins === 1 ? "win" : "wins"}, ${losses} ${losses === 1 ? "loss" : "losses"}`}>
+    <span className="text-win">{wins}W</span> <span className="text-ink-faint">·</span> <span className="text-loss">{losses}L</span>
+  </p>;
+}
+
 export default function ProfileModels({ models, own }: { models: ProfileModel[]; own: boolean }) {
   const router = useRouter();
   const [editing, setEditing] = useState<ProfileModel | null>(null);
@@ -44,10 +60,11 @@ export default function ProfileModels({ models, own }: { models: ProfileModel[];
     <h2 id="models-title" className="text-sm font-bold">Models</h2>
     <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
       {models.map(model => <li key={model.id} className="well flex flex-col items-center px-3 pb-3 pt-4 text-center">
-        <Chicken chicken={model.chicken} size={64} />
+        <Squishy label={`Squish ${model.name}`}><Chicken chicken={model.chicken} size={64} /></Squishy>
         <p className="mt-2 w-full wrap-anywhere text-sm font-bold">{model.name}</p>
         <p className="w-full wrap-anywhere font-mono text-xs text-ink-muted">{model.model}</p>
         <p className="mt-0.5 w-full wrap-anywhere text-xs text-ink-faint">{model.kind === "device" ? `on ${model.device_name}` : "API endpoint"}</p>
+        <ModelRecord wins={model.wins} losses={model.losses} />
         {own && <div className="mt-2 flex gap-1">
           <Button size="sm" variant="ghost" className="h-8 px-2" aria-haspopup="dialog" onClick={() => setEditing(model)}>Customize</Button>
           <Button size="sm" variant="ghost" className="h-8 px-2" aria-haspopup="dialog" onClick={() => { setRemoveState("idle"); setRemoving(model); }}>Remove</Button>

@@ -87,7 +87,7 @@ test("one socket in Strict Mode, rejected prompts can retry, heartbeat echoes, r
   const submitButton = page.getByRole("button", { name: "Submit prompt" });
   await editor.fill("Use concrete evidence.");
   await submitButton.press("Enter");
-  await expect(page.getByRole("heading", { name: "Opening statements", level: 2 })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Prompt submitted", level: 2 })).toBeFocused();
   await expect.poll(() => received.filter(m => m.type === "SUBMIT_PROMPT").length).toBe(1);
   socket!.send(JSON.stringify({ type: "ERROR", payload: { code: "PROMPT_BREAKS_CHALLENGE", message: "Edit and retry" } }));
   await expect(editor).toBeFocused();

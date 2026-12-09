@@ -145,3 +145,15 @@ async def test_rename_then_directory_sync_failure_is_not_acknowledged(tmp_path):
     # Retry syncs the already-created entry before allowing DB delivery.
     assert await box.record(value, writer)
     writer.assert_awaited_once()
+
+
+def test_the_models_that_played_survive_the_journal():
+    value = report()
+    pro, con = value.sides
+    value = replace(value, bilc_models={pro: uuid4()}, endpoint_ids={con: uuid4()})
+    restored = decode(encode(value))
+    assert (restored.bilc_models, restored.endpoint_ids) == (value.bilc_models, value.endpoint_ids)
+    # Results journaled before these fields existed still load, with no models.
+    old = json.loads(encode(report()))
+    del old['bilc_models'], old['endpoint_ids']
+    assert decode(json.dumps(old)).bilc_models == {}

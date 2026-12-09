@@ -27,6 +27,9 @@ type State = {
   challenge: MatchChallenge | null;
   // Both players for the face-off; empty if the server didn't say.
   participants: ArenaPlayer[];
+  // Sides whose prompt is in (PLAYER_READY), and the custom lobby host's judge model if they picked one.
+  ready: Side[];
+  judge: { name: string; model: string } | null;
   prompt: string | null;
   progress: Record<Round, RoundProgress>;
   revealed: Record<Round, Record<Side, string> | null>;
@@ -37,7 +40,7 @@ type State = {
   disconnected: boolean;
 };
 type Action = MatchMessage | { type: "CONNECTED" | "CHOICE_SENT" | "PAUSE_OVER" } | { type: "SUBMITTED"; prompt: string } | { type: "DISCONNECTED"; message: string };
-const initialState: State = { phase: "connecting", round: "opening", topic: null, model_display_name: null, side: null, spectating: false, custom: false, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], prompt: null,
+const initialState: State = { phase: "connecting", round: "opening", topic: null, model_display_name: null, side: null, spectating: false, custom: false, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], ready: [], judge: null, prompt: null,
   progress: { opening: NO_PROGRESS, rebuttal: NO_PROGRESS }, revealed: { opening: null, rebuttal: null }, pauseEnds: null,
   result: null, error: "", connected: false, disconnected: false };
 
@@ -58,11 +61,13 @@ function reducer(state: State, action: Action): State {
     case "MATCH_INTRO": case "MATCH_STATE": {
       if (state.phase !== "connecting" && state.phase !== "choosing"
         && !(action.type === "MATCH_STATE" && state.phase === "introducing")) return state;
-      const { model_display_name, topic, you, spectating, custom, deadline, challenge, participants } = action.payload;
-      return { ...state, model_display_name, topic, side: you, spectating, custom, deadline, challenge, participants,
+      const { model_display_name, topic, you, spectating, custom, deadline, challenge, participants, judge } = action.payload;
+      const ready = [...new Set([...state.ready, ...action.payload.ready])];
+      return { ...state, model_display_name, topic, side: you, spectating, custom, deadline, challenge, participants, ready, judge,
         phase: action.type === "MATCH_INTRO" ? "introducing" : "prompting", pickPending: false, error: "" };
     }
     case "SUBMITTED": return { ...state, prompt: action.prompt, phase: "writing", round: "opening", error: "" };
+    case "PLAYER_READY": return state.ready.includes(action.payload.side) ? state : { ...state, ready: [...state.ready, action.payload.side] };
     case "TURN_PROGRESS": {
       const { side, phase, chars, done } = action.payload;
       const previous = state.progress[phase][side];
