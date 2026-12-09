@@ -33,6 +33,19 @@ def encryption_keys(value: str | None) -> tuple[bytes, ...]:
     return tuple(keys)
 
 
+def admin_tags(value: str | None) -> frozenset[str]:
+    """Comma-separated tags, stored lowercase so checks ignore case like tag uniqueness."""
+    # Local import: app.services pulls in more than config should load at module import.
+    from app.services.tags import TAG_PATTERN
+
+    tags = [part.strip() for part in (value or "").split(",") if part.strip()]
+    for tag in tags:
+        if not TAG_PATTERN.fullmatch(tag):
+            # A malformed entry could never match an account, so it would silently grant nobody.
+            raise RuntimeError(f"ADMIN_TAGS entry is not a valid tag: {tag!r}")
+    return frozenset(tag.lower() for tag in tags)
+
+
 def with_psycopg_driver(database_url: str) -> str:
     # append driver name (psycopg) to URL protocol if not already exists
     if database_url.startswith("postgresql://"):
@@ -73,6 +86,8 @@ class Settings:
     # Lets saved endpoints use plain http and private, loopback, and link-local addresses. Development
     # only: on a server it would let players reach the server's own network.
     byok_allow_private_networks: bool = False
+    # Lowercase tags that may use the admin routes (PROTOCOL.md, "REST — admin"). Empty: no admins.
+    admin_tags: frozenset[str] = frozenset()
 
     @property
     def inference_is_openrouter(self) -> bool:
@@ -87,6 +102,7 @@ class Settings:
             match_result_directory=os.getenv("MATCH_RESULT_DIRECTORY", "~/.local/share/chickenfaight/results"),
             byok_encryption_keys=encryption_keys(os.getenv("BYOK_ENCRYPTION_KEYS")),
             byok_allow_private_networks=os.getenv("BYOK_ALLOW_PRIVATE_NETWORKS", "false").lower() == "true",
+            admin_tags=admin_tags(os.getenv("ADMIN_TAGS")),
             database_url=with_psycopg_driver(required_environment_variable("POSTGRES_URL")),
             test_database_url=with_psycopg_driver(test_database_url) if test_database_url else None,
             google_client_id=required_environment_variable("GOOGLE_CLIENT_ID"),

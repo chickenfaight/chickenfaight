@@ -71,6 +71,7 @@ hosting environment/secret store, never committed files or frontend variables.
 | `MATCH_RESULT_DIRECTORY` | Absolute path to persistent storage writable by the backend user |
 | `BILC_MIN_SUPPORTED_VERSION` | Released compatible minimum; `dev` clients are rejected outside development |
 | `BILC_RELEASES_URL` | Override only if releases come from a different repository |
+| `ADMIN_TAGS` | Comma-separated tags of the players allowed to use the admin routes; review it like a secret. Unset means no admins |
 
 Keep `TEST_POSTGRES_URL` and test credentials out of production jobs. Test utilities
 wipe their test database; never run them against deployment data. Maintain secrets
@@ -82,7 +83,6 @@ configure consent/publishing and authorized users/domains as appropriate. The
 callback URL is derived from the incoming request, so proxy Host/scheme must be
 correct. `GOOGLE_REDIRECT_URI` in the example file is **not read by the app**;
 setting it alone does not configure the callback. Test the actual Google flow.
-Review the source-controlled admin allowlist in `backend/app/auth/admins.py`.
 
 ## Database initialization and inference
 

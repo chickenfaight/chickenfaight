@@ -1,8 +1,11 @@
 """Admin topic upload: only tags in ADMIN_TAGS may list or add topics (PROTOCOL.md, "REST — admin")."""
+from dataclasses import replace
+
 import pytest
 from sqlalchemy import func, select
 
 from app.auth import admins
+from app.config import admin_tags, settings
 from app.models import Topic
 from app.services.topics import MAX_UPLOAD_TOPICS
 
@@ -10,9 +13,9 @@ ADMIN = "Topic_Admin"
 
 
 @pytest.fixture(autouse=True)
-def admin_tags(monkeypatch):
+def only_test_admin(monkeypatch):
     # Tests don't depend on who the real admins are.
-    monkeypatch.setattr(admins, "_ADMIN_TAGS_LOWER", frozenset({ADMIN.lower()}))
+    monkeypatch.setattr(admins, "settings", replace(settings, admin_tags=admin_tags(ADMIN)))
 
 
 async def topic_count(db_session) -> int:

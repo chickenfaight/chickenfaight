@@ -281,7 +281,7 @@ Cloud matchmaking keeps one queue for regular matches and one per challenge day 
 
 ## REST — admin (implemented)
 
-Only users whose tag is in `ADMIN_TAGS` (`backend/app/auth/admins.py`, compared ignoring case) may call these. The list is fixed in code, so granting admin takes a reviewed commit. Requests that reach the authorization check receive 401 without a session or 403 `FORBIDDEN` if the signed-in user lacks admin access.
+Only users whose tag is in the `ADMIN_TAGS` environment variable (comma-separated, compared ignoring case; read by `backend/app/config.py`) may call these. Granting admin takes access to the server's configuration, never a request; unset means nobody is an admin. Requests that reach the authorization check receive 401 without a session or 403 `FORBIDDEN` if the signed-in user lacks admin access.
 
 | Method | Path | Auth | Request | Response |
 |---|---|---|---|---|
