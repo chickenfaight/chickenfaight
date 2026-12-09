@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { TIER_LABEL } from "../lib/leagues";
+import { LADDER_LABEL, TIER_LABEL } from "../lib/leagues";
 import { parseCosmetics, type Cosmetic, type Cosmetics, type Tier } from "../lib/protocol";
 import AvatarFrame from "./avatar-frame";
 import Button from "./button";
@@ -15,14 +15,15 @@ type Tab = "title" | "frame";
 
 const TITLE_GROUPS: { label: string; match: (item: Cosmetic) => boolean }[] = [
   { label: "Starter", match: item => item.tier === null },
-  { label: "Cloud ladder", match: item => item.ladder === "cloud" },
-  { label: "BYOM / BYOK ladder", match: item => item.ladder === "byom" },
+  { label: `${LADDER_LABEL["cloud-arena"]} ladder`, match: item => item.ladder === "cloud" },
+  { label: `${LADDER_LABEL["byom-arena"]} ladder`, match: item => item.ladder === "byom" },
 ];
 
 function lockedHint(item: Cosmetic): string {
   const tier = TIER_LABEL[item.tier as Tier];
   if (item.kind === "frame") return `Reach ${tier} on either ladder`;
-  return `Reach ${tier} on ${item.ladder === "cloud" ? "the Cloud" : "the BYOM / BYOK"} ladder`;
+  const ladder = item.ladder === "cloud" ? "provided model" : LADDER_LABEL["byom-arena"];
+  return `Reach ${tier} on the ${ladder} ladder`;
 }
 
 const option = "relative flex cursor-pointer rounded-inset border border-line bg-inset/60 transition-colors duration-(--duration-fast) hover:border-line-strong has-checked:border-accent has-checked:bg-accent-wash has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink has-disabled:cursor-not-allowed has-disabled:hover:border-line";

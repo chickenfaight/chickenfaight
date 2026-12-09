@@ -53,7 +53,7 @@ async def queue_match(
     if body.bilc_id is not None or body.bilc_model_id is not None or body.endpoint_id is not None:
         raise QueueInvalidError("Only the BYOM arena takes a device or endpoint.")
     if body.daily and body.model_id is None:
-        raise QueueInvalidError("Choose a cloud model for the daily challenge.")
+        raise QueueInvalidError("Choose a provided model for the daily challenge.")
     model_name = None
     if body.model_id is not None:
         model_name = (await ArenaService(session).get_active(body.model_id)).display_name

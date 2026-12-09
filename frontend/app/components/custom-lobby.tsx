@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "../lib/api";
 import {
   displayName, parseArenas, parseBilcDevices, parseEndpoints, parseFriendPage, parseLobby, parseTopicPage,
@@ -10,10 +10,12 @@ import {
 import Avatar from "./avatar";
 import Button, { buttonClass, linkClass } from "./button";
 import ChickenArt from "./chicken";
+import DropdownSelect, { type DropdownOption } from "./dropdown-select";
 import EmptyState from "./empty-state";
 import ErrorState from "./error-state";
 import LobbyChat from "./lobby-chat";
 import Modal from "./modal";
+import { providedModelOption } from "./model-picker";
 import PageHeader from "./page-header";
 import { useSession } from "./providers/session-provider";
 import { useSocial } from "./providers/social-provider";
@@ -237,13 +239,13 @@ function Seat({ lobby, index, isHost, locked, act }: { lobby: Lobby; index: numb
       <Avatar name={displayName(occupant)} url={occupant.avatar_url} size={32} />
       <p className="min-w-0 truncate font-semibold">{displayName(occupant)}{mine && <span className="font-normal text-ink-muted"> (you)</span>}</p>
     </div> : <p className="mt-2 text-sm text-ink-faint">Empty seat</p>}
-    {isHost && <label className="mt-3 grid gap-1 text-xs font-semibold text-ink-muted">Seat
-      <select value={seat.user_id ?? ""} autoComplete="off" onChange={event => void act(`/seats/${index}`, "PUT", { user_id: event.target.value || null })}
-        className="h-10 rounded-control border border-line-strong bg-inset px-2.5 text-sm font-normal text-ink focus-ring">
-        <option value="">Nobody</option>
-        {lobby.members.map(member => <option key={member.user.id} value={member.user.id}>{displayName(member.user)}</option>)}
-      </select>
-    </label>}
+    {isHost && <DropdownSelect label="Seat" labelClassName="mb-1 block text-xs font-semibold text-ink-muted" compact className="mt-3"
+      value={seat.user_id ?? ""} placeholder="Nobody"
+      groups={[{ options: [
+        { value: "", label: "Nobody" },
+        ...lobby.members.map(({ user }) => ({ value: user.id, label: displayName(user), icon: <Avatar name={displayName(user)} url={user.avatar_url} size={24} /> })),
+      ] }]}
+      onChange={value => void act(`/seats/${index}`, "PUT", { user_id: value || null })} />}
     <div className="mt-3 border-t border-line pt-3">
       <p className="text-xs font-semibold text-ink-muted">Model</p>
       {mine && !locked ? <ModelChoice lobby={lobby} current={seat.model} act={act} />
@@ -258,7 +260,7 @@ function ModelName({ model, mine }: { model: LobbyModel; mine: boolean }) {
   return <p className="mt-1 flex items-center gap-2 text-sm font-semibold">
     {model.chicken && <ChickenArt chicken={model.chicken} size={24} still />}
     <span className="min-w-0 truncate">{model.name}</span>
-    <span className="font-normal text-ink-faint">{model.kind === "cloud" ? "Cloud" : model.kind === "device" ? `${owner} device` : `${owner} endpoint`}</span>
+    <span className="font-normal text-ink-faint">{model.kind === "cloud" ? "Provided model" : model.kind === "device" ? `${owner} device` : `${owner} endpoint`}</span>
   </p>;
 }
 
@@ -299,7 +301,7 @@ function JudgePanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
   </section>;
 }
 
-type Option = { value: string; label: string; group: "Cloud models" | "Your devices" | "Your endpoints"; body: Record<string, string> };
+type Option = DropdownOption & { group: "Provided models" | "Your devices" | "Your endpoints"; body: Record<string, string> };
 
 function ModelChoice({ lobby, current, act }: { lobby: Lobby; current: LobbyModel | null; act: Act }) {
   const [options, setOptions] = useState<Option[] | null>(null);
@@ -313,31 +315,27 @@ function ModelChoice({ lobby, current, act }: { lobby: Lobby; current: LobbyMode
         const devices: BilcDevice[] = parseBilcDevices(deviceData);
         const endpoints: ModelEndpoint[] = parseEndpoints(endpointData);
         setOptions([
-          ...arenas.map(arena => ({ value: `cloud:${arena.id}`, label: arena.display_name, group: "Cloud models" as const, body: { model_id: arena.id } })),
-          ...devices.flatMap(device => device.models.map(model => ({ value: `device:${model.id}`, label: `${model.name} on ${device.name}${device.status === "idle" ? "" : device.status === "busy" ? " (in a debate)" : " (offline)"}`,
+          ...arenas.map(arena => ({ ...providedModelOption(arena, `cloud:${arena.id}`), group: "Provided models" as const, body: { model_id: arena.id } })),
+          ...devices.flatMap(device => device.models.map(model => ({ value: `device:${model.id}`, label: model.name, detail: `${device.name}${device.status === "idle" ? "" : device.status === "busy" ? " (in a debate)" : " (offline)"}`,
             group: "Your devices" as const, body: { bilc_model_id: model.id } }))),
-          ...endpoints.map(endpoint => ({ value: `endpoint:${endpoint.id}`, label: endpoint.name, group: "Your endpoints" as const, body: { endpoint_id: endpoint.id } })),
+          ...endpoints.map(endpoint => ({ value: `endpoint:${endpoint.id}`, label: endpoint.name, detail: endpoint.model, group: "Your endpoints" as const, body: { endpoint_id: endpoint.id } })),
         ]);
       }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [lobby.id]);
 
-  const groups = useMemo(() => (["Cloud models", "Your devices", "Your endpoints"] as const)
-    .map(group => [group, (options ?? []).filter(option => option.group === group)] as const).filter(([, list]) => list.length), [options]);
   if (failed) return <p className="mt-1 text-sm text-danger">Couldn’t load your models.</p>;
   if (!options) return <p className="mt-1 text-sm text-ink-faint">Loading your models…</p>;
+  const groups = (["Provided models", "Your devices", "Your endpoints"] as const)
+    .map(label => ({ label, options: options.filter(option => option.group === label) }))
+    .filter(group => group.options.length);
   const value = current ? `${current.kind}:${current.id}` : "";
-  return <>
-    <label htmlFor="lobby-model" className="sr-only">Your model</label>
-    <select id="lobby-model" value={value} autoComplete="off"
-      onChange={event => { const option = options.find(item => item.value === event.target.value); if (option) void act("/model", "PUT", option.body, "Couldn’t pick that model."); }}
-      className="mt-1 h-10 w-full rounded-control border border-line-strong bg-inset px-2.5 text-sm text-ink focus-ring">
-      <option value="" disabled>Pick a model</option>
-      {groups.map(([group, list]) => <optgroup key={group} label={group}>
-        {list.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </optgroup>)}
-    </select>
-  </>;
+  return <DropdownSelect label="Your model" labelClassName="sr-only" compact className="mt-1"
+    groups={groups} value={value} placeholder={current?.name ?? (options.length ? "Pick a model" : "No models available")}
+    onChange={value => {
+      const option = options.find(item => item.value === value);
+      if (option) void act("/model", "PUT", option.body, "Couldn’t pick that model.");
+    }} />;
 }
 
 function Members({ lobby, isHost, onKick }: { lobby: Lobby; isHost: boolean; onKick: (user: UserPublic) => void }) {

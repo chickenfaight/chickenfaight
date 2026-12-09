@@ -378,7 +378,7 @@ export default function MatchArena() {
           <p id="prompt-count" className="text-sm tabular-nums text-ink-muted">{draft.length} / {promptLimit} characters</p>
           <Button type="submit" variant="primary" size="lg" aria-disabled={!draft.trim() || !canEdit}>Submit prompt</Button>
         </div>
-        <p id="prompt-privacy" className="mt-1.5 max-w-[72ch] text-sm text-ink-muted">Your prompt goes to the argument model on the cloud inference service or your own device. The judge and your opponent see generated arguments, which may repeat parts of your prompt.</p>
+        <p id="prompt-privacy" className="mt-1.5 max-w-[72ch] text-sm text-ink-muted">Your prompt goes to the model playing your side, whether it’s a provided model or your own. The judge and your opponent see generated arguments, which may repeat parts of your prompt.</p>
       </form> : completed && result ? <>
         <section aria-labelledby="verdict-title" className="panel mt-6 p-panel text-center sm:py-8">
           <VerdictHeading ref={verdictTitle} tabIndex={-1} id="verdict-title" className={`headline scroll-mt-28 rounded-control text-6xl focus-ring ${result.winner === null ? "text-ink-muted" : won ? "text-gold" : "text-ink"}`}>
