@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DEFAULT_GAME } from "../lib/protocol";
 import { queueName, type useQueue } from "./providers/queue-provider";
 
 export function QueueSearchRing() {
@@ -38,10 +37,7 @@ export default function QueueStatusIndicator({ status }: { status: ReturnType<ty
       : phase === "cancelling" ? "Cancelling…" : phase === "checking" ? "Checking…"
         : queue?.mode === "daily" ? "Daily queue" : "In queue";
   const modelName = queue?.modelName?.replace(/^[^:]+: /, "") ?? null;
-  const baseArena = queue?.mode === "daily" ? modelName : queue ? queueName({ ...queue, modelName }) : null;
-  const arena = queue && queue.game !== DEFAULT_GAME
-    ? (baseArena ? `${queue.game} · ${baseArena}` : queue.game)
-    : baseArena;
+  const arena = queue?.mode === "daily" ? modelName : queue ? queueName({ ...queue, modelName }) : null;
   const busy = phase === "queued" || phase === "joining" || phase === "checking" || phase === "cancelling";
   const cancelling = phase === "cancelling";
   const compactDetails = phase === "queued" && !!arena;

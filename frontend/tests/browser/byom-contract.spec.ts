@@ -32,6 +32,7 @@ test("real Go clients play through the Python backend and return idle", async ({
     await account(context);
     await account(otherContext);
     await page.goto("/bilc");
+    await expect(page.getByText("No devices yet.", { exact: true })).toBeVisible();
     await page.getByText("Run two devices on one computer", { exact: true }).click();
     await expect(page.locator("details[open] pre").filter({
       hasText: 'export BILC_CONFIG_DIR="$HOME/.bilc-b"',

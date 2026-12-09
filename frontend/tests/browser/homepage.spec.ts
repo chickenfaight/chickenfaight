@@ -17,7 +17,7 @@ test("homepage focuses on play with one sidebar entry per destination and the fu
   await page.route("**/v1/challenge/today", route => route.fulfill({ json: challenge }));
   await page.goto("/");
   await expect(page).toHaveTitle("Chicken fAIght");
-  await expect(page.getByRole("heading", { name: "Find a debate", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Find a match", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Play", exact: true })).toHaveCount(1);
   await expect(page.getByRole("link", { name: "Leaderboards", exact: true })).toHaveCount(1);
   const navigation = page.getByRole("navigation", { name: "Sections", exact: true });
@@ -63,7 +63,7 @@ test("model picker supports keyboard selection, dismissal and remembered selecti
   await expect(picker).toHaveAttribute("data-value", modelId);
   await picker.click();
   await expect(picker).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("heading", { name: "Find a debate", exact: true }).click();
+  await page.getByRole("heading", { name: "Find a match", exact: true }).click();
   await expect(picker).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("listbox")).toHaveCount(0);
   await selectModel(page, failedModelId);
@@ -117,11 +117,11 @@ test("Quick Queue sends an automatic model choice and Settings remains in the ac
   await page.goto("/");
   await page.getByRole("button", { name: me.tag, exact: true }).press("Enter");
   await expect(page.locator("header").getByRole("link", { name: "Settings", exact: true })).toBeVisible();
-  await page.getByRole("heading", { name: "Find a debate", exact: true }).click();
+  await page.getByRole("heading", { name: "Find a match", exact: true }).click();
   await selectModel(page, "quick");
   const registration = page.waitForRequest(request => request.url().endsWith("/v1/match/queue") && request.method() === "POST");
   await page.getByRole("button", { name: "Find match", exact: true }).click();
-  expect((await registration).postDataJSON()).toEqual({ model_id: null });
+  expect((await registration).postDataJSON()).toEqual({ model_id: null, game: "Debate" });
   await expect(page.getByRole("button", { name: "Cancel queue", exact: true })).toBeVisible();
 });
 
