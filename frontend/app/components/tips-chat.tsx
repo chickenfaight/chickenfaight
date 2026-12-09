@@ -7,6 +7,8 @@ import { backendUrl } from "../lib/auth";
 import { parseArenas, type Arena } from "../lib/protocol";
 import { preferredArena, saveSelectedArena } from "../lib/selected-arena";
 import Button, { linkClass } from "./button";
+import DropdownSelect from "./dropdown-select";
+import { providedModelOption } from "./model-picker";
 import Skeleton from "./skeleton";
 import EmptyState from "./empty-state";
 import ErrorState from "./error-state";
@@ -130,13 +132,9 @@ export default function TipsChat() {
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <h2 id="chat-title" className="text-sm font-bold">Ask your coach</h2>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <label htmlFor="tips-model" className="eyebrow">Model</label>
-          <select id="tips-model" autoComplete="off" value={modelId} disabled={streaming || !playable.length}
-            onChange={(event) => { setModelId(event.target.value); saveSelectedArena(event.target.value); }}
-            className="h-9 min-w-0 max-w-full rounded-control border border-line-strong bg-inset px-2 text-xs text-ink transition-colors duration-(--duration-fast) hover:border-ink-faint focus-ring sm:max-w-56">
-            {!playable.length && <option value="">{loadError ? "Unavailable" : "Loading…"}</option>}
-            {playable.map((arena) => <option key={arena.id} value={arena.id}>{arena.display_name}</option>)}
-          </select>
+          <DropdownSelect label="Model" labelClassName="eyebrow" compact className="flex w-full min-w-0 items-center gap-2 sm:w-64"
+            value={modelId} disabled={streaming} placeholder="Loading…" groups={[{ options: playable.map(arena => providedModelOption(arena)) }]}
+            onChange={value => { setModelId(value); saveSelectedArena(value); }} />
           {messages.length > 0 && <Button size="sm" onClick={restart}>New chat</Button>}
         </div>
       </div>

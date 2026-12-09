@@ -146,7 +146,7 @@ export default function UserSearch({ initialQuery = "", compact = false }: { ini
         </button>
         {expanded && (
           <div className="absolute right-0 top-full z-30 w-full pt-2">
-            <div className="max-h-[45dvh] overflow-y-auto overscroll-contain rounded-panel border border-line-strong bg-surface p-2 text-sm shadow-overlay animate-pop">
+            <div className="dropdown-surface max-h-[45dvh] text-sm animate-pop">
               <ul id={listId} role="listbox" aria-label="Matching players">
                 {items.map((user, index) => (
                   <li
@@ -157,7 +157,7 @@ export default function UserSearch({ initialQuery = "", compact = false }: { ini
                     onMouseDown={keepInputFocus}
                     onClick={() => go(profileHref(user.tag))}
                     onMouseEnter={() => setActive(index)}
-                    className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-control px-3 py-2 transition-colors duration-(--duration-instant) ${index === active ? "bg-white/[0.07]" : ""}`}
+                    className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-control px-3 py-2 transition-colors duration-(--duration-instant) ${index === active ? "bg-surface-raised outline outline-1 -outline-offset-1 outline-line-strong" : ""}`}
                   >
                     <Avatar name={displayName(user)} url={user.avatar_url} size={28} />
                     <span className="min-w-0 truncate"><span className="font-semibold">{displayName(user)}</span> <span className="text-xs text-ink-muted">@{user.tag}</span></span>

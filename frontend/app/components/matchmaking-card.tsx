@@ -8,6 +8,7 @@ import { parseArenas, parseBilcDevices, parseEndpoints, parsePairingCode, SIZE_C
 import { preferredArena, savedArena, saveSelectedArena } from "../lib/selected-arena";
 import { AppDownloadLink } from "./app-download";
 import Button, { buttonClass } from "./button";
+import DropdownSelect, { type DropdownGroup } from "./dropdown-select";
 import ModelPicker from "./model-picker";
 import { queueName, showQueueIndicator, useQueue } from "./providers/queue-provider";
 import { useSocial } from "./providers/social-provider";
@@ -15,12 +16,34 @@ import { QueueElapsed, QueueSearchRing } from "./queue-status-indicator";
 
 // `daily` joins today's daily-challenge queue for the chosen model instead of a regular match.
 // A device's choices on Play: each model it offers, or the device itself before it reports any.
-function playable(device: BilcDevice) {
-  return device.models;
+function deviceSources(device: BilcDevice): string[] {
+  return device.models.length > 0 ? device.models.map(model => `model:${model.id}`) : [`device:${device.id}`];
 }
 
-function deviceSources(device: BilcDevice): string[] {
-  return device.models.length > 0 ? playable(device).map(model => `model:${model.id}`) : [`device:${device.id}`];
+function ownModelGroups(devices: BilcDevice[], endpoints: ModelEndpoint[]): DropdownGroup[] {
+  const deviceOptions = devices.flatMap(device => {
+    const disabled = device.status !== "idle";
+    const status = disabled ? ` · ${device.status}` : "";
+    if (!device.models.length) return [{
+      value: `device:${device.id}`,
+      label: device.name,
+      detail: [device.model_name ?? "No model yet", device.size_class && SIZE_CLASS_LABELS[device.size_class]].filter(Boolean).join(" · ") + status,
+      disabled,
+    }];
+    return device.models.map(model => ({
+      value: `model:${model.id}`,
+      label: model.name,
+      detail: [model.name !== model.local_name && model.local_name, device.name, SIZE_CLASS_LABELS[model.size_class]].filter(Boolean).join(" · ") + status,
+      disabled,
+    }));
+  });
+  const endpointOptions = endpoints.map(endpoint => ({
+    value: `endpoint:${endpoint.id}`,
+    label: endpoint.name,
+    detail: endpoint.model + (endpoint.last_test_ok === false ? " · Last check failed" : ""),
+  }));
+  return [{ label: "Devices (BILC)", options: deviceOptions }, { label: "API endpoints", options: endpointOptions }]
+    .filter(group => group.options.length);
 }
 
 export default function MatchmakingCard({ daily = false, onChallengeDone }: { daily?: boolean; onChallengeDone?: () => void }) {
@@ -145,7 +168,6 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
     cancelling: "Leaving queue…", queued: "Finding an opponent…", matched: "Opponent found!", error: "Queue status unavailable", "signed-out": "Join the debate",
   }[phase];
 
-  const select = "h-12 w-full rounded-control border border-line-strong bg-inset px-3 text-sm text-ink transition-colors duration-(--duration-fast) hover:border-ink-faint disabled:text-ink-muted disabled:hover:border-line-strong focus-ring";
   const smallLink = "font-semibold text-accent-ink underline underline-offset-2 focus-ring";
   return <div className={`min-w-0 rounded-panel border p-panel shadow-raised transition-[border-color,background-color] duration-(--duration-slow) ${queued ? "border-accent/40 bg-accent-wash" : "border-line bg-inset/60"}`}>
     <div className="mb-5 flex min-h-8 items-center gap-3">
@@ -172,28 +194,10 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       {queue?.mode === null && <p>Your queue’s model will be shown when the debate starts.</p>}
     </div>
     {byomSelected && !showQueue && <>
-      <label htmlFor="queue-device" className="eyebrow mb-2 mt-3 block">Your model</label>
-      <select id="queue-device" autoComplete="off" value={deviceId} onChange={event => setDeviceId(event.target.value)} disabled={selectionLocked || devices === null || noSources} className={select}>
-        {devices === null || endpoints === null ? <option value="">{devicesError ? "Couldn’t load your models" : "Loading your models…"}</option>
-          : noSources ? <option value="">No devices or endpoints yet</option>
-          : <>
-              {!deviceId && <option value="">Nothing ready to play</option>}
-              {devices.length > 0 && <optgroup label="Devices (BILC)">
-                {devices.flatMap(device => device.models.length > 0
-                  ? playable(device).map(model => <option key={model.id} value={`model:${model.id}`} disabled={device.status !== "idle"}>
-                      {model.name}{model.name !== model.local_name ? ` (${model.local_name})` : ""} · {device.name} · {SIZE_CLASS_LABELS[model.size_class]}{device.status !== "idle" ? ` (${device.status})` : ""}
-                    </option>)
-                  : [<option key={device.id} value={`device:${device.id}`} disabled={device.status !== "idle"}>
-                      {device.name} · {device.model_name ?? "no model yet"}{device.size_class ? ` · ${SIZE_CLASS_LABELS[device.size_class]}` : ""}{device.status !== "idle" ? ` (${device.status})` : ""}
-                    </option>])}
-              </optgroup>}
-              {endpoints.length > 0 && <optgroup label="API endpoints">
-                {endpoints.map(endpoint => <option key={endpoint.id} value={`endpoint:${endpoint.id}`}>
-                  {endpoint.name} · {endpoint.model}{endpoint.last_test_ok === false ? " (last check failed)" : ""}
-                </option>)}
-              </optgroup>}
-            </>}
-      </select>
+      <DropdownSelect label="Your model" className="mt-3" value={deviceId} onChange={setDeviceId}
+        groups={ownModelGroups(devices ?? [], endpoints ?? [])} disabled={selectionLocked || devices === null || endpoints === null}
+        placeholder={devicesError ? "Couldn’t load your models" : devices === null || endpoints === null ? "Loading your models…"
+          : noSources ? "No devices or endpoints yet" : "Nothing ready to play"} />
       <div aria-live="polite" className="mt-2 text-xs text-ink-muted">
         {devicesError ? <p className="text-danger">Couldn’t load your models. <button type="button" onClick={refreshDevices} className={smallLink}>Retry</button></p>
           : noSources ? <p><Link href="/endpoints" className={smallLink}>Add an API endpoint</Link> or pair a computer running your model: <Link href="/bilc" className={smallLink}>Connect a device</Link>. <AppDownloadLink className={smallLink} suffix=" to do it with a few clicks." /></p>

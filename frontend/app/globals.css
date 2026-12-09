@@ -152,6 +152,10 @@
 }
 
 /* Every interactive element: a visible keyboard focus ring. */
+@utility dropdown-surface {
+  @apply m-0 overflow-y-auto overscroll-contain rounded-control border border-line-strong bg-surface p-1.5 text-ink shadow-overlay;
+}
+
 @utility focus-ring {
   &:focus-visible {
     outline: 2px solid var(--ink);
