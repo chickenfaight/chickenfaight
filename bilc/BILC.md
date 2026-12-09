@@ -2,7 +2,7 @@
 
 A Go CLI on the user's machine that connects their local LLM to the server so it can compete in the BYOM arena. It keeps one WebSocket open to the server and forwards each `TURN_REQUEST` to the local model, streaming the output back. Every message and endpoint it uses is defined in [PROTOCOL.md](../PROTOCOL.md). Do not invent any others.
 
-Implemented: the CLI, Ollama lifecycle, pairing and token rotation (`pair`, `unpair`, `status`), model config (`model set`, plus `model add`/`remove`/`list` to offer several models from one device), the connection, and match play: `bilc run` connects and plays the turns of whichever offered model each BYOM match asks for until Ctrl-C. Also release builds, `install.sh`/`uninstall.sh`, and a desktop app (see "Desktop app"). `bilc run` also checks for updates on start. Still planned: `bilc update`, and signed releases. A match sends each device two turns, `opening` then `rebuttal`.
+Implemented: the CLI, Ollama lifecycle, pairing and token rotation (`pair`, `unpair`, `status`), model config (`model set`, plus `model add`/`remove`/`list` to offer several models from one device), the connection, and match play: `bilc run` connects and plays the turns of whichever offered model each BYOM match asks for until Ctrl-C. Also release builds, `install.sh`/`uninstall.sh`, and a desktop app (see "Desktop app"). `bilc run` also checks for updates on start, and `bilc update` installs the latest signed release. Still planned: updating automatically between matches (`--auto-update`). A match sends each device two turns, `opening` then `rebuttal`.
 
 ## Principles
 
@@ -24,7 +24,8 @@ bilc/
   internal/auth/          Auth: REST client, token rotation, credential store
   internal/conn/          ConnectionManager
   internal/match/         MatchHandler
-  internal/update/        UpdateManager: the version check (self-update PLANNED)
+  internal/update/        UpdateManager: the version check, the signed release manifest, and self-update
+  cmd/bilc-sign/          release tool (not shipped): makes the signing key and signs releases
   internal/protocol/      message structs mirroring PROTOCOL.md
   .goreleaser.yaml        release builds (see "Updates")
   install.sh              install or update on Linux/macOS
@@ -32,7 +33,7 @@ bilc/
   app/                    the desktop app: its own Go module (Fyne, cgo) that runs the commands above
 ```
 
-Standard library first. Allowed third-party packages: a WebSocket library (`github.com/coder/websocket`), `github.com/zalando/go-keyring`, `github.com/creativeprojects/go-selfupdate`, `golang.org/x/sync/errgroup`. Anything else needs a reason in the PR. The desktop app's module (`app/`) also uses `fyne.io/fyne/v2`, a cross-platform GUI toolkit that compiles to one native binary per OS; the CLI never imports it. Code must pass `gofmt`, `go vet`, and `go test -race ./...`. No package-level mutable state.
+Standard library first. Allowed third-party packages: a WebSocket library (`github.com/coder/websocket`), `github.com/zalando/go-keyring`, `golang.org/x/sync/errgroup`. Self-update uses only the standard library (`crypto/ed25519`, `archive/*`): `go-selfupdate` would bring GitHub, GitLab, and Gitea API clients into the code that replaces the binary, to do one download and one rename. Anything else needs a reason in the PR. The desktop app's module (`app/`) also uses `fyne.io/fyne/v2`, a cross-platform GUI toolkit that compiles to one native binary per OS; the CLI never imports it. Code must pass `gofmt`, `go vet`, and `go test -race ./...`. No package-level mutable state.
 
 ## Components
 
@@ -44,7 +45,7 @@ Responsibilities follow the design doc's class diagram. Package boundaries may f
 | **ConnectionManager** | Dial `/v1/bilc/ws` with the JWT, send `HELLO`, wait for `HELLO_ACK`, echo heartbeats, reconnect with exponential backoff (1 s → 30 s, with jitter), a single writer goroutine, close codes (implemented) | Interpret match messages |
 | **ModelInterface** | Talking to the local model (implemented) | Know about matches or the server |
 | **MatchHandler** | Handling `MATCH_ASSIGN`/`TURN_REQUEST`/`MATCH_END`/`FORFEIT`/`MODEL_REMOVE`, one match at a time, per-turn deadlines, streaming `MATCH_RESPONSE`, mapping model failures to `ERROR` codes (implemented) | Retry a failed turn (the server decides outcomes) |
-| **UpdateManager** | Version checks (implemented) and self-update (PLANNED) | Update during a match |
+| **UpdateManager** | Version checks and self-update (implemented) | Update during a match |
 
 ```go
 type Model interface {
@@ -98,7 +99,7 @@ Error mapping (implemented): model unreachable → `MODEL_UNAVAILABLE`; non-2xx 
 | `bilc model list` | The offered models, default first (implemented) |
 | `bilc run` | Ensure local Ollama is ready, check the default model is installed (other offered models that aren't are skipped with a warning), connect offering them all in `HELLO.models`, and play BYOM matches until Ctrl-C, sending `DISCONNECT` on exit (implemented). Needs pairing and a model. Logs match start and end and turn sizes, never prompts |
 | `bilc status` | Version, server reachable, and whether the server still accepts the device (a token refresh), then `Device:  <bilc_id>` once it does (implemented); model reachable is PLANNED |
-| `bilc update` | Update now (PLANNED; re-run `install.sh` meanwhile) |
+| `bilc update` | Install the latest signed release over this binary (implemented; see "Updates"). Prints "BILC x is up to date." when there's nothing newer |
 | `bilc unpair` | Delete local credentials (revoke from the web app too) (implemented) |
 
 Flags may come before or after positional arguments.
@@ -143,9 +144,10 @@ Every pairing with a custom server requires `bilc pair <code> --server URL`, inc
 
 GitHub Releases, built by GoReleaser. It's the common setup for Go CLIs and needs no infrastructure of our own.
 
-- Release CI (implemented, `.github/workflows/bilc-release.yml`) runs on a `bilc/vMAJOR.MINOR.PATCH` tag: it runs the checks, builds `darwin|windows|linux` × `amd64|arm64` static binaries as `bilc_<os>_<arch>.tar.gz` (`.zip` on Windows) plus `checksums.txt`, checks `install.sh` against them, and publishes a GitHub Release with `gh`. GoReleaser only builds: its free version can't parse `bilc/`-prefixed tags, so the workflow passes it `v<version>`. Release commands, production server configuration, and platform verification are in [DEPLOYMENT.md](../DEPLOYMENT.md#bilc-distribution). Signing `checksums.txt` with an ed25519 key held in CI secrets, with the public key compiled into BILC, is PLANNED.
+- Release CI (implemented, `.github/workflows/bilc-release.yml`) runs on a `bilc/vMAJOR.MINOR.PATCH` tag: it runs the checks, builds `darwin|windows|linux` × `amd64|arm64` static binaries as `bilc_<os>_<arch>.tar.gz` (`.zip` on Windows) plus `checksums.txt`, checks `install.sh` against them, and publishes a GitHub Release with `gh`. GoReleaser only builds: its free version can't parse `bilc/`-prefixed tags, so the workflow passes it `v<version>`. Release commands, production server configuration, and platform verification are in [DEPLOYMENT.md](../DEPLOYMENT.md#bilc-distribution). It then signs the release (implemented): `cmd/bilc-sign` turns `checksums.txt` into `bilc-release.txt` (`bilc release v1`, `version X.Y.Z`, then the checksum lines) and signs it with the ed25519 key in the `BILC_SIGNING_KEY` secret into `bilc-release.txt.sig` (base64). It fails the release if the secret is missing or its public key isn't in `update.TrustedKeys` (`internal/update/manifest.go`), and checks that the just-built `bilc update` accepts the signed release.
 - `install.sh` (implemented) detects Linux/macOS and amd64/arm64, downloads the latest release's archive and `checksums.txt` (or `BILC_VERSION`'s), verifies the SHA-256, and installs to `BILC_INSTALL_DIR` (default `~/.local/bin`) by renaming over the old binary. Re-running it updates; the same version is left alone. It assumes only BILC publishes GitHub Releases in this repo, so "latest" is BILC's. `uninstall.sh` removes the binary; `--purge` runs `bilc unpair` and deletes the config directory; for `BILC_CONFIG_DIR`, only BILC's own files in it, since that path could be anywhere.
-- `bilc run` calls `GET /v1/bilc/releases/latest` on start, before Ollama (implemented; repeating it every 24 h is PLANNED). If the running version is below `min_supported_version`, it exits and prompts `bilc update`. If it's only below `version`, it prints a notice with the install command and carries on. The check gets 5 s; if it fails, BILC runs anyway, since the server still refuses outdated clients on connect, and only `--verbose` mentions it. Unversioned `dev` builds skip it.
-- `bilc update` (via `go-selfupdate`) downloads the asset, verifies the signature on `checksums.txt` and the asset's SHA-256, then replaces the binary. Any verification failure aborts with no change.
+- `bilc run` calls `GET /v1/bilc/releases/latest` on start, before Ollama (implemented; repeating it every 24 h is PLANNED). If the running version is below `min_supported_version`, it exits and prompts `bilc update`. If it's only below `version`, it prints a notice to run `bilc update` and carries on. The check gets 5 s; if it fails, BILC runs anyway, since the server still refuses outdated clients on connect, and only `--verbose` mentions it. Unversioned `dev` builds skip it.
+- `bilc update` (implemented, `internal/update/apply.go`) reads `bilc-release.txt` and its signature from GitHub's latest release, and trusts it only if one of the keys compiled into BILC signed it. It never takes a URL, version, or checksum from the game server, so the server can't choose what a device installs. It installs only a version newer than its own (no downgrades, since the signed manifest names the version), and not one below the server's `min_supported_version`: someone who controls GitHub's "latest" pointer could otherwise hold devices on an old signed release that is still newer than theirs (a freeze attack). The minimum comes from server config, not GitHub, and can only make an update refuse, never choose what is installed; if the server can't be reached in 5 s, the update goes ahead with a notice. It then downloads that version's archive from its own tag, checks the archive's SHA-256 against the manifest, runs the binary inside once to confirm it says `bilc <version>`, and renames it over the running binary (Windows: the old one moves to `bilc.exe.old` first, and back if the swap fails). Any failure changes nothing and leaves no files behind. It refuses `dev` builds, builds with no trusted key, and binaries owned by a package or app bundle (`/usr/` but not `/usr/local/` on Linux, as the BILC app's `.deb` installs it; inside a macOS `.app`), which are updated by updating the BILC app. `BILC_DOWNLOAD_URL` serves every file from one folder instead, as for `install.sh`; the signature is still required. A running `bilc run` keeps its old code until restarted.
+- `install.sh` still checks only the SHA-256 in `checksums.txt`; checking the signature there is PLANNED. Rotating the key: add the new public key to `update.TrustedKeys`, release, switch the secret, and remove the old key only once players have had a release that trusts the new one.
 - Never update automatically mid-match. `bilc run` may update between matches only if the user passed `--auto-update`.
 - A 426 or `BILC_OUTDATED` from the server always means "run `bilc update`".

@@ -21,7 +21,7 @@ import (
 )
 
 var (
-	ErrOutdated = errors.New("this BILC version is no longer supported; run `bilc update` (until it exists, re-run install.sh)")
+	ErrOutdated = errors.New("this BILC version is no longer supported; run `bilc update`")
 	ErrReplaced = errors.New("another BILC connected with this device's credentials, so this one stopped")
 )
 
