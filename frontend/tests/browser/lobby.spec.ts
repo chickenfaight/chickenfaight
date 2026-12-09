@@ -45,12 +45,18 @@ test("friends join a custom lobby, chat, debate unranked and a spectator watches
       await expect(member.getByRole("log", { name: "Lobby messages" })).toContainText("Ready when you are");
     }
 
-    await page.getByLabel("Seat").nth(0).selectOption(host.id);
-    await page.getByLabel("Seat").nth(1).selectOption(guest.id);
+    const seats = page.getByRole("combobox", { name: "Seat", exact: true });
+    await seats.nth(0).press("Home");
+    await expect(page.getByRole("option", { name: "Nobody", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("option", { name: host.username, exact: true }).click();
+    await seats.nth(1).click();
+    await page.getByRole("option", { name: guest.username, exact: true }).click();
     for (const player of [page, guestPage]) {
-      const choice = player.getByLabel("Your model", { exact: true });
-      await expect(choice.locator(`option[value="cloud:${modelId}"]`)).toHaveCount(1);
-      await choice.selectOption(`cloud:${modelId}`);
+      const choice = player.getByRole("combobox", { name: "Your model", exact: true });
+      await choice.click();
+      const provided = player.getByRole("group", { name: "Provided models" });
+      await provided.getByRole("option").and(provided.locator(`[data-value="cloud:${modelId}"]`)).click();
+      await expect(choice).toHaveAttribute("data-value", `cloud:${modelId}`);
     }
     await expect(page.getByText("Not picked yet")).toHaveCount(0);
     await page.getByRole("button", { name: "Start debate", exact: true }).click();

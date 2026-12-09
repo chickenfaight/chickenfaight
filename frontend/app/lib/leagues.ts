@@ -24,7 +24,7 @@ export const TIER_BORDER: Record<Tier, string> = {
   bronze: "border-bronze", silver: "border-silver", gold: "border-gold", platinum: "border-platinum", diamond: "border-diamond", champion: "border-champion",
 };
 
-export const LADDER_LABEL: Record<string, string> = { "cloud-arena": "Cloud", "byom-arena": "BYOM / BYOK" };
+export const LADDER_LABEL: Record<string, string> = { "cloud-arena": "Provided model", "byom-arena": "BYOM / BYOK" };
 export const LADDER_SLUGS = ["cloud-arena", "byom-arena"] as const;
 
 export function tierRank(tier: Tier | null): number {
@@ -84,7 +84,7 @@ export function cosmeticName(id: string): string | null {
   const title = id.match(/^title\.(cloud|byom)\.([a-z]+)$/);
   if (title && (ORDER as string[]).includes(title[2])) {
     const [, ladder, tier] = title;
-    if (tier === "champion") return ladder === "cloud" ? "Cloud Champion" : "BYOM Champion";
+    if (tier === "champion") return ladder === "cloud" ? "Provided Model Champion" : "BYOM Champion";
     return `${TIER_LABEL[tier as Tier]} ${ladder === "cloud" ? "Debater" : "Builder"}`;
   }
   return null;

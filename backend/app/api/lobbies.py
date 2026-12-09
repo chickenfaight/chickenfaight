@@ -182,7 +182,7 @@ async def set_model(lobby_id: UUID, body: ModelChoice, request: Request, user: C
     service = lobbies(request)
     service.member_lobby(lobby_id, user.id)
     if [body.model_id, body.bilc_model_id, body.endpoint_id].count(None) != 2:
-        raise QueueInvalidError("Choose one cloud model, device model, or saved endpoint.")
+        raise QueueInvalidError("Choose one provided model, device model, or saved endpoint.")
     if body.model_id is not None:
         if body.model_id == BYOM_ARENA_ID:
             raise QueueInvalidError("Choose one of your own models instead of the BYOM arena.")

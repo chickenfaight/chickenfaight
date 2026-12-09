@@ -109,15 +109,15 @@ test("two browsers complete a real match and immediately see saved results", asy
     await expect(averages).toContainText(/10(?:\.0)?\s*\/\s*20/);
     await expect(averages).toContainText("From 1 scored debate");
     await expect(averages).toContainText("Argument quality");
-    // One rated debate in: placing on the Cloud ladder, so not ranked yet.
-    const cloud = profile.getByRole("region", { name: "Cloud ladder" });
-    await expect(cloud).toContainText("Placing");
-    await expect(cloud).toContainText("Placing: 2 more debates");
+    // One rated debate in: still placing on the provided model ladder.
+    const providedLadder = profile.getByRole("region", { name: "Provided model ladder" });
+    await expect(providedLadder).toContainText("Placing");
+    await expect(providedLadder).toContainText("Placing: 2 more debates");
     await profile.close();
     // Load the rankings independently while keeping the history page open; players appear after placement.
     const leaderboard = await context.newPage();
     await leaderboard.goto("/leaderboards");
-    await expect(leaderboard.getByRole("button", { name: "Cloud", pressed: true })).toBeVisible();
+    await expect(leaderboard.getByRole("button", { name: "Provided models", pressed: true })).toBeVisible();
     await expect(leaderboard.getByRole("main").getByText(me.tag, { exact: true })).toHaveCount(0);
   } finally {
     await otherContext.close();
