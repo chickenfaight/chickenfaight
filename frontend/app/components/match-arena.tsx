@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type Ref } from "react";
 import { eloChangeColor, otherSide, SIDE_LABEL, SIDE_TEXT, signed } from "../lib/matches";
 import { nextTier, TIER_FLOOR, TIER_LABEL, TIER_TEXT, tierRank } from "../lib/leagues";
-import { displayName, ROUNDS, TIERS, type ArenaRatingChange, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
+import { displayName, ROUNDS, TIERS, type ArenaModel, type ArenaPlayer, type ArenaRatingChange, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
 import Button, { buttonClass } from "./button";
 import CountUp from "./count-up";
 import DebateThread, { ROUND_TITLE, type ThreadPlayer, type ThreadRound } from "./debate-thread";
@@ -137,6 +137,26 @@ function LeagueLine({ change }: { change: ArenaRatingChange | undefined }) {
   </p>;
 }
 
+const MODEL_KIND = { cloud: "Cloud", device: "Device", endpoint: "Endpoint" } satisfies Record<ArenaModel["kind"], string>;
+
+// Which model plays each side. One cloud model shared by both sides shows once; a player's own
+// device or endpoint shows its name and model ID, and a custom lobby host's judge shows too.
+function ModelLine({ fallback, participants, judge }: { fallback: string | null; participants: ArenaPlayer[]; judge: { name: string; model: string } | null }) {
+  const models = (["pro", "con"] as const).flatMap(side => {
+    const model = participants.find(participant => participant.side === side)?.model;
+    return model ? [{ side, model }] : [];
+  });
+  const shared = models.length === 2 && models.every(({ model }) => model.kind === "cloud" && model.name === models[0].model.name);
+  return <div className="mb-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-sm text-ink-muted sm:justify-center">
+    {models.length < 2 || shared ? <p className="wrap-anywhere">Model · <span className="font-semibold text-ink">{models[0]?.model.name ?? fallback}</span></p>
+      : models.map(({ side, model }) => <p key={side} className="wrap-anywhere">
+        <span className={`font-semibold ${SIDE_TEXT[side]}`}>{SIDE_LABEL[side]}</span> · <span className="font-semibold text-ink">{model.name}</span>
+        {model.kind !== "cloud" && <> <span className="text-ink-faint">({model.model}, {MODEL_KIND[model.kind].toLowerCase()})</span></>}
+      </p>)}
+    {judge && <p className="wrap-anywhere">Judge · <span className="font-semibold text-ink">{judge.name}</span> <span className="text-ink-faint">({judge.model})</span></p>}
+  </div>;
+}
+
 export default function MatchArena() {
   const { state, chooseSide, submitPrompt, resign } = useMatch();
   const { user } = useSession();
@@ -168,6 +188,10 @@ export default function MatchArena() {
   // A no-show or resignation can decide the result before the arena has assigned the sides.
   const ownSide = spectating ? null : playerSide ?? result?.participants.find(participant => participant.user_id === user?.id)?.side ?? null;
   const canEdit = !disconnected && !promptClosed;
+  const opponentReady = opponentSide !== null && state.ready.includes(opponentSide);
+  // Before the models start, a player who has submitted is waiting on the other prompt.
+  const waitingForOpponent = !spectating && phase === "writing" && state.round === "opening" && !opponentReady
+    && !state.progress.opening.pro.chars && !state.progress.opening.con.chars;
   // A daily challenge may cap the prompt below the usual 2,000 characters; the server checks every twist.
   const promptLimit = Math.min(2000, state.challenge?.max_chars ?? 2000);
 
@@ -240,7 +264,9 @@ export default function MatchArena() {
   const VerdictHeading = topic ? "h2" : "h1";
   const ReasonHeading = topic ? "h3" : "h2";
   const live = !completed && !disconnected;
-  const stage = spectating && composing ? { title: "Writing prompts", note: "Each player has two minutes to give their model a strategy. You won’t see the prompts." }
+  const readyNote = (["pro", "con"] as const).filter(side => state.ready.includes(side)).map(side => `${SIDE_LABEL[side]} has submitted.`).join(" ");
+  const stage = spectating && composing ? { title: "Writing prompts", note: readyNote || "Each player has two minutes to give their model a strategy. You won’t see the prompts." }
+    : waitingForOpponent ? { title: "Prompt submitted", note: "Waiting for your opponent’s prompt. The models start once both are in." }
     : phase === "revealed" ? { title: state.round === "rebuttal" ? "Response time" : ROUND_TITLE.opening, note: "" }
     : phase === "judging" ? { title: "The judge is deciding", note: "The judge reads all four messages. Your prompts stay private." }
     : state.round === "rebuttal" ? { title: "Response time", note: "Each model is answering the other’s opening. Both appear together when they’re done." }
@@ -322,7 +348,7 @@ export default function MatchArena() {
       </div>}
 
       {topic && <section aria-labelledby="topic-title" className="sm:text-center">
-        <p className="mb-1.5 wrap-anywhere text-sm text-ink-muted">Model · <span className="font-semibold text-ink">{state.model_display_name}</span></p>
+        <ModelLine fallback={state.model_display_name} participants={state.participants} judge={state.judge} />
         <h1 id="topic-title" className={`wrap-anywhere font-bold tracking-tight sm:mx-auto sm:text-balance ${composing ? "max-w-[700px] text-3xl sm:text-4xl" : "text-2xl sm:text-3xl"}`}>{topic.topic}</h1>
         {composing && playerSide && !spectating ? <div className="mt-4 flex items-start justify-between gap-4 border-y border-line py-3 text-left sm:mt-5 sm:items-center">
           <div className="min-w-0">
@@ -330,7 +356,9 @@ export default function MatchArena() {
             <p id="prompt-position" className="mt-1 wrap-anywhere text-base text-ink-muted">{topic[`${playerSide}_position`]}</p>
           </div>
           {canEdit && <Countdown deadline={state.deadline} action="submit" />}
-        </div> : playerSide && opponentSide && !spectating && <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold sm:justify-center">
+        </div> : null}
+        {composing && !spectating && <p role="status" className={`mt-2 text-sm font-semibold ${opponentReady ? "text-win" : "sr-only"}`}>{opponentReady ? "Your opponent has submitted their prompt." : ""}</p>}
+        {composing && playerSide && !spectating ? null : playerSide && opponentSide && !spectating && <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold sm:justify-center">
           <span className={SIDE_TEXT[playerSide]}>{completed ? "You" : "Your side"} · {SIDE_LABEL[playerSide]}</span>
           {completed && <span className={SIDE_TEXT[opponentSide]}>Opponent · {SIDE_LABEL[opponentSide]}</span>}
         </p>}

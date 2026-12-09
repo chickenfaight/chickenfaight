@@ -91,6 +91,10 @@ class ModelChoice(BaseModel):
     endpoint_id: UUID | None = None
 
 
+class JudgeChoice(BaseModel):
+    endpoint_id: UUID | None
+
+
 class InviteRequest(BaseModel):
     user_id: UUID
 
@@ -157,6 +161,19 @@ async def update_lobby(lobby_id: UUID, body: LobbySettings, request: Request, us
 async def set_seat(lobby_id: UUID, seat: Annotated[int, Path(ge=0, le=1)], body: SeatChoice,
                    request: Request, user: CurrentUserDependency) -> dict:
     return lobbies(request).set_seat(lobby_id, user.id, seat, body.user_id).public()
+
+
+@router.put("/{lobby_id}/judge", dependencies=[action_limit])
+async def set_judge(lobby_id: UUID, body: JudgeChoice, request: Request, user: CurrentUserDependency,
+                    session: SessionDependency) -> dict:
+    """The host's own saved endpoint judges the lobby's matches; null is the site's judge."""
+    service = lobbies(request)
+    service.hosted_lobby(lobby_id, user.id)
+    pick = None
+    if body.endpoint_id is not None:
+        endpoint = await EndpointService(session).get_owned(user, body.endpoint_id)
+        pick = ModelPick("endpoint", endpoint.id, endpoint.name, Chicken.of(endpoint).model_dump())
+    return service.set_judge(lobby_id, user.id, pick).public()
 
 
 @router.put("/{lobby_id}/model", dependencies=[action_limit])
@@ -245,6 +262,11 @@ async def start(lobby_id: UUID, request: Request, user: CurrentUserDependency, s
             raise LobbyNotReadyError(
                 f"{names[player]}'s device isn't ready: run bilc run, and check it still offers {pick.name}.")
 
+    if plan.judge is not None:
+        judge = await session.get(ModelEndpoint, plan.judge.id)
+        if judge is None or judge.user_id != plan.host_id:
+            raise LobbyNotReadyError("The judge endpoint was deleted. Pick another judge.")
+
     topic_id = await save_topic(session, plan.topic)
     if not service.still_planned(plan):
         raise LobbyNotReadyError("The lobby changed while starting. Try again.")
@@ -292,4 +314,5 @@ def build_engine(plan: StartPlan, match_id: UUID, topic_id: UUID | None, service
         match_id, plan.players, model_id,
         devices=devices, bilc=bilc, endpoints=endpoints, device_models=device_models, player_models=cloud,
         custom=True, topic_id=topic_id, may_watch=service.may_watch(plan.lobby_id), lobby_id=plan.lobby_id,
+        judge_endpoint=(plan.host_id, plan.judge.id) if plan.judge is not None else None,
     )

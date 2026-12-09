@@ -49,6 +49,21 @@ class PromptDeadlineExpired(Exception):
     pass
 
 
+class UnavailableJudge:
+    """A lobby host's judge endpoint that was deleted or can't be decrypted: judging fails, and the
+    match is void like any other judge failure."""
+
+    class _Client:
+        async def close(self) -> None:
+            pass
+
+    def __init__(self):
+        self.client = self._Client()
+
+    async def judge(self, *_args, **_kwargs):
+        raise ValueError("The judge endpoint is no longer available")
+
+
 class ModelFailure(Exception):
     """A cloud model turn failed after its retry; the match is void (PROTOCOL.md, "Failure outcomes")."""
 
@@ -109,6 +124,7 @@ class GameEngine:
         topic_id: UUID | None = None,
         may_watch: Callable[[UUID], bool] | None = None,
         lobby_id: UUID | None = None,
+        judge_endpoint: tuple[UUID, UUID] | None = None,
     ):
         self.players = players
         self.match_id = match_id
@@ -129,6 +145,9 @@ class GameEngine:
         self.custom = custom
         self.topic_id = topic_id
         self.lobby_id = lobby_id
+        # A custom lobby's host may judge with one of their saved endpoints: (host user ID, endpoint ID).
+        self.judge_endpoint = judge_endpoint
+        self.judge_info: dict | None = None  # { name, model } of that endpoint, for the arena
         self.may_watch: Callable[[UUID], bool] = may_watch or (lambda _user_id: False)
         self.watchers: dict[UUID, WebSocket] = {}
         self.watching: set[UUID] = set()  # watchers whose current socket sent JOIN
@@ -145,6 +164,10 @@ class GameEngine:
         self.truncated: set[str] = set()  # "side:phase" of turns trimmed to MAX_TURN_CHARS
         # Each playing model's chicken (BYOM), for the arena; None draws a robot chicken.
         self.chickens: dict[UUID, dict | None] = {}
+        # The model playing for each player, for the arena ({ kind, name, model }), and which device
+        # model played (for per-model records; endpoints are already in `self.endpoints`).
+        self.model_info: dict[UUID, dict | None] = {}
+        self.bilc_models: dict[UUID, UUID] = {}
         self.api_model_id: str | None = None
         # A daily-challenge match pairs players who picked different cloud models; each plays their
         # own (user_id -> model UUID). Otherwise both play `model_id`.
@@ -171,7 +194,7 @@ class GameEngine:
         # Keep setup broadcasts and reconnect replays in phase order.
         self.setup_lock = asyncio.Lock()
         self.model_clients: dict[UUID, ModelClient] = {}
-        self.judge_clients: OpenAIModelClient = OpenAIModelClient(model=settings.inference_judge_model)
+        self.judge_clients: OpenAIModelClient | UnavailableJudge = OpenAIModelClient(model=settings.inference_judge_model)
 
         self.prompts: dict[UUID, str] = {}
         self.prompt_received = {player: asyncio.Event() for player in players}
@@ -222,6 +245,8 @@ class GameEngine:
                     self.endpoint_configs[player] = await load_config(session, player, endpoint_id)
                 self.model_names = {player: self.model_name(player) for player in self.players}
                 await self.load_chickens(session)
+                if self.judge_endpoint is not None:
+                    await self.load_judge(session)
 
             # An accepted resignation ends the match early, so race it against play.
             play = asyncio.create_task(self.play())
@@ -375,7 +400,8 @@ class GameEngine:
         else:
             await self.broadcast_result({
                 "winner": None,
-                "reason": "The judge failed to return a verdict, so this match doesn't count.",
+                "reason": ("The host's judge model didn't return a verdict, so this match doesn't count."
+                           if self.judge_endpoint else "The judge failed to return a verdict, so this match doesn't count."),
                 "status": "voided",
                 "end_reason": "judge_failure",
             })
@@ -500,7 +526,16 @@ class GameEngine:
         self.starting_elo = {player: elo.get(player, DEFAULT_ELO) for player in self.players if player in info}
 
     async def load_chickens(self, session) -> None:
-        """Each BYOM model's chicken, for the arena. Display only: a failure draws robot chickens."""
+        """Each player's model for the arena: `{ kind, name, model }`, then its chicken (BYOM) and
+        device model row. Display only: a failure draws robot chickens, and the match plays on."""
+        for player in self.players:
+            name = self.model_names.get(player)
+            if player in self.endpoints and (config := self.endpoint_configs.get(player)) is not None:
+                self.model_info[player] = {"kind": "endpoint", "name": config.name, "model": config.model}
+            elif player in self.devices and name:
+                self.model_info[player] = {"kind": "device", "name": name, "model": name}
+            elif not self.plays_own_model(player) and name:
+                self.model_info[player] = {"kind": "cloud", "name": name, "model": name}
         try:
             for player in self.players:
                 row = None
@@ -509,9 +544,25 @@ class GameEngine:
                 elif player in self.devices and (name := self.model_names.get(player)):
                     row = await session.scalar(select(BilcDeviceModel).where(
                         BilcDeviceModel.device_id == self.devices[player], BilcDeviceModel.local_name == name))
+                    if row is not None:
+                        self.bilc_models[player] = row.id
+                        if row.display_name:  # the name its owner gave it, as on their profile
+                            self.model_info[player]["name"] = row.display_name
                 self.chickens[player] = Chicken.of(row).model_dump() if row is not None else None
         except Exception:
             logger.exception("Match %s: couldn't load the players' chickens", self.match_id)
+
+    async def load_judge(self, session) -> None:
+        """Judge with the host's saved endpoint. If it's gone, the default client stays unused and
+        judging fails into a void, as any judge failure does."""
+        owner, endpoint_id = self.judge_endpoint
+        config = await load_config(session, owner, endpoint_id)
+        if config is None:
+            self.judge_clients = UnavailableJudge()
+            return
+        default, self.judge_clients = self.judge_clients, endpoint_client(config)
+        await default.client.close()
+        self.judge_info = {"name": config.name, "model": config.model}
 
     def model_name(self, player: UUID) -> str | None:
         if player in self.endpoints:
@@ -561,11 +612,13 @@ class GameEngine:
             payload["participants"] = [
                 {"user_id": str(user_id), "user": self.player_info.get(user_id),
                  "elo": self.starting_elo.get(user_id), "side": self.sides[user_id],
-                 "chicken": self.chickens.get(user_id),
+                 "chicken": self.chickens.get(user_id), "model": self.model_info.get(user_id),
                  **self.player_looks.get(user_id, {"league": None, "title": None, "frame": None})}
                 for user_id in self.players
             ]
             payload["you"] = None if watcher else self.sides[player]
+            payload["ready"] = [self.sides[user_id] for user_id in self.players if user_id in self.prompts]
+            payload["judge"] = self.judge_info
             payload["challenge"] = {
                 "title": self.twist.title,
                 "description": self.twist.description,
@@ -605,6 +658,7 @@ class GameEngine:
                     model_names=dict(self.model_names), truncated=frozenset(self.truncated),
                     rating_ladder_slug=None if self.custom else self.ladder_slug,
                     rated_surrender=self.rated_surrender, custom=self.custom,
+                    bilc_models=dict(self.bilc_models), endpoint_ids=dict(self.endpoints),
                 )
             async def write(report):
                 # The outbox also flushes other matches' pending results through this writer.
@@ -966,6 +1020,9 @@ class GameEngine:
 
             self.prompts[player] = submission.prompt
             self.prompt_received[player].set()
+            # Never the prompt itself: only that this side is ready (PROTOCOL.md, PLAYER_READY).
+            if (side := self.sides.get(player)) is not None:
+                await self.broadcast_notification({"type": "PLAYER_READY", "payload": {"side": side}})
             # Keep reading heartbeat replies after accepting the prompt.
 
     async def heartbeat(self, socket: WebSocket, activity: ConnectionActivity) -> None:

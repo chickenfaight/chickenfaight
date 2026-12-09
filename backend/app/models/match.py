@@ -89,6 +89,11 @@ class MatchParticipant(Base):
     # The model this player used, as named when the match was played. Stored per player because each
     # brings their own in BYOM, and as text so history survives renames and removals. Null if unknown.
     model_name: Mapped[str | None] = mapped_column(String(255))
+    # Which of the player's own models played (BYOM or a custom lobby), for per-model records on
+    # profiles. Null for cloud models, older matches, and models since deleted.
+    bilc_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bilc_device_models.id", ondelete="SET NULL"), index=True)
+    endpoint_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("model_endpoints.id", ondelete="SET NULL"), index=True)
     # On this match's ladder; null when ratings were not recorded or for older matches.
     elo_before: Mapped[int | None] = mapped_column(Integer)
     elo_after: Mapped[int | None] = mapped_column(Integer)

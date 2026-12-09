@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.main import app
-from app.models import Friendship, Match, Topic
+from app.models import Friendship, Match, ModelEndpoint, Topic
 from app.services.rewards import MatchReport, record_match
 from app.models.ladder_rating import CLOUD_LADDER_SLUG
 
@@ -185,3 +185,74 @@ async def test_a_custom_result_is_saved_unranked(db_session, make_user, cloud_la
     for user in (pro, con):
         await db_session.refresh(user)
         assert (user.points, user.streak) == (0, 0)
+
+
+async def saved_endpoint(db_session, user, name="My judge"):
+    endpoint = ModelEndpoint(user_id=user.id, name=name, base_url="https://api.example.com/v1", model="judge-model")
+    db_session.add(endpoint)
+    await db_session.commit()
+    return endpoint
+
+
+async def test_the_host_picks_their_own_endpoint_to_judge(
+        client, log_in, make_user, make_model, db_session, online, monkeypatch):
+    host, guest, lobby = await lobby_with_guest(client, log_in, make_user, db_session, online)
+    url = f"{LOBBIES}/{lobby['id']}"
+    mine, theirs = await saved_endpoint(db_session, host), await saved_endpoint(db_session, guest, "Guest judge")
+    # Only the host chooses, and only one of their own endpoints.
+    assert (await client.put(f"{url}/judge", json={"endpoint_id": str(theirs.id)})).status_code == 403
+    log_in(host)
+    assert (await client.put(f"{url}/judge", json={"endpoint_id": str(theirs.id)})).status_code == 404
+    chosen = await client.put(f"{url}/judge", json={"endpoint_id": str(mine.id)})
+    assert chosen.status_code == 200
+    assert {key: chosen.json()["judge"][key] for key in ("kind", "id", "name")} == {
+        "kind": "endpoint", "id": str(mine.id), "name": "My judge"}
+
+    model = await make_model()
+    await client.put(f"{url}/seats/0", json={"user_id": str(host.id)})
+    await client.put(f"{url}/seats/1", json={"user_id": str(guest.id)})
+    await client.put(f"{url}/model", json={"model_id": str(model.id)})
+    log_in(guest)
+    await client.put(f"{url}/model", json={"model_id": str(model.id)})
+    started = []
+    monkeypatch.setattr(app.state.matchmaker, "start", started.append)
+    log_in(host)
+    assert (await client.post(f"{url}/start")).status_code == 202
+    [engine] = started
+    assert engine.judge_endpoint == (host.id, mine.id)
+    app.state.lobbies.match_ended(engine.lobby_id, engine.match_id)
+
+    # Back to the site's judge with null.
+    assert (await client.put(f"{url}/judge", json={"endpoint_id": None})).json()["judge"] is None
+
+
+async def test_a_new_host_doesnt_inherit_the_old_hosts_judge(client, log_in, make_user, db_session, online):
+    host, guest, lobby = await lobby_with_guest(client, log_in, make_user, db_session, online)
+    url = f"{LOBBIES}/{lobby['id']}"
+    log_in(host)
+    endpoint = await saved_endpoint(db_session, host)
+    assert (await client.put(f"{url}/judge", json={"endpoint_id": str(endpoint.id)})).status_code == 200
+    assert (await client.delete(f"{url}/members/{host.id}")).status_code == 204
+    log_in(guest)
+    current = (await client.get(f"{LOBBIES}/current")).json()["lobby"]
+    assert current["host_id"] == str(guest.id) and current["judge"] is None
+
+
+async def test_a_deleted_judge_endpoint_stops_the_start(
+        client, log_in, make_user, make_model, db_session, online):
+    host, guest, lobby = await lobby_with_guest(client, log_in, make_user, db_session, online)
+    url = f"{LOBBIES}/{lobby['id']}"
+    model = await make_model()
+    log_in(host)
+    endpoint = await saved_endpoint(db_session, host)
+    await client.put(f"{url}/judge", json={"endpoint_id": str(endpoint.id)})
+    await client.put(f"{url}/seats/0", json={"user_id": str(host.id)})
+    await client.put(f"{url}/seats/1", json={"user_id": str(guest.id)})
+    await client.put(f"{url}/model", json={"model_id": str(model.id)})
+    log_in(guest)
+    await client.put(f"{url}/model", json={"model_id": str(model.id)})
+    await db_session.delete(endpoint)
+    await db_session.commit()
+    log_in(host)
+    response = await client.post(f"{url}/start")
+    assert (response.status_code, response.json()["code"]) == (409, "LOBBY_NOT_READY")

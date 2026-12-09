@@ -141,6 +141,7 @@ function LobbyRoom({ lobby }: { lobby: Lobby }) {
             <Button variant="primary" size="lg" aria-disabled={!ready || playing} onClick={() => { if (ready && !playing) void act("/start", "POST", undefined, "Couldn’t start the debate."); }}>Start debate</Button>
           </div>}
         </section>
+        <JudgePanel lobby={lobby} isHost={isHost && !playing} act={act} />
       </div>
       <div className="grid min-w-0 gap-stack">
         <Members lobby={lobby} isHost={isHost} onKick={setKicking} />
@@ -261,6 +262,43 @@ function ModelName({ model, mine }: { model: LobbyModel; mine: boolean }) {
     <span className="min-w-0 truncate">{model.name}</span>
     <span className="font-normal text-ink-faint">{model.kind === "cloud" ? "Provided model" : model.kind === "device" ? `${owner} device` : `${owner} endpoint`}</span>
   </p>;
+}
+
+// The host may let one of their saved endpoints judge instead of the site's judge (PROTOCOL.md, "Lobbies").
+function JudgePanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act: Act }) {
+  const [endpoints, setEndpoints] = useState<ModelEndpoint[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!isHost) return;
+    const controller = new AbortController();
+    api("/v1/endpoints", controller.signal).then(data => setEndpoints(parseEndpoints(data)))
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [isHost]);
+
+  const judge = lobby.judge;
+  return <section aria-labelledby="judge-title" className="panel min-w-0 p-panel">
+    <h2 id="judge-title" className="text-base font-bold">Judge</h2>
+    <p className="mt-1 text-sm text-ink-muted">{isHost
+      ? "The site’s judge decides by default. You can pick one of your saved endpoints instead. If it doesn’t return a verdict, the debate doesn’t count."
+      : "The host picks who judges the debate."}</p>
+    {!isHost ? <div className="mt-3">{judge ? <ModelName model={judge} mine={false} /> : <p className="text-sm font-semibold">Site judge</p>}</div>
+      : failed ? <p className="mt-3 text-sm text-danger">Couldn’t load your endpoints.</p>
+      : !endpoints ? <p className="mt-3 text-sm text-ink-faint">Loading your endpoints…</p>
+      : <>
+        <label htmlFor="lobby-judge" className="sr-only">Judge</label>
+        <select id="lobby-judge" value={judge?.id ?? ""} autoComplete="off"
+          onChange={event => void act("/judge", "PUT", { endpoint_id: event.target.value || null }, "Couldn’t change the judge.")}
+          className="mt-3 h-10 w-full rounded-control border border-line-strong bg-inset px-2.5 text-sm text-ink focus-ring">
+          <option value="">Site judge</option>
+          {endpoints.length > 0 && <optgroup label="Your endpoints">
+            {endpoints.map(endpoint => <option key={endpoint.id} value={endpoint.id}>{endpoint.name} ({endpoint.model})</option>)}
+          </optgroup>}
+        </select>
+        {endpoints.length === 0 && <p className="mt-2 text-sm text-ink-muted">Save an endpoint on the <Link href="/endpoints" className={linkClass}>Endpoints</Link> page to use it as a judge.</p>}
+      </>}
+  </section>;
 }
 
 type Option = DropdownOption & { group: "Provided models" | "Your devices" | "Your endpoints"; body: Record<string, string> };

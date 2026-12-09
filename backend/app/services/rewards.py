@@ -9,7 +9,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
-    ChallengeCompletion, Ladder, Match, MatchCategoryScore, MatchParticipant, Model, Rating, Topic, Turn, User, UserCosmetic,
+    BilcDeviceModel, ChallengeCompletion, Ladder, Match, MatchCategoryScore, MatchParticipant, Model, ModelEndpoint, Rating,
+    Topic, Turn, User, UserCosmetic,
 )
 from app.models.ladder_rating import DEFAULT_ELO
 from app.models.match import Phase, ScoreCategory
@@ -39,6 +40,9 @@ class MatchReport:
     rating_ladder_slug: str | None = None
     rated_surrender: bool = False  # explicit surrender, including when restored from the result journal
     custom: bool = False  # from a custom lobby: saved to history, but no Elo, league, points, or streak
+    # Which of each player's own models played: user_id -> device model ID, or -> endpoint ID.
+    bilc_models: dict[UUID, UUID] = field(default_factory=dict)
+    endpoint_ids: dict[UUID, UUID] = field(default_factory=dict)
 
     @property
     def scorecard(self) -> Scorecard | None:
@@ -200,10 +204,17 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
         # A player who deleted their account mid-match is saved as the deleted player they now are,
         # so the opponent keeps their result.
         existing = set(users)
+        # A model deleted during the match is recorded as unknown rather than failing the result.
+        bilc_models = set(await session.scalars(select(BilcDeviceModel.id).where(
+            BilcDeviceModel.id.in_(report.bilc_models.values())))) if report.bilc_models else set()
+        endpoints = set(await session.scalars(select(ModelEndpoint.id).where(
+            ModelEndpoint.id.in_(report.endpoint_ids.values())))) if report.endpoint_ids else set()
         for user_id, side in report.sides.items():
             session.add(MatchParticipant(
                 match_id=report.match_id, side=side, user_id=user_id if user_id in existing else None,
                 model_name=report.model_names.get(user_id),
+                bilc_model_id=model_id if (model_id := report.bilc_models.get(user_id)) in bilc_models else None,
+                endpoint_id=endpoint_id if (endpoint_id := report.endpoint_ids.get(user_id)) in endpoints else None,
             ))
         for index, turn in enumerate(_result_turns(result)):
             content = _storable(turn["content"])

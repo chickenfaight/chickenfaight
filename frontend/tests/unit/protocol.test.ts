@@ -73,7 +73,7 @@ test("arena participants are optional and carry players and Elo when sent", () =
   assert.equal(parsed.type, "MATCH_STATE");
   if (parsed.type !== "MATCH_STATE") return;
   // League, title, and frame arrived with US9; a server without them reads as none.
-  const none = { league: null, title: null, frame: null };
+  const none = { league: null, title: null, frame: null, model: null };
   // A BYOM model's chicken; none (a cloud model, drawn as a robot) is null.
   assert.deepEqual(parsed.payload.participants, [{ user_id: "u1", side: "pro", user, elo: 1016, ...none, chicken: { color: "mint", shape: "tall", hat: "crown" } },
     { user_id: "u2", side: "con", user: null, elo: null, ...none, chicken: null }]);
@@ -133,4 +133,24 @@ test("profile accepts fractional averages and hides them on a blocked profile", 
   for (const invalid of [{ match_count: 0 }, { total: 21 }, { categories: { ...score_averages.categories, clarity_and_structure: NaN } }]) {
     assert.throws(() => parseUserProfile({ ...profile, score_averages: { ...score_averages, ...invalid } }));
   }
+});
+
+test("match state carries each side's model, the ready sides, and a host's judge", () => {
+  const parsed = parseMatchMessage(JSON.stringify({ ...state, payload: { ...state.payload, ready: ["con", "sideways"],
+    judge: { name: "My judge", model: "gpt-x" }, participants: [
+      { user_id: "u1", side: "pro", user: null, elo: null, model: { kind: "endpoint", name: "Groq", model: "llama-3.1-8b" } },
+      { user_id: "u2", side: "con", user: null, elo: null, model: { kind: "spaceship", name: "?", model: "?" } },
+    ] } }));
+  assert.equal(parsed.type, "MATCH_STATE");
+  if (parsed.type !== "MATCH_STATE") return;
+  assert.deepEqual(parsed.payload.ready, ["con"]);
+  assert.deepEqual(parsed.payload.judge, { name: "My judge", model: "gpt-x" });
+  assert.deepEqual(parsed.payload.participants.map(participant => participant.model), [{ kind: "endpoint", name: "Groq", model: "llama-3.1-8b" }, null]);
+  const older = parseMatchMessage(JSON.stringify(state));
+  assert.ok(older.type === "MATCH_STATE" && older.payload.ready.length === 0 && older.payload.judge === null);
+});
+
+test("a ready notice names a side and nothing else", () => {
+  assert.deepEqual(parseMatchMessage(JSON.stringify({ type: "PLAYER_READY", payload: { side: "pro" } })), { type: "PLAYER_READY", payload: { side: "pro" } });
+  assert.throws(() => parseMatchMessage(JSON.stringify({ type: "PLAYER_READY", payload: { side: "both" } })));
 });

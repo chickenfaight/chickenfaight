@@ -230,3 +230,42 @@ async def test_a_new_chicken_keeps_the_endpoint_test_result(client, log_in, make
     await db_session.commit()
     assert (await client.patch(f"/v1/endpoints/{saved['id']}", json={"chicken": COWBOY})).json()["last_test_ok"] is True
     assert (await client.patch(f"/v1/endpoints/{saved['id']}", json={"chicken": None})).status_code == 422
+
+
+async def test_profiles_show_each_models_record(client, log_in, make_user, db_session):
+    """Wins and losses per model, from decided matches only; a model deleted before the result is
+    saved is recorded as unknown instead of failing the save."""
+    from datetime import UTC, datetime
+    from app.models import ModelEndpoint
+    from app.services.rewards import MatchReport, record_match
+
+    owner, rival = await make_user("owner_hen"), await make_user("rival_hen")
+    device_id = await paired(client, log_in, owner)
+    await say_hello(db_session, owner, device_id, hello())
+    device_model = await db_session.scalar(select(BilcDeviceModel).where(BilcDeviceModel.device_id == device_id))
+    endpoint = ModelEndpoint(user_id=owner.id, name="Cloud hen", base_url="https://api.example.com/v1", model="m")
+    gone = ModelEndpoint(user_id=rival.id, name="Gone", base_url="https://api.example.com/v1", model="m")
+    db_session.add_all([endpoint, gone])
+    await db_session.commit()
+    gone_id = gone.id
+    await db_session.delete(gone)
+    await db_session.commit()
+
+    def result(owner_model: dict, status: str, winner: str | None) -> MatchReport:
+        return MatchReport(uuid4(), None, None, None, {owner.id: "pro", rival.id: "con"},
+                           {"status": status, "winner": winner, "end_reason": "judged" if winner else "model_failure",
+                            "reason": "Because."},
+                           datetime.now(UTC), custom=True,
+                           **{"endpoint_ids": {rival.id: gone_id}, **owner_model})
+    for report in (
+        result({"bilc_models": {owner.id: device_model.id}}, "completed", "pro"),
+        result({"bilc_models": {owner.id: device_model.id}}, "forfeited", "con"),
+        result({"bilc_models": {owner.id: device_model.id}}, "voided", None),
+        result({"endpoint_ids": {owner.id: endpoint.id, rival.id: gone_id}}, "completed", "pro"),
+    ):
+        await record_match(db_session, report)
+
+    log_in(rival)
+    models = (await client.get(f"/v1/users/by-tag/{owner.tag}")).json()["models"]
+    records = {m["kind"]: (m["wins"], m["losses"]) for m in models}
+    assert records == {"device": (1, 1), "endpoint": (1, 0)}

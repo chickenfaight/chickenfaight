@@ -105,6 +105,9 @@ class ProfileModel(BaseModel):
     model: str
     chicken: Chicken
     device_name: str | None = None  # the device it runs on, for kind "device"
+    # Its record in completed and forfeited matches since matches began recording it; voids count as neither.
+    wins: int = 0
+    losses: int = 0
 
 
 UserProfile.model_rebuild()
