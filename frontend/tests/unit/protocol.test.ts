@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node executes the TypeScript source directly; Next disallows .ts imports.
-import { parseArenaStats, parseMatchDetail, parseMatchMessage, parseQueueStatus, parseUserProfile } from "../../app/lib/protocol.ts";
+import { parseArenaStats, parseMatchDetail, parseMatchMessage, parseNotificationPage, parseOwnAsyncChallenge, parseQueueStatus, parseUnreadCount, parseUserProfile } from "../../app/lib/protocol.ts";
 
 const state = { type: "MATCH_STATE", payload: { model_display_name: "Test", topic: { category: "T", topic: "Topic", pro_position: "P", con_position: "C" }, you: "pro", deadline: "2026-11-15T12:00:00Z", challenge: null } };
 const selection = { type: "SIDE_SELECTION_OPEN", payload: {
@@ -47,7 +47,7 @@ test("queue status needs a match id only when matched", () => {
 test("queue metadata validates the mode, original join time, and elapsed seconds", () => {
   const queue = {
     mode: "daily", model_id: "11111111-1111-4111-8111-111111111111", model_display_name: "Test model",
-    joined_at: "2026-11-18T00:00:00Z", elapsed_seconds: 45,
+    joined_at: "2026-11-18T00:00:00Z", elapsed_seconds: 45, async_available_at: null,
   };
   assert.deepEqual(parseQueueStatus({ status: "queued", queue }), { status: "queued", queue });
   const quick = { ...queue, mode: "quick", model_id: null, model_display_name: null };
@@ -56,6 +56,47 @@ test("queue metadata validates the mode, original join time, and elapsed seconds
     assert.throws(() => parseQueueStatus({ status: "queued", queue: { ...queue, ...invalid } }));
   }
   assert.throws(() => parseQueueStatus({ status: "queued", queue: null }));
+});
+test("queue status carries when a challenge can be posted, null when absent or invalid", () => {
+  const queue = { mode: "model", model_id: null, model_display_name: "Test model", joined_at: "2026-11-18T00:00:00Z", elapsed_seconds: 5 };
+  const parsed = (extra: object) => parseQueueStatus({ status: "queued", queue: { ...queue, ...extra } });
+  assert.deepEqual(parsed({ async_available_at: "2026-11-18T00:02:00Z" }), { status: "queued", queue: { ...queue, async_available_at: "2026-11-18T00:02:00Z" } });
+  for (const extra of [{}, { async_available_at: "soon" }, { async_available_at: 120 }]) {
+    const status = parsed(extra);
+    assert.equal(status.status === "queued" && status.queue?.async_available_at, null);
+  }
+});
+test("async match messages: the role in MATCH_STATE and ASYNC_SUBMITTED", () => {
+  const topic = { category: "Food", topic: "Farms?", pro_position: "Yes.", con_position: "No." };
+  const state = (extra: object) => parseMatchMessage(JSON.stringify({ type: "MATCH_STATE", payload: {
+    model_display_name: "Test model", topic, you: "pro", deadline: "2026-11-18T00:02:00Z", challenge: null, participants: [], ...extra } }));
+  for (const [sent, expected] of [["host", "host"], ["guest", "guest"], [null, null], ["boss", null]] as const) {
+    const message = state({ async: sent });
+    assert.equal(message.type === "MATCH_STATE" && message.payload.async, expected);
+  }
+  const submitted = parseMatchMessage(JSON.stringify({ type: "ASYNC_SUBMITTED", payload: { challenge_id: "c1", expires_at: "2026-11-18T12:00:00Z" } }));
+  assert.deepEqual(submitted, { type: "ASYNC_SUBMITTED", payload: { challenge_id: "c1", expires_at: "2026-11-18T12:00:00Z" } });
+  assert.throws(() => parseMatchMessage(JSON.stringify({ type: "ASYNC_SUBMITTED", payload: { challenge_id: "c1", expires_at: "never" } })));
+});
+test("own async challenge: null, a valid challenge, or an error", () => {
+  assert.equal(parseOwnAsyncChallenge({ challenge: null }), null);
+  const challenge = { id: "c1", topic: { category: "Food", topic: "Farms?", pro_position: "Yes.", con_position: "No." }, side: "con",
+    model_display_name: "Test model", status: "waiting", created_at: "2026-11-18T00:00:00Z", expires_at: "2026-11-18T12:00:00Z" };
+  assert.deepEqual(parseOwnAsyncChallenge({ challenge }), challenge);
+  assert.deepEqual(parseOwnAsyncChallenge({ challenge: { ...challenge, topic: null } })?.topic, null);
+  for (const invalid of [{ side: "both" }, { status: "done" }, { expires_at: "later" }, { topic: { topic: "No positions" } }]) {
+    assert.throws(() => parseOwnAsyncChallenge({ challenge: { ...challenge, ...invalid } }));
+  }
+  assert.throws(() => parseOwnAsyncChallenge({}));
+});
+test("notifications and the unread count validate every field", () => {
+  const item = { id: "n1", kind: "async_result", match_id: "m1", outcome: "win", topic: "Farms?", read: false, created_at: "2026-11-18T00:00:00Z" };
+  assert.deepEqual(parseNotificationPage({ items: [item], next_offset: null }), { items: [item], next_offset: null });
+  for (const invalid of [{ kind: "spam" }, { outcome: "draw" }, { read: "no" }, { created_at: "today" }]) {
+    assert.throws(() => parseNotificationPage({ items: [{ ...item, ...invalid }], next_offset: null }));
+  }
+  assert.equal(parseUnreadCount({ count: 3 }), 3);
+  assert.throws(() => parseUnreadCount({ count: -1 }));
 });
 test("stats reject impossible totals and rates", () => {
   const empty = { points: 0, debates_played: 0, wins: 0, win_rate: null, recent_form: [] };

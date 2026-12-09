@@ -272,3 +272,21 @@ class CosmeticNotOwnedError(EndpointError):
     code = "COSMETIC_NOT_OWNED"
     status_code = 422
     detail = "You haven't unlocked that yet."
+
+
+class AsyncNotAvailableError(TagError):
+    code = "ASYNC_NOT_AVAILABLE"
+    status_code = 409
+    detail = "You can post a challenge after waiting two minutes in the Cloud or Quick Queue."
+
+
+class AsyncAlreadyPendingError(TagError):
+    code = "ASYNC_ALREADY_PENDING"
+    status_code = 409
+    detail = "You already have a challenge waiting for an opponent."
+
+
+class AsyncInPlayError(TagError):
+    code = "ASYNC_IN_PLAY"
+    status_code = 409
+    detail = "Someone is answering your challenge right now. Its result will arrive as a notification."

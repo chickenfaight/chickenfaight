@@ -10,7 +10,7 @@ import { AppDownloadLink } from "./app-download";
 import Button, { buttonClass } from "./button";
 import ModelPicker from "./model-picker";
 import { queueName, showQueueIndicator, useQueue } from "./providers/queue-provider";
-import { QueueElapsed, QueueSearchRing } from "./queue-status-indicator";
+import { QueueElapsed, QueueSearchRing, useAsyncOffer } from "./queue-status-indicator";
 
 // `daily` joins today's daily-challenge queue for the chosen model instead of a regular match.
 // A device's choices on Play: each model it offers, or the device itself before it reports any.
@@ -24,7 +24,8 @@ function deviceSources(device: BilcDevice): string[] {
 
 export default function MatchmakingCard({ daily = false, onChallengeDone }: { daily?: boolean; onChallengeDone?: () => void }) {
   const queueState = useQueue();
-  const { phase, queue, error, join, cancel, retry } = queueState;
+  const { phase, queue, error, join, cancel, retry, posting, postChallenge } = queueState;
+  const asyncOffer = useAsyncOffer(queue) && phase === "queued";
   const [arenas, setArenas] = useState<Arena[]>([]);
   const [catalogPhase, setCatalogPhase] = useState<"loading" | "ready" | "error" | "signed-out">("loading");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -202,6 +203,11 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the debate starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue finds an available cloud arena for you." : "Your opponent may pick a different model."}</span>
       {queue && phase !== "matched" && <QueueElapsed since={queue.elapsedSince} className="stat text-2xl text-accent-ink" />}
     </div>
+    {asyncOffer && <div className="mb-3 rounded-control border border-accent/35 bg-accent-wash px-3 py-3 sm:px-4">
+      <p className="text-sm font-semibold">No opponent yet?</p>
+      <p id="async-offer" className="mt-1 text-sm leading-relaxed text-ink-muted">Post a challenge: choose your side and write your prompt now. The debate plays when another player answers it, and the result arrives in your notifications. Unanswered challenges expire after 12 hours.</p>
+      <Button size="md" className="mt-3" aria-describedby="async-offer" aria-disabled={posting} onClick={() => { if (!posting) postChallenge(); }}>{posting ? "Posting…" : "Post a challenge"}</Button>
+    </div>}
     {phase === "matched" ? <p role="status" className="py-3 text-sm font-semibold text-accent-ink">Opponent found. Entering the arena…</p>
       : signedOut && !queue ? <Link href="/login" className={buttonClass("primary", "lg", "w-full")}>Sign in to queue</Link>
       : phase === "error" ? <div className="flex flex-wrap gap-2"><Button variant="primary" size="lg" className="flex-1" onClick={retry}>Retry queue status</Button>{queue && <Button size="lg" onClick={cancel}>Cancel queue</Button>}</div>

@@ -22,6 +22,7 @@ from app.api.challenge import router as challenge_router
 from app.api.bilc import router as bilc_router
 from app.api.admin import router as admin_router
 from app.api.endpoints import router as endpoints_router
+from app.api.notifications import router as notifications_router
 from app.config import settings
 from app.services.auth_session import SESSION_LIFETIME
 from app.db.migrate import migrate
@@ -121,6 +122,7 @@ app.include_router(challenge_router, prefix="/v1")
 app.include_router(bilc_router, prefix="/v1")
 app.include_router(admin_router, prefix="/v1")
 app.include_router(endpoints_router, prefix="/v1")
+app.include_router(notifications_router, prefix="/v1")
 
 
 @app.get("/health")

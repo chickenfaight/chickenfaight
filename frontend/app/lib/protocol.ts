@@ -81,6 +81,8 @@ export type QueueInfo = {
   model_display_name: string | null;
   joined_at: string;
   elapsed_seconds: number;
+  // When the player may post an asynchronous challenge instead; null where they can't (older servers omit it).
+  async_available_at: string | null;
 };
 
 export type QueueStatus =
@@ -105,6 +107,7 @@ export function parseQueueStatus(data: unknown): QueueStatus {
         return { status: "queued", queue: {
           mode: queue.mode, model_id: queue.model_id, model_display_name: queue.model_display_name,
           joined_at: queue.joined_at, elapsed_seconds: queue.elapsed_seconds,
+          async_available_at: typeof queue.async_available_at === "string" && Number.isFinite(Date.parse(queue.async_available_at)) ? queue.async_available_at : null,
         } };
       }
     }
@@ -340,7 +343,9 @@ export type ArenaResult = {
   turns: ArenaTurn[];
   participants: ArenaRatingChange[];
 };
-export type MatchState = { model_display_name: string; topic: ArenaTopic; you: Side; deadline: string | null; challenge: MatchChallenge | null; participants: ArenaPlayer[] };
+// `async`: "host" while posting an asynchronous challenge, "guest" when answering one (PROTOCOL.md, "Asynchronous challenges").
+export type AsyncRole = "host" | "guest";
+export type MatchState = { model_display_name: string; topic: ArenaTopic; you: Side; deadline: string | null; challenge: MatchChallenge | null; participants: ArenaPlayer[]; async: AsyncRole | null };
 export type SideSelectionState = { match_id: string; model_display_name: string; topic: ArenaTopic; deadline: string };
 export type MatchMessage =
   | { type: "SIDE_SELECTION_OPEN"; payload: SideSelectionState }
@@ -349,6 +354,7 @@ export type MatchMessage =
   | { type: "ROUND_REVEAL"; payload: { phase: Round; turns: Record<Side, string>; deadline: string } }
   | { type: "JUDGING"; payload: Record<string, unknown> }
   | { type: "MATCH_RESULT"; payload: ArenaResult }
+  | { type: "ASYNC_SUBMITTED"; payload: { challenge_id: string; expires_at: string } }
   | { type: "HEARTBEAT"; payload: Record<string, unknown> }
   | { type: "ERROR"; payload: { code: string; message: string } };
 
@@ -413,7 +419,8 @@ export function parseMatchMessage(raw: string): MatchMessage {
     case "MATCH_INTRO": case "MATCH_STATE":
       if (typeof p.model_display_name === "string" && p.model_display_name.trim() && arenaTopic(p.topic) && side(p.you)
         && (p.deadline === null || (data.type === "MATCH_STATE" && deadline(p.deadline)))) {
-        return { type: data.type, payload: { model_display_name: p.model_display_name, topic: p.topic, you: p.you, deadline: p.deadline, challenge: parseChallenge(p.challenge), participants: parseArenaPlayers(p.participants) } };
+        return { type: data.type, payload: { model_display_name: p.model_display_name, topic: p.topic, you: p.you, deadline: p.deadline, challenge: parseChallenge(p.challenge), participants: parseArenaPlayers(p.participants),
+          async: p.async === "host" || p.async === "guest" ? p.async : null } };
       }
       break;
     case "TURN_PROGRESS":
@@ -443,10 +450,59 @@ export function parseMatchMessage(raw: string): MatchMessage {
         } };
       }
       break;
+    case "ASYNC_SUBMITTED":
+      if (typeof p.challenge_id === "string" && deadline(p.expires_at)) return { type: data.type, payload: { challenge_id: p.challenge_id, expires_at: p.expires_at } };
+      break;
     case "ERROR":
       if (typeof p.code === "string" && typeof p.message === "string") return { type: data.type, payload: { code: p.code, message: p.message } };
   }
   throw new Error("Invalid match message");
+}
+
+// Asynchronous challenges and notifications (PROTOCOL.md, "Asynchronous challenges").
+export type AsyncChallenge = {
+  id: string; topic: (ArenaTopic & { category: string }) | null; side: Side; model_display_name: string | null;
+  status: "waiting" | "in_play"; created_at: string; expires_at: string;
+};
+
+export function parseOwnAsyncChallenge(data: unknown): AsyncChallenge | null {
+  if (!isObject(data) || !("challenge" in data)) throw new Error("Invalid challenge");
+  const c = data.challenge;
+  if (c === null) return null;
+  if (!isObject(c) || typeof c.id !== "string" || !side(c.side) || !optionalString(c.model_display_name)
+    || (c.status !== "waiting" && c.status !== "in_play") || !deadline(c.created_at) || !deadline(c.expires_at)
+    || !(c.topic === null || (arenaTopic(c.topic) && typeof (c.topic as Record<string, unknown>).category === "string"))) {
+    throw new Error("Invalid challenge");
+  }
+  return { id: c.id, topic: c.topic as AsyncChallenge["topic"], side: c.side, model_display_name: c.model_display_name,
+    status: c.status, created_at: c.created_at, expires_at: c.expires_at };
+}
+
+export type NotificationKind = "async_result" | "async_expired" | "async_interrupted";
+export type AppNotification = {
+  id: string; kind: NotificationKind; match_id: string | null; outcome: "win" | "loss" | "void" | null;
+  topic: string | null; read: boolean; created_at: string;
+};
+export type NotificationPage = { items: AppNotification[]; next_offset: number | null };
+
+export function parseNotificationPage(data: unknown): NotificationPage {
+  if (!isObject(data) || !Array.isArray(data.items) || !(data.next_offset === null || (typeof data.next_offset === "number" && Number.isSafeInteger(data.next_offset)))) {
+    throw new Error("Invalid notifications");
+  }
+  return { next_offset: data.next_offset, items: data.items.map((item: unknown) => {
+    if (!isObject(item) || typeof item.id !== "string" || !["async_result", "async_expired", "async_interrupted"].includes(String(item.kind))
+      || !optionalString(item.match_id) || !(item.outcome === null || item.outcome === "win" || item.outcome === "loss" || item.outcome === "void")
+      || !optionalString(item.topic) || typeof item.read !== "boolean" || !deadline(item.created_at)) {
+      throw new Error("Invalid notification");
+    }
+    return { id: item.id, kind: item.kind as NotificationKind, match_id: item.match_id, outcome: item.outcome,
+      topic: item.topic, read: item.read, created_at: item.created_at };
+  }) };
+}
+
+export function parseUnreadCount(data: unknown): number {
+  if (!isObject(data) || typeof data.count !== "number" || !Number.isSafeInteger(data.count) || data.count < 0) throw new Error("Invalid count");
+  return data.count;
 }
 
 // BILC pairing and devices (PROTOCOL.md, "REST — web client").

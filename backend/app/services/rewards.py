@@ -14,6 +14,7 @@ from app.models import (
 from app.models.ladder_rating import DEFAULT_ELO
 from app.models.match import Phase, ScoreCategory
 from app.schemas import Scorecard
+from app.services.async_challenges import finish_challenge
 from app.services.challenge import CHALLENGE_POINTS
 from app.services.leagues import CATALOGUE, PLACEMENT_MATCHES, Tier, next_league, rank, unlocks_through
 from app.services.rating import RatingService
@@ -211,6 +212,10 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
                     match_id=report.match_id, index=index, side=turn["side"], phase=Phase(turn["phase"]),
                     content=content, truncated=f"{turn['side']}:{turn['phase']}" in report.truncated,
                 ))
+        await session.flush()
+        # An answered asynchronous challenge ends with its match: its prompt goes, and its author hears.
+        topic = await session.get(Topic, topic_id) if topic_id else None
+        await finish_challenge(session, report.match_id, result, report.sides, topic.topic if topic else None)
         await session.flush()
 
         for user_id in _finishers(report):

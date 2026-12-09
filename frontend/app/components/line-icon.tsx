@@ -1,7 +1,8 @@
-export type IconName = "arrow" | "trophy" | "bolt" | "chip" | "chevron" | "cross" | "play" | "user" | "gear" | "chat" | "shield" | "search" | "history" | "help" | "key";
+export type IconName = "arrow" | "trophy" | "bolt" | "chip" | "chevron" | "cross" | "play" | "user" | "gear" | "chat" | "shield" | "search" | "history" | "help" | "key" | "bell";
 
 export default function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
   const paths: Record<IconName, React.ReactNode> = {
+    bell: <><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9" /><path d="M10.3 20a2 2 0 0 0 3.4 0" /></>,
     history: <><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7" /><path d="M12 7v5l3 2" /></>,
     help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9a2.5 2.5 0 0 1 5 .5c0 1.5-2.5 1.5-2.5 3.5m0 3h.01" /></>,
     search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></>,
