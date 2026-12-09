@@ -9,6 +9,7 @@ async function befriend(first: BrowserContext, second: BrowserContext, secondId:
 }
 
 test("friends join a custom lobby, chat, debate unranked and a spectator watches", async ({ browser, page, context }) => {
+  test.setTimeout(60000); // three browsers and a whole match
   const host = await account(context);
   const guestContext = await browser.newContext();
   const watcherContext = await browser.newContext();

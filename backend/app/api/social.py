@@ -10,7 +10,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
 from app.auth.dependencies import WebSocketUserIdDependency
-from app.db.session import SessionFactory
+from app.db import session as db
 from app.models.friend import Friendship
 from app.services.lobbies import LobbyService
 from app.services.social import SOCIAL_PROTOCOL_VERSION, SocialHub, SocialSocket, close_quietly
@@ -23,7 +23,8 @@ HEARTBEAT_TIMEOUT = 45
 
 
 async def friend_ids(user_id) -> list:
-    async with SessionFactory() as session:
+    # Looked up per call, so a swapped factory (the browser-test server's) applies here too.
+    async with db.SessionFactory() as session:
         return list(await session.scalars(select(Friendship.friend_id).where(Friendship.user_id == user_id)))
 
 
