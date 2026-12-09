@@ -288,3 +288,21 @@ func TestReplaceOnWindowsMovesTheOldBinaryAside(t *testing.T) {
 		t.Fatalf("current after failure = %q", got)
 	}
 }
+
+func TestBelowMinimum(t *testing.T) {
+	for _, tc := range []struct {
+		release, minimum string
+		want             bool
+	}{
+		{"0.5.0", "0.6.0", true},
+		{"0.9.0", "0.10.0", true},
+		{"0.6.0", "0.6.0", false},
+		{"0.7.0", "0.6.0", false},
+		{"0.5.0", "", false},        // no answer: ignored
+		{"0.5.0", "garbage", false}, // unreadable: ignored
+	} {
+		if got := BelowMinimum(Manifest{Version: tc.release}, tc.minimum); got != tc.want {
+			t.Errorf("BelowMinimum(%s, %q) = %v", tc.release, tc.minimum, got)
+		}
+	}
+}

@@ -334,6 +334,8 @@ The BILC release workflow tests and publishes OS/architecture archives and
 `checksums.txt` through GitHub Releases. Confirm the installer and backend
 `/v1/bilc/releases/latest` resolve the intended compatible release. Coordinate the
 minimum supported version with distribution so existing players can upgrade.
+Raise `BILC_MIN_SUPPORTED_VERSION` only after the release it names is published:
+`bilc update` refuses any release below it, as a stale or tampered "latest".
 Every release is signed, and the workflow fails without the key. Once, before the
 first signed release, make the key from `bilc/` and store it as the
 `BILC_SIGNING_KEY` repository secret:

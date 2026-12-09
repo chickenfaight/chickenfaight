@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,8 +17,30 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chickenfaight/chickenfaight/bilc/internal/config"
 	"github.com/chickenfaight/chickenfaight/bilc/internal/update"
 )
+
+// useServer points h's config at a fake game server answering releases/latest with minimum, or at
+// a closed port when minimum is empty, so no test asks a real server on localhost.
+func useServer(t *testing.T, h *harness, minimum string) {
+	t.Helper()
+	url := "http://127.0.0.1:1"
+	if minimum != "" {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"version":"0.7.0","min_supported_version":%q,"protocol_version":1,"assets":[]}`, minimum)
+		}))
+		t.Cleanup(srv.Close)
+		url = srv.URL
+	}
+	_, path, err := h.cli.loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(path, config.Config{ServerURL: url}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func setVersion(t *testing.T, v string) {
 	old := version
@@ -65,6 +88,7 @@ func TestUpdateInstallsTheLatestRelease(t *testing.T) {
 	}
 	setVersion(t, "0.4.0")
 	h := newHarness(t)
+	useServer(t, h, "0.1.0")
 	h.cli.releaseKeys = []ed25519.PublicKey{serveRelease(t, "0.5.0")}
 	h.cli.executable = filepath.Join(t.TempDir(), "bilc")
 	os.WriteFile(h.cli.executable, []byte("old"), 0o755)
@@ -83,6 +107,7 @@ func TestUpdateWhenUpToDate(t *testing.T) {
 	for _, current := range []string{"0.5.0", "0.6.0"} {
 		setVersion(t, current)
 		h := newHarness(t)
+		useServer(t, h, "0.1.0")
 		h.cli.releaseKeys = []ed25519.PublicKey{serveRelease(t, "0.5.0")}
 		h.cli.executable = filepath.Join(t.TempDir(), "bilc")
 		os.WriteFile(h.cli.executable, []byte("old"), 0o755)
@@ -103,6 +128,7 @@ func TestUpdateRefusesAnUntrustedRelease(t *testing.T) {
 	serveRelease(t, "0.5.0")
 	other, _, _ := ed25519.GenerateKey(rand.Reader)
 	h := newHarness(t)
+	useServer(t, h, "0.1.0")
 	h.cli.releaseKeys = []ed25519.PublicKey{other}
 	h.cli.executable = filepath.Join(t.TempDir(), "bilc")
 	if err := h.cli.run([]string{"update"}); err == nil || !strings.Contains(err.Error(), "isn't signed") {
@@ -118,5 +144,41 @@ func TestUpdateRefusesDevBuildsAndArguments(t *testing.T) {
 	}
 	if err := h.cli.run([]string{"update", "now"}); err == nil {
 		t.Fatal("accepted an argument")
+	}
+}
+
+// Someone controlling GitHub's "latest" could point it at an old signed release that is still newer
+// than the device's own; the server's minimum stops that.
+func TestUpdateRefusesAReleaseBelowTheServerMinimum(t *testing.T) {
+	setVersion(t, "0.4.0")
+	h := newHarness(t)
+	useServer(t, h, "0.6.0")
+	h.cli.releaseKeys = []ed25519.PublicKey{serveRelease(t, "0.5.0")}
+	h.cli.executable = filepath.Join(t.TempDir(), "bilc")
+	os.WriteFile(h.cli.executable, []byte("old"), 0o755)
+	err := h.cli.run([]string{"update"})
+	if err == nil || !strings.Contains(err.Error(), "older than the server's minimum (0.6.0)") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(h.cli.executable); string(got) != "old" {
+		t.Fatalf("binary changed")
+	}
+}
+
+func TestUpdateGoesAheadWhenTheServerIsUnreachable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs a shell script as the new binary")
+	}
+	setVersion(t, "0.4.0")
+	h := newHarness(t)
+	useServer(t, h, "")
+	h.cli.releaseKeys = []ed25519.PublicKey{serveRelease(t, "0.5.0")}
+	h.cli.executable = filepath.Join(t.TempDir(), "bilc")
+	os.WriteFile(h.cli.executable, []byte("old"), 0o755)
+	if err := h.cli.run([]string{"update"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.stderr.String(), "updating anyway") || !strings.Contains(h.stdout.String(), "to 0.5.0") {
+		t.Fatalf("stdout = %q, stderr = %q", h.stdout.String(), h.stderr.String())
 	}
 }

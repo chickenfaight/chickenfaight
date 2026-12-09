@@ -67,6 +67,17 @@ func Newer(release Manifest, current string) bool {
 	return ok && okLatest && less(running, latest)
 }
 
+// BelowMinimum reports whether release is older than minimum, the game server's
+// min_supported_version. Signatures and Newer stop a device going backwards; this stops someone
+// who controls GitHub's "latest" pointer from holding devices on an old signed release. The server
+// can only make an update refuse this way, never choose what is installed. An unreadable minimum
+// is ignored.
+func BelowMinimum(release Manifest, minimum string) bool {
+	got, ok := parse(release.Version)
+	floor, okFloor := parse(minimum)
+	return ok && okFloor && less(got, floor)
+}
+
 // Install downloads release's archive for this platform, checks its SHA-256 against the signed
 // manifest, checks the binary inside runs and reports that version, and then puts it in place of
 // Executable. If anything fails, Executable is left as it was.

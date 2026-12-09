@@ -78,10 +78,35 @@ Flags:
 		fmt.Fprintf(c.stdout, "BILC %s is up to date.\n", version)
 		return nil
 	}
+	if err := c.checkMinimum(ctx, release); err != nil {
+		return err
+	}
 	fmt.Fprintf(c.stderr, "Downloading BILC %s...\n", release.Version)
 	if err := u.Install(ctx, release); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.stdout, "Updated BILC %s to %s at %s. Restart bilc run if it's running.\n", version, release.Version, executable)
+	return nil
+}
+
+// checkMinimum refuses a release older than the server's minimum supported version: GitHub's
+// "latest" would then be stale or tampered with. If the server can't be asked, the update goes
+// ahead, since an outage mustn't stop players updating, and the signature and newer-only checks
+// still apply.
+func (c *cli) checkMinimum(ctx context.Context, release update.Manifest) error {
+	serverURL := defaultServerURL
+	if cfg, _, err := c.loadConfig(); err == nil {
+		serverURL = cfg.ServerURL
+	}
+	ctx, cancel := context.WithTimeout(ctx, updateCheckTimeout)
+	defer cancel()
+	info, err := update.Check(ctx, http.DefaultClient, serverURL, version)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "Couldn't ask the server for the minimum supported version; updating anyway.")
+		return nil
+	}
+	if update.BelowMinimum(release, info.Minimum) {
+		return fmt.Errorf("the latest release on GitHub (%s) is older than the server's minimum (%s), so it may be stale or tampered with; nothing was changed", release.Version, info.Minimum)
+	}
 	return nil
 }
