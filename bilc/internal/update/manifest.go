@@ -39,7 +39,7 @@ type Manifest struct {
 // release or two when rotating, so devices can update across the change.
 func TrustedKeys() []ed25519.PublicKey {
 	encoded := []string{
-		// None yet: add the public key that matches the BILC_SIGNING_KEY secret (DEPLOYMENT.md).
+		"VyemOv2JaE9xRghagRGBPVR38vDo6zCZcSj6jNXS/qw=",
 	}
 	keys := make([]ed25519.PublicKey, 0, len(encoded))
 	for _, k := range encoded {
