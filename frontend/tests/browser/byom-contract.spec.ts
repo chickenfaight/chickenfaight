@@ -32,10 +32,16 @@ test("real Go clients play through the Python backend and return idle", async ({
     await account(context);
     await account(otherContext);
     await page.goto("/bilc");
-    await page.getByText("Run two devices on one computer", { exact: true }).click();
-    await expect(page.locator("details[open] pre").filter({
-      hasText: 'export BILC_CONFIG_DIR="$HOME/.bilc-b"',
-    })).toHaveCount(2);
+    // A click that lands before hydration can be undone by React's first render, so open it until it stays.
+    const twoDevices = page.locator("details").filter({ hasText: "Run two devices on one computer" });
+    await expect(async () => {
+      if (!await twoDevices.evaluate(details => (details as HTMLDetailsElement).open)) {
+        await twoDevices.getByText("Run two devices on one computer", { exact: true }).click();
+      }
+      await expect(page.locator("details[open] pre").filter({
+        hasText: 'export BILC_CONFIG_DIR="$HOME/.bilc-b"',
+      })).toHaveCount(2, { timeout: 1000 });
+    }).toPass();
     const players = [context, otherContext];
     for (const browserContext of players) {
       const pairing = await browserContext.request.post(`${backend}/v1/bilc/pairing-codes`);
