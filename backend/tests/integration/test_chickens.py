@@ -169,7 +169,7 @@ async def test_queue_with_one_of_a_devices_models(client, log_in, make_user, db_
     response = await client.post(QUEUE, json={"model_id": str(BYOM_ARENA_ID), "bilc_model_id": model_id})
     assert response.status_code == 202
     [entry] = app.state.matchmaker.byom_queue
-    assert (entry.device_id, entry.device_model, entry.size_class) == (device_id, "llama3.3:70b", "large")
+    assert (entry.device_id, entry.device_model, entry.elo) == (device_id, "llama3.3:70b", 1000)
 
     # Exactly one of device, device model, or endpoint.
     app.state.matchmaker.cancel(owner.id)

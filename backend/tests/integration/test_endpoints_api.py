@@ -135,4 +135,4 @@ async def test_byom_queue_takes_exactly_one_of_device_or_endpoint(client, log_in
     response = await client.post(queue, json={"model_id": str(BYOM_ARENA_ID), "endpoint_id": saved["id"]})
     assert response.status_code == 202 and response.json()["queue"]["mode"] == "byom"
     [entry] = app.state.matchmaker.byom_queue
-    assert (entry.device_id, str(entry.endpoint_id), entry.size_class) == (None, saved["id"], "large")
+    assert (entry.device_id, str(entry.endpoint_id), entry.elo) == (None, saved["id"], 1000)

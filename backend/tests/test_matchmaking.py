@@ -426,30 +426,31 @@ class QueueApiTests(unittest.TestCase):
 
 
 class ByomPairingTests(unittest.TestCase):
-    """`pair_byom`: same size class first, a neighboring class only after the wait, oldest first."""
+    """`pair_byom`: by Elo only, within 50 at once, anyone after 15 s, oldest first; model size doesn't matter."""
 
-    def entry(self, size_class, joined_at=0.0):
+    def entry(self, elo, joined_at=0.0):
         from app.services.matchmaking import ByomEntry
-        return ByomEntry(uuid4(), uuid4(), size_class, joined_at)
+        return ByomEntry(uuid4(), uuid4(), elo, joined_at)
 
     def pair(self, entries, now):
         from app.services.matchmaking import pair_byom
-        return pair_byom(entries, now, widen_after=30)
+        return pair_byom(entries, now)
 
-    def test_same_class_is_preferred_over_a_neighbor(self):
-        small, medium, small_too = self.entry("small"), self.entry("medium"), self.entry("small", 5)
-        self.assertEqual(self.pair([small, medium, small_too], now=100), [(small, small_too)])
+    def test_close_ratings_pair_at_once(self):
+        first, second = self.entry(1000), self.entry(1049)
+        self.assertEqual(self.pair([first, second], now=0), [(first, second)])
 
-    def test_neighbors_wait_before_pairing(self):
-        small, medium = self.entry("small", 0), self.entry("medium", 10)
-        self.assertEqual(self.pair([small, medium], now=29), [])
-        self.assertEqual(self.pair([small, medium], now=30), [(small, medium)])
+    def test_distant_ratings_pair_after_the_wait(self):
+        low, high = self.entry(1000, 0), self.entry(1300, 5)
+        self.assertEqual(self.pair([low, high], now=15), [])
+        self.assertEqual(self.pair([low, high], now=15.1), [(low, high)])
 
-    def test_classes_two_apart_never_pair(self):
-        self.assertEqual(self.pair([self.entry("small"), self.entry("large")], now=10_000), [])
+    def test_a_close_rating_is_found_past_a_distant_one(self):
+        low, high, near = self.entry(1000), self.entry(1300), self.entry(1020)
+        self.assertEqual(self.pair([low, high, near], now=1), [(low, near)])
 
     def test_longest_waiting_players_go_first(self):
-        oldest, middle, newest = self.entry("medium", 0), self.entry("medium", 1), self.entry("medium", 2)
+        oldest, middle, newest = self.entry(1000, 0), self.entry(1000, 1), self.entry(1000, 2)
         self.assertEqual(self.pair([oldest, middle, newest], now=3), [(oldest, middle)])
 
 
@@ -466,7 +467,7 @@ class ByomMatchmakingTests(unittest.IsolatedAsyncioTestCase):
         users, devices = [uuid4(), uuid4()], [uuid4(), uuid4()]
         for user, device in zip(users, devices):
             self.online(device)
-            self.matchmaker.register_byom(user, device, "small")
+            self.matchmaker.register_byom(user, device, 1000)
         with patch("app.services.matchmaking.GameEngine") as engine:
             engine.return_value = SimpleNamespace(match_id=uuid4(), players=tuple(users), devices={}, run=AsyncMock())
             await self.matchmaker.match_available_players()
@@ -480,7 +481,7 @@ class ByomMatchmakingTests(unittest.IsolatedAsyncioTestCase):
     async def test_offline_devices_wait_unpaired(self):
         users, devices = [uuid4(), uuid4()], [uuid4(), uuid4()]
         for user, device in zip(users, devices):
-            self.matchmaker.register_byom(user, device, "small")
+            self.matchmaker.register_byom(user, device, 1000)
         self.online(devices[0])  # the other went offline after queueing
         with patch("app.services.matchmaking.GameEngine") as engine:
             await self.matchmaker.match_available_players()
@@ -489,9 +490,9 @@ class ByomMatchmakingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_byom_queue_can_be_cancelled(self):
         user = uuid4()
-        self.matchmaker.register_byom(user, uuid4(), "large")
+        self.matchmaker.register_byom(user, uuid4(), 1000)
         with self.assertRaises(AlreadyQueuedError):
-            self.matchmaker.register_byom(user, uuid4(), "large")
+            self.matchmaker.register_byom(user, uuid4(), 1000)
         self.matchmaker.cancel(user)
         self.assertFalse(self.matchmaker.byom_queue)
         self.assertEqual(self.matchmaker.get_status(user), {"status": "none"})

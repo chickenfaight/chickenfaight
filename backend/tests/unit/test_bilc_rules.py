@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.bilc_rules import class_distance, is_outdated, parameter_count, size_class
+from app.services.bilc_rules import is_outdated, parameter_count, size_class
 
 
 def model(parameter_size):
@@ -33,13 +33,6 @@ def test_missing_metadata_is_unknown():
 ])
 def test_size_class_boundaries(reported, expected):
     assert size_class(model(reported)) == expected
-
-
-def test_class_distance():
-    assert class_distance("small", "small") == 0
-    assert class_distance("small", "medium") == 1
-    assert class_distance("large", "medium") == 1
-    assert class_distance("small", "large") == 2
 
 
 @pytest.mark.parametrize(("client", "outdated"), [
