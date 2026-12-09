@@ -158,6 +158,7 @@ CI runs one browser and one Playwright worker per job, each with its own Postgre
 - `recovery.spec.ts`: queue conflicts, delisted model recovery, history error/retry/
   empty state, session expiry, network-loss recovery without duplicate registration, and account edits surviving reload.
 - `lobby.spec.ts`: three friends in a custom lobby: invites and joining from the popup, chat for everyone, the host seating two players who each pick a model, a spectator watching the match, the unranked result in history and stats, and back to the lobby.
+- `lobby-queue.spec.ts`: joining or leaving a custom lobby updates Play and Daily Challenge, including membership changes from another tab. The disabled queue button explains how to leave the lobby.
 - `account-social.spec.ts`: avatar format validation/upload/reload/removal and
   two-player friend request/accept/block/unblock flows against the real API.
 - `byom-contract.spec.ts`: builds a test-only Go executable from `bilc/tests/contract`

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { appLink } from "../lib/bilc-app";
 import { parseArenas, parseBilcDevices, parseEndpoints, parsePairingCode, SIZE_CLASS_LABELS, type Arena, type BilcDevice, type ModelEndpoint } from "../lib/protocol";
@@ -10,6 +10,7 @@ import { AppDownloadLink } from "./app-download";
 import Button, { buttonClass } from "./button";
 import ModelPicker from "./model-picker";
 import { queueName, showQueueIndicator, useQueue } from "./providers/queue-provider";
+import { useSocial } from "./providers/social-provider";
 import { QueueElapsed, QueueSearchRing } from "./queue-status-indicator";
 
 // `daily` joins today's daily-challenge queue for the chosen model instead of a regular match.
@@ -25,6 +26,8 @@ function deviceSources(device: BilcDevice): string[] {
 export default function MatchmakingCard({ daily = false, onChallengeDone }: { daily?: boolean; onChallengeDone?: () => void }) {
   const queueState = useQueue();
   const { phase, queue, error, join, cancel, retry } = queueState;
+  const { lobby: customLobby } = useSocial();
+  const lobbyNoticeId = useId();
   const [arenas, setArenas] = useState<Arena[]>([]);
   const [catalogPhase, setCatalogPhase] = useState<"loading" | "ready" | "error" | "signed-out">("loading");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -135,7 +138,8 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   const showQueue = queue !== null || phase === "matched";
   const signedOut = phase === "signed-out" || catalogPhase === "signed-out";
   const waiting = queued || phase === "joining" || phase === "checking" || phase === "cancelling";
-  const buttonDisabled = (waiting && !queued) || (!queued && !canJoin);
+  const blockedByLobby = customLobby !== null && !showQueue && !signedOut;
+  const buttonDisabled = !queued && (waiting || !canJoin || blockedByLobby);
   const title = {
     checking: "Checking queue…", idle: daily ? "Ready for today’s challenge?" : "Choose your arena", joining: "Joining queue…",
     cancelling: "Leaving queue…", queued: "Finding an opponent…", matched: "Opponent found!", error: "Queue status unavailable", "signed-out": "Join the debate",
@@ -202,12 +206,17 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the debate starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue finds an available cloud arena for you." : "Your opponent may pick a different model."}</span>
       {queue && phase !== "matched" && <QueueElapsed since={queue.elapsedSince} className="stat text-2xl text-accent-ink" />}
     </div>
+    <div role="status" id={lobbyNoticeId}>
+      {blockedByLobby && <p className="mb-3 rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink">
+        Leave your <Link href="/lobby" className={smallLink}>custom lobby</Link> before joining a queue.
+      </p>}
+    </div>
     {phase === "matched" ? <p role="status" className="py-3 text-sm font-semibold text-accent-ink">Opponent found. Entering the arena…</p>
       : signedOut && !queue ? <Link href="/login" className={buttonClass("primary", "lg", "w-full")}>Sign in to queue</Link>
       : phase === "error" ? <div className="flex flex-wrap gap-2"><Button variant="primary" size="lg" className="flex-1" onClick={retry}>Retry queue status</Button>{queue && <Button size="lg" onClick={cancel}>Cancel queue</Button>}</div>
       // Firefox restores native disabled state on reload, which can break hydration.
       : <div className="flex flex-wrap gap-2">
-        <Button variant={queued ? "secondary" : "primary"} size="lg" className="min-w-40 flex-1" aria-disabled={buttonDisabled} onClick={() => { if (!buttonDisabled) { if (queued) cancel(); else void joinSelectedArena(); } }}>{queued ? "Cancel queue" : phase === "cancelling" ? "Cancelling…" : phase === "checking" ? "Checking…" : phase === "joining" ? "Joining…" : "Find match"}</Button>
+        <Button variant={queued ? "secondary" : "primary"} size="lg" className="min-w-40 flex-1" aria-disabled={buttonDisabled} aria-describedby={blockedByLobby ? lobbyNoticeId : undefined} onClick={() => { if (!buttonDisabled) { if (queued) cancel(); else void joinSelectedArena(); } }}>{queued ? "Cancel queue" : phase === "cancelling" ? "Cancelling…" : phase === "checking" ? "Checking…" : phase === "joining" ? "Joining…" : "Find match"}</Button>
         {byomSelected && !showQueue && <Button size="lg" aria-disabled={appOpen === "opening"} onClick={() => void openApp()}>{appOpen === "opening" ? "Opening…" : "Open BILC app"}</Button>}
       </div>}
     {byomSelected && !showQueue && appOpen !== "idle" && appOpen !== "opening" && <p role="status" className="mt-2 text-xs leading-relaxed text-ink-muted">
