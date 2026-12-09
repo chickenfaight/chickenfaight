@@ -271,7 +271,8 @@ export default function MatchArena() {
     : spectating && (choosing || composing) ? (choosing ? "The players are picking sides" : "The players are writing prompts")
     : PHASE_LABEL[phase];
 
-  return <PageTransition><div className="min-h-svh bg-canvas font-sans text-ink">
+  const chat = custom && lobby;
+  return <PageTransition><div className={`min-h-svh bg-canvas font-sans text-ink ${chat ? "lg:pr-84" : ""}`}>
     <a href="#main-content" className="fixed left-4 top-4 z-50 -translate-y-24 rounded-control bg-ink px-5 py-3 text-sm font-semibold text-canvas focus:translate-y-0 focus-ring">Skip to content</a>
     <header className="sticky top-0 z-30 border-b border-line bg-canvas">
       <div className="mx-auto grid min-h-14 max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-gutter py-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
@@ -389,7 +390,9 @@ export default function MatchArena() {
         <div aria-hidden="true" className="h-[40svh]" />
       </div>}
     </main>}
-    {/* A custom match keeps its lobby's chat beside it, for players and spectators alike. */}
-    {custom && lobby && <div className="mx-auto w-full max-w-[880px] px-gutter pb-12"><LobbyChat lobby={lobby} className="max-h-[28rem]" /></div>}
+    {/* A custom match keeps its lobby's chat on the right, for players and spectators alike; phones put it below. */}
+    {chat && <div className="mx-auto w-full max-w-[880px] px-gutter pb-12 lg:fixed lg:bottom-4 lg:right-4 lg:top-18 lg:z-20 lg:w-80 lg:max-w-none lg:p-0">
+      <LobbyChat lobby={lobby} className="max-h-[28rem] lg:h-full lg:max-h-none" />
+    </div>}
   </div></PageTransition>;
 }
