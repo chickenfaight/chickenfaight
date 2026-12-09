@@ -426,7 +426,7 @@ class QueueApiTests(unittest.TestCase):
 
 
 class ByomPairingTests(unittest.TestCase):
-    """`pair_byom`: same size class first, a neighboring class only after the wait, oldest first."""
+    """`pair_byom`: same size class first, a neighboring class after 30 s, any class after 60 s, oldest first."""
 
     def entry(self, size_class, joined_at=0.0):
         from app.services.matchmaking import ByomEntry
@@ -434,7 +434,7 @@ class ByomPairingTests(unittest.TestCase):
 
     def pair(self, entries, now):
         from app.services.matchmaking import pair_byom
-        return pair_byom(entries, now, widen_after=30)
+        return pair_byom(entries, now, widen_after=30, any_after=60)
 
     def test_same_class_is_preferred_over_a_neighbor(self):
         small, medium, small_too = self.entry("small"), self.entry("medium"), self.entry("small", 5)
@@ -445,8 +445,14 @@ class ByomPairingTests(unittest.TestCase):
         self.assertEqual(self.pair([small, medium], now=29), [])
         self.assertEqual(self.pair([small, medium], now=30), [(small, medium)])
 
-    def test_classes_two_apart_never_pair(self):
-        self.assertEqual(self.pair([self.entry("small"), self.entry("large")], now=10_000), [])
+    def test_classes_two_apart_pair_only_after_the_longer_wait(self):
+        small, large = self.entry("small", 0), self.entry("large", 20)
+        self.assertEqual(self.pair([small, large], now=59), [])
+        self.assertEqual(self.pair([small, large], now=60), [(small, large)])
+
+    def test_a_neighbor_is_preferred_over_a_class_two_apart(self):
+        small, large, medium = self.entry("small", 0), self.entry("large", 1), self.entry("medium", 2)
+        self.assertEqual(self.pair([small, large, medium], now=100), [(small, medium)])
 
     def test_longest_waiting_players_go_first(self):
         oldest, middle, newest = self.entry("medium", 0), self.entry("medium", 1), self.entry("medium", 2)

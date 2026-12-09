@@ -246,16 +246,18 @@ function Seat({ lobby, index, isHost, locked, act }: { lobby: Lobby; index: numb
     <div className="mt-3 border-t border-line pt-3">
       <p className="text-xs font-semibold text-ink-muted">Model</p>
       {mine && !locked ? <ModelChoice lobby={lobby} current={seat.model} act={act} />
-        : seat.model ? <ModelName model={seat.model} /> : <p className="mt-1 text-sm text-ink-faint">{occupant ? "Not picked yet" : "—"}</p>}
+        : seat.model ? <ModelName model={seat.model} mine={mine} /> : <p className="mt-1 text-sm text-ink-faint">{occupant ? "Not picked yet" : "—"}</p>}
     </div>
   </div>;
 }
 
-function ModelName({ model }: { model: LobbyModel }) {
+function ModelName({ model, mine }: { model: LobbyModel; mine: boolean }) {
+  // A device or endpoint belongs to the seated player, who may be someone else.
+  const owner = mine ? "Your" : "Their";
   return <p className="mt-1 flex items-center gap-2 text-sm font-semibold">
     {model.chicken && <ChickenArt chicken={model.chicken} size={24} still />}
     <span className="min-w-0 truncate">{model.name}</span>
-    <span className="font-normal text-ink-faint">{model.kind === "cloud" ? "Cloud" : model.kind === "device" ? "Your device" : "Your endpoint"}</span>
+    <span className="font-normal text-ink-faint">{model.kind === "cloud" ? "Cloud" : model.kind === "device" ? `${owner} device` : `${owner} endpoint`}</span>
   </p>;
 }
 

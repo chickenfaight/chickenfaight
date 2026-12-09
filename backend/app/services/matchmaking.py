@@ -30,8 +30,10 @@ CLOUD_QUEUE_ID = UUID("00000000-0000-4000-8000-0000000c10d0")
 CLOUD_KEY: QueueKey = (CLOUD_QUEUE_ID, None)
 DAILY_QUEUE_ID = UUID("00000000-0000-4000-8000-00000000da11")
 
-# How long a BYOM player waits for their own size class before neighboring classes are allowed.
+# How long a BYOM player waits for their own size class before neighboring classes are allowed,
+# and then before any class is, so a lone small device and a large one still meet.
 BYOM_WIDEN_AFTER = 30.0
+BYOM_ANY_AFTER = 60.0
 
 
 @dataclass(frozen=True)
@@ -53,20 +55,23 @@ class QueueEntry:
     model_id: UUID | None = None  # the model the player picked; None for Quick Queue
 
 
-def pair_byom(entries: list[ByomEntry], now: float, widen_after: float = BYOM_WIDEN_AFTER) -> list[tuple[ByomEntry, ByomEntry]]:
-    """Pair BYOM players, longest-waiting first: within a size class, or with a neighboring class
-    once either of the two has waited `widen_after` seconds. `entries` is in join order."""
+def pair_byom(entries: list[ByomEntry], now: float, widen_after: float = BYOM_WIDEN_AFTER,
+              any_after: float = BYOM_ANY_AFTER) -> list[tuple[ByomEntry, ByomEntry]]:
+    """Pair BYOM players, longest-waiting first: within a size class, with a neighboring class
+    once either of the two has waited `widen_after` seconds, and with any class after `any_after`.
+    `entries` is in join order."""
     waiting = list(entries)
     pairs = []
     while waiting:
         first = waiting.pop(0)
         partner = next((other for other in waiting if other.size_class == first.size_class), None)
-        if partner is None:
-            partner = next((
-                other for other in waiting
-                if class_distance(first.size_class, other.size_class) == 1
-                and now - min(first.joined_at, other.joined_at) >= widen_after
-            ), None)
+        for limit, distance in ((widen_after, 1), (any_after, None)):
+            if partner is None:
+                partner = next((
+                    other for other in waiting
+                    if (distance is None or class_distance(first.size_class, other.size_class) == distance)
+                    and now - min(first.joined_at, other.joined_at) >= limit
+                ), None)
         if partner is not None:
             waiting.remove(partner)
             pairs.append((first, partner))
