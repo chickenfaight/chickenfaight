@@ -8,7 +8,8 @@ Choose and validate those before launch. Local setup is in
 ## Topology and capacity
 
 - Run **one backend process and one active backend instance**. Matchmaking,
-  assignments, live engines, BILC connections, and rate limits are process-local.
+  assignments, live engines, BILC connections, social sockets and presence, custom
+  lobbies, and rate limits are process-local.
   Sticky sessions alone do not make multiple instances safe. Disable overlapping
   rolling deployments and autoscaling until shared-state coordination exists.
 - Run PostgreSQL on private networking with persistent storage, restricted access,
@@ -61,6 +62,8 @@ hosting environment/secret store, never committed files or frontend variables.
 | `POSTGRES_URL` | Production PostgreSQL connection URL; protect credentials and configure host-required TLS |
 | `SESSION_SECRET` | Strong, stable random secret; generate with `openssl rand -hex 32` |
 | `BILC_JWT_SECRET` | Independent strong random secret generated the same way |
+| `BYOK_ENCRYPTION_KEYS` | One or more base64 32-byte keys, comma-separated, encrypting players' saved API keys; generate with `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`. Keep it stable and backed up separately from the database: losing it makes every saved key unreadable (players must enter them again). To rotate, put a new key first, keep the old one after it until every endpoint has been re-saved, then remove it |
+| `BYOK_ALLOW_PRIVATE_NETWORKS` | Unset or `false`. `true` lets players' endpoints reach private networks and plain HTTP, for local development only |
 | `SECURE_COOKIES` | `true` with HTTPS |
 | `FRONTEND_URL` | Exact public frontend origin |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Credentials for the production Google OAuth application |
@@ -115,6 +118,22 @@ Review the source-controlled admin allowlist in `backend/app/auth/admins.py`.
 - Provision ownership for the non-root backend user. The app uses 0700 directories
   and 0600 files and checks directory preparation at startup. Test the real mount,
   permissions, available space, and durability; do not share it between processes.
+
+  With Docker, set `BACKEND_IMAGE` to the release image digest reference and
+  supply the runtime settings in `backend.env`. The image prepares the default
+  journal directory for `appuser`, and Docker initializes a fresh named volume
+  from that directory.
+
+  ```bash
+  docker run --name chickenfaight-backend --env-file backend.env \
+    --env MATCH_RESULT_DIRECTORY=/home/appuser/.local/share/chickenfaight/results \
+    --mount type=volume,source=chickenfaight-results,target=/home/appuser/.local/share/chickenfaight/results \
+    "$BACKEND_IMAGE"
+  ```
+
+  Reuse `chickenfaight-results` when replacing the container. For a bind mount
+  or an existing volume, ensure the mounted directory is owned by the container's
+  `appuser` before starting the backend.
 - Decided results are journaled before acknowledgement, committed atomically to
   PostgreSQL, and removed after commit. A worker retries pending entries every
   5 seconds with a 10-second timeout per DB write. Replay is idempotent; a crash
@@ -139,36 +158,35 @@ that `frontend/package.json`, `backend/pyproject.toml`, and the backend entry in
 `backend/uv.lock` agree; release CI also requires an exact match with the tag.
 Separate `frontend/v*` and `backend/v*` tags do not trigger an app release.
 
-1. On a release-preparation branch, set both packages to the intended version
-   (example from the repository root; for the first release these are already
-   `0.1.0`):
+The release script uses Git, Python 3.11+, and, for app bumps, `uv` and `npm`.
+Run it from a clean local `main` that matches GitHub's `origin/main`.
+
+1. Release a bump with `major`, `minor`, or `patch`:
 
    ```bash
-   (cd backend && uv version 0.1.0 --no-sync)
-   (cd frontend && npm version 0.1.0 --no-git-tag-version --allow-same-version)
-   python3 .github/scripts/check-app-version.py --tag app/v0.1.0
+   python3 .github/scripts/release.py app minor
    ```
 
-   Commit `frontend/package.json`, `backend/pyproject.toml`, and `backend/uv.lock`
-   together. Use a new version for each later release. Merge the PR after all
-   required checks, including **Browser tests**, pass.
-2. Tag the reviewed commit on `main`, then push that tag:
+   The script bumps the shared version, verifies the three version files,
+   creates an annotated `app/vX.Y.Z` tag on the bump commit, and pushes
+   `main` and the tag in one atomic operation. The account running the script
+   must be allowed to push under the `protect-main` ruleset. If GitHub rejects
+   the push, both refs stay local. After resolving the rejection, retry with
+   `git push --atomic --no-follow-tags origin main refs/tags/app/vX.Y.Z`,
+   substituting the actual tag.
 
-   ```bash
-   git switch main
-   git pull --ff-only origin main
-   python3 .github/scripts/check-app-version.py --tag app/v0.1.0
-   git tag -a app/v0.1.0 -m "App 0.1.0"
-   git push origin app/v0.1.0
-   ```
+   Use `python3 .github/scripts/release.py app publish` to tag a version already
+   on `origin/main` whose CI has passed.
 
-3. The **App release** workflow (`.github/workflows/build.yml`) reruns all CI
+2. The **App release** workflow (`.github/workflows/build.yml`) runs all CI
    suites, including Chromium, Firefox, and WebKit. Only after they pass does it
-   publish `ghcr.io/chickenfaight/backend:0.1.0` for **linux/amd64** and create the
-   shared GitHub Release with source archives and the backend image digest.
+   publish the versioned `ghcr.io/chickenfaight/backend` image for **linux/amd64**
+   and **linux/arm64** and create the shared GitHub Release with source archives
+   and the multi-platform image digest. Check the manifest before deploying an
+   older release or deploying to a new architecture.
    It leaves GitHub's global Latest release unchanged so BILC distribution stays
    independent. Other architectures need a separate image build.
-4. Build the frontend from that same tag using Node 24 and the pinned pnpm:
+3. Build the frontend from that same tag using Node 24 and the pinned pnpm:
 
    ```bash
    git switch --detach app/v0.1.0
@@ -181,12 +199,123 @@ Separate `frontend/v*` and `backend/v*` tags do not trigger an app release.
    Replace the URL with the actual deployment origin. Configure registry pull
    access and deploy the backend by its recorded digest. Deploy both components
    from the same app release using the rollout procedure below; the workflow
-   does not deploy either component or publish a frontend image.
+   does not deploy either component directly or publish a frontend image.
 
 Do not move or reuse a published tag. A failed CI run publishes nothing. If image
 publication succeeds but GitHub Release creation fails, inspect the published
 digest before retrying; images and GitHub Releases are separate operations.
 Keep the previous frontend build, backend digest, and configuration for recovery.
+
+### Purdue Dahj with udocker
+
+Dahj runs ARM64 backend and PostgreSQL containers with udocker, and builds
+Next.js from the matching release tag with Node 24 and the release's pinned
+pnpm. The deployment root is `/u/scratch2/$USER/cs407-deploy`. PostgreSQL and
+the match journal are reused across deployments. A fresh installation creates an
+empty database. Moving from the previous deployment in `/tmp` requires a
+database restore if you need the old accounts or match history.
+
+| Directory | Contents |
+|---|---|
+| `scripts/` | Deploy script and systemd unit templates |
+| `config/` | Private `backend.env` and optional `deploy.conf` |
+| `tools/`, `cache/` | Node, udocker, and build caches |
+| `releases/` | Tagged app checkouts and frontend builds |
+| `data/` | PostgreSQL files and credentials, plus the match journal |
+| `logs/`, `run/` | Service logs and deployment state |
+
+Scratch is a shared NFS mount. Its retention and backup policy are unverified.
+Keep a copy of your configuration, database backups, and journal off scratch
+if you need to recover them after storage loss.
+
+#### One-time setup
+
+On Dahj, create the deployment directories and copy an ARM64 Node 24
+installation with Corepack to `tools/node/`. You can copy the contents of
+an existing NVM version directory, including its `bin` and `lib` directories.
+
+```bash
+root="/u/scratch2/$USER/cs407-deploy"
+install -d -m 700 "$root" "$root/scripts" "$root/config" "$root/tools/node"
+```
+
+Copy [the three deployment files](scripts/) from the repository into
+`$root/scripts/` on Dahj and make `deploy-dahj.sh` executable. Put the backend
+settings in `$root/config/backend.env` with mode `0600`. The script generates
+the PostgreSQL password and connection URL and sets the match journal path.
+The defaults are `http://10.168.32.155:13000` for the frontend,
+`http://10.168.32.155:18080` for the backend, and `127.0.0.1:15432` for PostgreSQL.
+Keep `FRONTEND_URL`, the Google OAuth callback, and cookie settings aligned
+with the actual public origins. Set `BIND_HOST`, `FRONTEND_PORT`, `BACKEND_PORT`,
+`POSTGRES_PORT`, `NEXT_PUBLIC_BACKEND_URL`, or `NODE_BIN` in
+`$root/config/deploy.conf` to override the defaults before building.
+For the Dahj hostname, use `FRONTEND_URL=http://dahj.cs.purdue.edu:13000`
+in `backend.env` and `NEXT_PUBLIC_BACKEND_URL=http://dahj.cs.purdue.edu:18080`
+in `deploy.conf`. Password sign-in uses the same hostname on both ports.
+Google sign-in requires an authorized HTTPS callback.
+
+#### Deploy or recover manually
+
+```bash
+/u/scratch2/"$USER"/cs407-deploy/scripts/deploy-dahj.sh
+```
+
+The script selects the highest stable, published `app/vX.Y.Z` GitHub Release.
+It installs udocker, pulls the ARM64 images, builds Next.js, starts PostgreSQL,
+applies migrations, and seeds topics, models, and ladders. It launches both app
+services under the systemd user manager and waits for their HTTP checks.
+Rerunning an already healthy release leaves the services running. On a release
+upgrade, the script pulls the image, builds the frontend, and validates
+`config/backend.env` with the new backend image before stopping the app
+for migration, seeding, and restart. A failed upgrade can require operator
+attention because the database may have advanced to a newer schema.
+Changing `NEXT_PUBLIC_BACKEND_URL` builds a separate checkout and switches
+the frontend to it, even when the release version stays the same.
+Append `--prepare` to fetch the images and build the frontend without starting
+or stopping services.
+
+Stop any old manually started services using the deployment ports before
+the first run. The API, web, and PostgreSQL service logs are in
+`$root/logs/chickenfaight-*.log`.
+
+#### Automatic release deployment
+
+The user timer checks every five minutes for a published app release. The
+release workflow publishes after CI and the backend image build pass. With
+user lingering enabled, the timer also starts the app after Dahj reboots.
+Check lingering with `loginctl show-user "$USER" -p Linger` and enable it with
+`loginctl enable-linger "$USER"` if needed.
+
+```bash
+root="/u/scratch2/$USER/cs407-deploy"
+install -d "$HOME/.config/systemd/user"
+install -m 644 "$root"/scripts/chickenfaight-deploy.{service,timer} "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now chickenfaight-deploy.timer
+```
+
+| Action | Command on Dahj |
+|---|---|
+| Run the release check now | `systemctl --user start chickenfaight-deploy.service` |
+| Check the timer | `systemctl --user list-timers chickenfaight-deploy.timer` |
+| Check app services | `systemctl --user status chickenfaight-{api,web,postgres}.service` |
+| Read the automatic deployment log | `tail -n 100 /u/scratch2/"$USER"/cs407-deploy/logs/deploy.log` |
+
+### AWS EC2 with managed PostgreSQL
+
+On a single EC2 host, use Docker Engine for the same backend image by digest and
+build Next.js from the matching app tag. Choose the EC2 architecture supported
+by that release. Use private RDS PostgreSQL and allow database ingress from the
+app host's security group. Route the public HTTPS hostname through a reverse
+proxy and keep the internal app ports private. Keep the result journal on
+persistent storage that survives container replacement and plan its retention
+if the instance is replaced.
+
+Docker Compose is optional on EC2. It can configure restart policies and attach
+the retained journal volume. If you containerize Next.js or the reverse proxy, you
+can manage them in the same Compose project. Use one backend replica and stop
+the old backend before starting its replacement. Keep RDS and secrets outside
+the Compose file. The repository currently provides a backend Dockerfile.
 
 ### BILC distribution
 
@@ -195,9 +324,12 @@ HTTPS base URL before release; otherwise binaries default to localhost. From a
 reviewed commit on `main` that passed CI:
 
 ```bash
-git tag bilc/v0.1.0
-git push origin bilc/v0.1.0
+python3 .github/scripts/release.py bilc minor
 ```
+
+Use `major`, `minor`, or `patch` to bump the highest stable BILC tag on
+`origin`. With no BILC tags, the script starts from `0.0.0`, so a first minor
+bump publishes `bilc/v0.1.0`.
 
 The BILC release workflow tests and publishes OS/architecture archives and
 `checksums.txt` through GitHub Releases. Confirm the installer and backend

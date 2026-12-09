@@ -1,3 +1,4 @@
+from app.services.matchmaking import DAILY_QUEUE_ID
 from datetime import UTC, datetime
 
 from app.main import app
@@ -38,7 +39,10 @@ async def test_daily_queue_is_separate_from_regular(client, log_in, make_user, m
     await seed_rating(user, model, 1234)
     response = await client.post("/v1/match/queue", json={"model_id": str(model.id), "daily": True})
     assert response.status_code == 202
-    assert app.state.matchmaker.queued_users[user.id] == (model.id, today(), "Debate")
+    assert response.json()["queue"]["mode"] == "daily"
+    # One shared daily queue, whatever model the player picked; they keep their model.
+    assert app.state.matchmaker.queued_users[user.id].key == (DAILY_QUEUE_ID, today())
+    assert response.json()["queue"]["model_id"] == str(model.id)
 
 
 async def test_profile_shows_points_streak_and_rank(client, log_in, make_user, db_session):

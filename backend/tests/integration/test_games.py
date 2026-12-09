@@ -1,19 +1,33 @@
 """Multi-game API, matchmaking isolation, topic filtering, and engine persistence."""
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
-
-import pytest
 
 from app.engine.game_engine import GameEngine
 from app.engine.game_types import PoemGame, StoryGame
 from app.main import app
 from app.models import Topic
 from app.repositories.topic import TopicRepository
-from app.schemas import Verdict
+from app.schemas.verdict import CategoryScore, Scorecard, Verdict
 from app.services.arena import BYOM_ARENA_ID
-from app.services.matchmaking import Matchmaker
+from app.services.matchmaking import CLOUD_QUEUE_ID, Matchmaker
+from app.services.rewards import MatchReport, record_match
 from test_byom_queue import connect, paired_device
+
+
+def _sample_verdict() -> Verdict:
+    return Verdict(
+        scorecard=Scorecard(
+            argument_quality=CategoryScore(pro=4, con=3),
+            support_for_claims=CategoryScore(pro=4, con=3),
+            weighing_and_persuasiveness=CategoryScore(pro=4, con=3),
+            clarity_and_structure=CategoryScore(pro=4, con=3),
+        ),
+        winner="pro",
+        reason="Better imagery.",
+    )
 
 
 async def test_games_endpoint_requires_auth_and_lists_all_games(client, log_in, make_user):
@@ -57,7 +71,10 @@ async def test_queue_accepts_non_debate_game_and_normalizes_case(client, log_in,
 
     response = await client.post("/v1/match/queue", json={"model_id": str(model.id), "game": "poem"})
     assert response.status_code == 202
-    assert app.state.matchmaker.queued_users[user.id] == (model.id, None, "Poem")
+    assert response.json()["queue"]["game"] == "Poem"
+    entry = app.state.matchmaker.queued_users[user.id]
+    assert entry.key == (CLOUD_QUEUE_ID, None, "Poem")
+    assert entry.game == "Poem"
 
 
 async def test_matchmaker_isolates_cloud_quick_and_byom_queues_by_game():
@@ -77,15 +94,16 @@ async def test_matchmaker_isolates_cloud_quick_and_byom_queues_by_game():
         engine.assert_called_once()
         assert set(engine.call_args.args[1]) == {poem_p1, quick_poem}
         assert isinstance(engine.call_args.kwargs["game_type"], PoemGame)
-        assert mm.get_status(debate_p) == {"status": "queued"}
+        assert mm.get_status(debate_p)["status"] == "queued"
 
         mm.register(poem_p2, model_id, 1000, game="Poem")
         await mm.match_available_players()
         assert engine.call_count == 1
 
     # Cancel Quick Queue entry before pairing.
-    mm.register(poem_p1, None, 1000, game="Short Story")
-    mm.cancel(poem_p1)
+    story_quick = uuid4()
+    mm.register(story_quick, None, 1000, game="Short Story")
+    mm.cancel(story_quick)
     assert not mm.randomqueue
 
 
@@ -110,7 +128,7 @@ async def test_byom_matchmaking_isolates_games(client, log_in, make_user):
     engine.assert_called_once()
     assert set(engine.call_args.args[1]) == {u2.id, u3.id}
     assert isinstance(engine.call_args.kwargs["game_type"], StoryGame)
-    assert mm.get_status(u1.id) == {"status": "queued"}
+    assert mm.get_status(u1.id)["status"] == "queued"
 
 
 async def test_topic_repository_filters_by_game(db_session):
@@ -137,26 +155,29 @@ async def test_engine_runs_poem_match_and_history_records_game(client, log_in, m
     class PoemClient:
         calls = []
 
-        def __init__(self, model_name=None):
+        def __init__(self, model=None, **_kwargs):
             self.client = SimpleNamespace(close=AsyncMock())
 
-        async def stream(self, messages, max_tokens):
-            PoemClient.calls.append(messages)
+        async def stream(self, messages, max_tokens=80, phase="opening"):
+            PoemClient.calls.append((phase, messages))
             yield "Storm clouds gather."
 
     match_id = uuid4()
     engine = GameEngine(match_id, (p1.id, p2.id), model.id, game_type=PoemGame())
-    engine.both_connected.set()
+    engine.MATCH_INTRO_SECONDS = 0
+    engine.PAUSE_SECONDS = 0
+    engine.SPEAKER_GAP_SECONDS = 0
+    engine.TYPE_CHARS_PER_SECOND = 10_000
     for pid in (p1.id, p2.id):
         engine.connections[pid] = SimpleNamespace(send_json=AsyncMock())
+        engine.joined.add(pid)
         engine.prompts[pid] = "Use vivid imagery."
         engine.prompt_received[pid].set()
+    engine.both_joined.set()
     engine.judge_clients = SimpleNamespace(
-        judge=AsyncMock(return_value=Verdict(winner="pro", reason="Better imagery.")),
+        judge=AsyncMock(return_value=_sample_verdict()),
         client=SimpleNamespace(close=AsyncMock()),
     )
-
-    from contextlib import asynccontextmanager
 
     @asynccontextmanager
     async def session_ctx():
@@ -168,20 +189,19 @@ async def test_engine_runs_poem_match_and_history_records_game(client, log_in, m
     ):
         await engine.run()
 
-    assert len(PoemClient.calls) == 2
-    assert PoemClient.calls[0][1]["content"] == "Write your poem now."
-    state_msg = engine.connections[p1.id].send_json.call_args_list[0].args[0]
-    assert state_msg["type"] == "MATCH_STATE"
-    assert state_msg["payload"]["game"] == "Poem"
-    assert state_msg["payload"]["topic"]["game"] == "Poem"
+    # Two rounds (opening + rebuttal) x 2 players = 4 turns.
+    assert len(PoemClient.calls) == 4
+    sent_types = [call.args[0]["type"] for call in engine.connections[p1.id].send_json.call_args_list]
+    assert "SIDE_SELECTION_OPEN" not in sent_types
+    match_state = next(call.args[0] for call in engine.connections[p1.id].send_json.call_args_list if call.args[0]["type"] == "MATCH_STATE")
+    assert match_state["payload"]["game"] == "Poem"
+    assert match_state["payload"]["topic"]["game"] == "Poem"
 
-    # Record the match and verify match history exposes `game: "Poem"`.
-    from app.services.rewards import MatchReport, record_match
-    from datetime import UTC, datetime
+    await db_session.commit()
     await record_match(db_session, MatchReport(
         match_id=match_id, model_id=model.id, topic_id=poem_topic.id, challenge_day=None,
         sides=dict(engine.sides), result=engine.result, ended_at=datetime.now(UTC),
-        model_names=dict(engine.model_names), rating_ladder_slug=f"ladder-{model.id}", game="Poem",
+        model_names=dict(engine.model_names), rating_ladder_slug="cloud-arena", game="Poem",
     ))
     log_in(p1)
     [summary] = (await client.get(f"/v1/users/{p1.id}/matches")).json()["items"]

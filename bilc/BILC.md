@@ -2,7 +2,7 @@
 
 A Go CLI on the user's machine that connects their local LLM to the server so it can compete in the BYOM arena. It keeps one WebSocket open to the server and forwards each `TURN_REQUEST` to the local model, streaming the output back. Every message and endpoint it uses is defined in [PROTOCOL.md](../PROTOCOL.md). Do not invent any others.
 
-Implemented: the CLI, Ollama lifecycle, pairing and token rotation (`pair`, `unpair`, `status`), model config (`model set`), the connection, and match play: `bilc run` connects and plays its model's turns in BYOM matches until Ctrl-C. Also release builds and `install.sh`/`uninstall.sh`. `bilc run` also checks for updates on start. Still planned: `bilc update`, signed releases, and phases after `opening` (the server only sends opening turns so far).
+Implemented: the CLI, Ollama lifecycle, pairing and token rotation (`pair`, `unpair`, `status`), model config (`model set`, plus `model add`/`remove`/`list` to offer several models from one device), the connection, and match play: `bilc run` connects and plays the turns of whichever offered model each BYOM match asks for until Ctrl-C. Also release builds, `install.sh`/`uninstall.sh`, and a desktop app (see "Desktop app"). `bilc run` also checks for updates on start. Still planned: `bilc update`, and signed releases. A match sends each device two turns, `opening` then `rebuttal`.
 
 ## Principles
 
@@ -16,7 +16,7 @@ Implemented: the CLI, Ollama lifecycle, pairing and token rotation (`pair`, `unp
 ```
 bilc/
   cmd/bilc/main.go        CLI entry: parses commands, wires components
-  cmd/bilc/commands.go    pair, unpair, status, model set
+  cmd/bilc/commands.go    pair, unpair, status, model set/add/remove/list
   cmd/bilc/run.go         signal context, Ollama lifecycle, and the connection
   internal/ollama/        local service readiness and owned process cleanup
   internal/model/         model contract; OpenAI-compatible streaming client (openai.go)
@@ -29,9 +29,10 @@ bilc/
   .goreleaser.yaml        release builds (see "Updates")
   install.sh              install or update on Linux/macOS
   uninstall.sh            remove; --purge also unpairs and deletes config
+  app/                    the desktop app: its own Go module (Fyne, cgo) that runs the commands above
 ```
 
-Standard library first. Allowed third-party packages: a WebSocket library (`github.com/coder/websocket`), `github.com/zalando/go-keyring`, `github.com/creativeprojects/go-selfupdate`, `golang.org/x/sync/errgroup`. Anything else needs a reason in the PR. Code must pass `gofmt`, `go vet`, and `go test -race ./...`. No package-level mutable state.
+Standard library first. Allowed third-party packages: a WebSocket library (`github.com/coder/websocket`), `github.com/zalando/go-keyring`, `github.com/creativeprojects/go-selfupdate`, `golang.org/x/sync/errgroup`. Anything else needs a reason in the PR. The desktop app's module (`app/`) also uses `fyne.io/fyne/v2`, a cross-platform GUI toolkit that compiles to one native binary per OS; the CLI never imports it. Code must pass `gofmt`, `go vet`, and `go test -race ./...`. No package-level mutable state.
 
 ## Components
 
@@ -42,7 +43,7 @@ Responsibilities follow the design doc's class diagram. Package boundaries may f
 | **Auth** | Pairing (`/v1/bilc/register`), refresh→access token exchange (`/v1/bilc/token`), storing `bilc_id` + refresh token, refreshing the JWT before expiry (implemented) | Touch the socket or model |
 | **ConnectionManager** | Dial `/v1/bilc/ws` with the JWT, send `HELLO`, wait for `HELLO_ACK`, echo heartbeats, reconnect with exponential backoff (1 s → 30 s, with jitter), a single writer goroutine, close codes (implemented) | Interpret match messages |
 | **ModelInterface** | Talking to the local model (implemented) | Know about matches or the server |
-| **MatchHandler** | Handling `MATCH_ASSIGN`/`TURN_REQUEST`/`MATCH_END`/`FORFEIT`, one match at a time, per-turn deadlines, streaming `MATCH_RESPONSE`, mapping model failures to `ERROR` codes (implemented) | Retry a failed turn (the server decides outcomes) |
+| **MatchHandler** | Handling `MATCH_ASSIGN`/`TURN_REQUEST`/`MATCH_END`/`FORFEIT`/`MODEL_REMOVE`, one match at a time, per-turn deadlines, streaming `MATCH_RESPONSE`, mapping model failures to `ERROR` codes (implemented) | Retry a failed turn (the server decides outcomes) |
 | **UpdateManager** | Version checks (implemented) and self-update (PLANNED) | Update during a match |
 
 ```go
@@ -67,9 +68,9 @@ Match-handler tests use a fake implementing `model.Model`; neither Ollama nor co
 - A successful stream sends exactly one terminal `Done: true` chunk and closes. A failed stream sends a terminal non-nil `Err` and closes, without reporting successful completion. On cancellation, prompt closure is sufficient: the consumer checks `ctx.Err()`. Closure without a terminal result or cancellation is an incomplete-stream error.
 - The implementation owns sending and closing the channel. The consumer never closes it. Every blocking send must also select on `ctx.Done()` so abandoning a cancelled turn cannot leak a goroutine.
 
-`model.OpenAI` (`openai.go`) implements this. Failures wrap `model.ErrUnavailable` (unreachable) or `model.ErrBadResponse` (non-2xx, malformed, error event, or a stream that ends without `[DONE]` or a finish reason), so callers use `errors.Is` rather than parsing strings; context errors are kept. Only `delta.content` is forwarded, never reasoning fields. `Info` asks Ollama's `POST /api/show` (the base URL without `/v1`) for `parameter_size`, `quantization_level`, `family`, and the context length, which go into `HELLO`; a missing model fails `bilc run` with "run `ollama pull <name>`", and a server without that API gives no size (the server then counts it as large). `Warm` (`POST /api/generate` with `keep_alive`) loads the model when `MATCH_ASSIGN` arrives, so the first turn doesn't wait for it.
+`model.OpenAI` (`openai.go`) implements this. Failures wrap `model.ErrUnavailable` (unreachable) or `model.ErrBadResponse` (non-2xx, malformed, error event, or a stream that ends without `[DONE]` or a finish reason), so callers use `errors.Is` rather than parsing strings; context errors are kept. Only `delta.content` is forwarded, never reasoning fields. Requests send `reasoning_effort: "none"` so thinking models (qwen3, deepseek-r1) answer instead of spending the turn's `max_tokens` on hidden reasoning; a server that answers 400 to that is asked again without it. `Info` asks Ollama's `POST /api/show` (the base URL without `/v1`) for `parameter_size`, `quantization_level`, `family`, and the context length, which go into `HELLO`; a missing model fails `bilc run` with "run `ollama pull <name>`", and a server without that API gives no size (the server then counts it as large). `Warm` (`POST /api/generate` with `keep_alive`) loads the model when `MATCH_ASSIGN` arrives after the players’ sides are locked, so it can warm up during prompt composition.
 
-Wire structs belong in `internal/protocol/` and must mirror [PROTOCOL.md](../PROTOCOL.md), including the `{ type, payload }` envelope and JSON field names. The match handler retains `match_id`, `turn_id`, `phase`, and `deadline`, converts inference inputs to `model.TurnRequest`, and attaches `turn_id` when forwarding chunks as `MATCH_RESPONSE`. A `TURN_REQUEST` before any `MATCH_ASSIGN` (a restart mid-match) adopts its match; one for another match, or a second turn at once, gets `ERROR` `BILC_BUSY`. A repeated `MATCH_ASSIGN` for the current match (after a reconnect) is accepted quietly. Neither the model client nor Ollama lifecycle code imports match or connection code; the connection passes match messages to the handler through `conn.MessageHandler`. Game rules and prompt construction remain on the server.
+Wire structs belong in `internal/protocol/` and must mirror [PROTOCOL.md](../PROTOCOL.md), including the `{ type, payload }` envelope and JSON field names. The match handler retains `match_id`, `turn_id`, `phase`, and `deadline`, converts inference inputs to `model.TurnRequest`, and attaches `turn_id` when forwarding chunks as `MATCH_RESPONSE`. A `TURN_REQUEST` before any `MATCH_ASSIGN` (a restart mid-match) adopts its match; one for another match, or a second turn at once, gets `ERROR` `BILC_BUSY`. A repeated `MATCH_ASSIGN` for the current match (after a reconnect) is accepted quietly. `MODEL_REMOVE` (the player removed a model on the website) stops offering it at once, takes it out of the config file as `bilc model remove` would (the model stays downloaded in Ollama), and prints "Stopped offering <name>: …"; adding it again offers it on the next connection. Neither the model client nor Ollama lifecycle code imports match or connection code; the connection passes match messages to the handler through `conn.MessageHandler`. Game rules and prompt construction remain on the server.
 
 ### Context and concurrency ownership
 
@@ -81,7 +82,7 @@ Initial scope is local Ollama only, accessed through OpenAI Chat Completions (`P
 
 Implemented lifecycle: check `http://127.0.0.1:11434/api/version` with a 500 ms request timeout; otherwise start `ollama serve` from PATH. The child inherits local settings such as `OLLAMA_MODELS`, with `OLLAMA_HOST` pinned to `127.0.0.1:11434`; custom hosts are deferred. Startup has a 15 s deadline. Invalid HTTP responses fail explicitly. BILC detects an owned process exiting, and always waits for it during cleanup. Cancellation sends an interrupt where supported, falling back to a kill on unsupported platforms or after 3 s. Existing services are never stopped. These readiness checks do not load a model or run inference.
 
-Error mapping (implemented): model unreachable → `MODEL_UNAVAILABLE`; non-2xx or malformed stream → `MODEL_ERROR`; deadline passed → `MODEL_TIMEOUT`. `MATCH_ASSIGN` while busy → `BILC_BUSY`. A turn cancelled by `MATCH_END`, `FORFEIT`, a lost connection, or Ctrl-C sends nothing more.
+Error mapping (implemented): model unreachable → `MODEL_UNAVAILABLE`; non-2xx or malformed stream → `MODEL_ERROR`; deadline passed → `MODEL_TIMEOUT`. BILC sends the code with a fixed description because inference diagnostics may contain private text. `MATCH_ASSIGN` while busy → `BILC_BUSY`. A turn cancelled by `MATCH_END`, `FORFEIT`, a lost connection, or Ctrl-C sends nothing more.
 
 ## Commands
 
@@ -92,8 +93,11 @@ Error mapping (implemented): model unreachable → `MODEL_UNAVAILABLE`; non-2xx 
 | `bilc run --help` | Show command usage and flags (implemented) |
 | `bilc pair <code> [--server URL] [--name NAME]` | Register with a code from the web app's `/bilc` page; refuses if already paired (implemented) |
 | `bilc model set --model <name> [--url <base_url>]` | Configure the local model; `--url` defaults to local Ollama's `http://127.0.0.1:11434/v1` (implemented). `bilc run` checks the model is installed; checking here too is PLANNED |
-| `bilc run` | Ensure local Ollama is ready, check the model is installed, connect, and play BYOM matches until Ctrl-C, sending `DISCONNECT` on exit (implemented). Needs pairing and a model. Logs match start and end and turn sizes, never prompts |
-| `bilc status` | Version, server reachable, and whether the server still accepts the device (a token refresh) (implemented); model reachable is PLANNED |
+| `bilc model add --model <name>` (or `bilc model add <name>`) | Offer another model from the same model server (at most 16 in all). The first model offered becomes the default if none is set. Takes effect at the next `bilc run` (implemented) |
+| `bilc model remove --model <name>` | Stop offering a model; removing the default promotes the next one (implemented) |
+| `bilc model list` | The offered models, default first (implemented) |
+| `bilc run` | Ensure local Ollama is ready, check the default model is installed (other offered models that aren't are skipped with a warning), connect offering them all in `HELLO.models`, and play BYOM matches until Ctrl-C, sending `DISCONNECT` on exit (implemented). Needs pairing and a model. Logs match start and end and turn sizes, never prompts |
+| `bilc status` | Version, server reachable, and whether the server still accepts the device (a token refresh), then `Device:  <bilc_id>` once it does (implemented); model reachable is PLANNED |
 | `bilc update` | Update now (PLANNED; re-run `install.sh` meanwhile) |
 | `bilc unpair` | Delete local credentials (revoke from the web app too) (implemented) |
 
@@ -117,9 +121,23 @@ Help and version go to stdout; progress and errors go to stderr. Invalid command
 - **macOS:** `~/Library/Application Support/chickenfaight/bilc`. `XDG_CONFIG_HOME` is ignored.
 - **Linux:** `$XDG_CONFIG_HOME/chickenfaight/bilc`, or `~/.config/chickenfaight/bilc` when that variable is unset or empty.
 
+On macOS and Linux, BILC creates missing directories as needed and checks the path before loading settings. The config directory and regular `config.json` must belong to the current user and disallow writes by other users. BILC rejects untrusted parent directories and suggests using a directory under your home folder.
+
 For a second device on either OS, export `BILC_CONFIG_DIR="$HOME/.bilc-b"` in a separate terminal and keep it set for all that device's commands (`pair`, `model set`, `run`, `status`, and `unpair`). Leave it unset for the first device. Pair each directory separately instead of copying an existing config: the stored `bilc_id` identifies the device, and keychain entries are keyed by that ID. See [CONTRIBUTING.md](../CONTRIBUTING.md#bilc) for the two-account walkthrough and rebuilding older binaries.
 
-The config holds `server_url`, `model.base_url`, `model.name`, and `bilc_id`. It never holds secrets. `server_url` defaults to `main.defaultServerURL`: `http://localhost:8000`, or the `BILC_SERVER_URL` repository variable in release builds. If `model.base_url` is not a loopback address, warn on every start: prompts leave the machine. If `server_url` is plain `http://` to another machine, warn that credentials travel unencrypted.
+The config holds `server_url`, `model.base_url`, `model.name` (the default model), `models` (more offered models, on the same `base_url`), and `bilc_id`. It never holds secrets. `server_url` defaults to `main.defaultServerURL`: `http://localhost:8000`, or the `BILC_SERVER_URL` repository variable in release builds. If `model.base_url` is not a loopback address, warn on every start: prompts leave the machine. If `server_url` is plain `http://` to another machine, warn that credentials travel unencrypted.
+
+Every pairing with a custom server requires `bilc pair <code> --server URL`, including when re-pairing a device that already has that server saved. The saved URL is used for the paired device's subsequent commands.
+
+## Desktop app
+
+`bilc/app/` builds `bilc-app`: one window for players who'd rather not use a terminal. It holds no game logic; every action is an `ollama` or `bilc` command. It reads `ollama list`, `bilc model list`, and `bilc status` and walks the player through three steps: **Get Ollama**, **Add a model** (one Add both downloads with `ollama pull`, showing progress and a Cancel, and offers with `bilc model add`; offered models that aren't downloaded get a Download button), and **Connect to your account** (`bilc pair` with a code from the website, normalized to `ABCD-EFGH`). Only the first unfinished step is open; finished ones show a ✓ and a summary, with Change to reopen them; later ones wait. Then **Play** runs `bilc run` and turns what it prints into a status (Starting, Online, In a debate, Reconnecting, Stopped with the reason), restarting it when the offered models change. Failures are shown on their step in plain words (`status.go`, `friendly`), not as raw output; the full log of commands and output is always shown under Log (a `TextGrid`, redrawn at most every 200 ms, with Ollama's progress redraws collapsed into one line, so a download doesn't slow the window). It re-reads this computer in two goes: `ollama list` and `bilc model list` show at once, then `bilc status`, which asks the server. When `bilc run` prints that a model was removed on the website, the app says so on step 2 and re-reads; if no model is left, it stops playing and asks for one. Installers that need a password (Ollama on Linux, BILC itself on Linux and macOS) open in a terminal, and the step ticks itself off when they finish; on macOS, Ollama's download page opens. It starts `ollama serve` only when a download needs it and Ollama isn't running, and stops it on exit along with `bilc run` (SIGINT, so the device disconnects cleanly; killed on Windows).
+
+- **Finding BILC:** `$BILC_PATH`, else a `bilc` beside the app, else `PATH` plus the usual install directories (`~/.local/bin`, `~/go/bin`, `/usr/local/bin`, `/opt/homebrew/bin`), since macOS apps start with a minimal `PATH`. Release builds (`-tags bundled`) carry the CLI inside the app; if none of those find one, the app writes its copy to `~/.local/bin/bilc` (`%LOCALAPPDATA%\Programs\bilc\bilc.exe` on Windows) and hides Install BILC.
+- **Settings:** an optional server URL (passed to `bilc pair --server`) and the website URL (default set at build time with `-X main.siteURL=...`), saved in Fyne's preferences. Names and chickens are edited on the website only.
+- **Build:** cgo plus, on Linux, `gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev`. `cd bilc/app && go build -o bilc-app .`; `go test ./...` there also walks the window through a first run with Fyne's test driver (`BILC_APP_SNAPSHOT=dir` saves a picture of each stage). `app/package.sh` builds this OS's download into `app/dist/`, and release CI runs it on each OS. Every download is one file with the CLI inside, never an archive to unpack: `bilc-app_linux_amd64.deb` (installs `bilc-app`, `bilc`, a launcher, and the icon), the plain binary `bilc-app_linux_amd64`, `bilc-app_darwin_universal.dmg` (`BILC.app` for Apple silicon and Intel, ad hoc signed), and `bilc-app_windows_amd64.exe`. They're unsigned, so macOS and Windows warn on first open. The website links straight to these files through GitHub's `releases/latest/download/` URLs, which works because app releases are never marked latest.
+- **Website link:** the site's Open BILC app button opens `chickenfaight-bilc://open?…` (PROTOCOL.md, "BILC app link"; `link.go`). Only one copy runs per user (per `dev.sh` instance): a second one hands its link, or just a request to come forward, to the first over `bilc-app.sock` in the config folder and quits. The app registers the scheme itself on Linux (a hidden desktop entry in `~/.local/share/applications` plus `xdg-mime`, skipped for the `.deb`, whose launcher declares it; a `dev.sh` copy passes on its `BILC_APP_INSTANCE` and `BILC_PATH`, and the last copy started wins) and on Windows (`HKCU\Software\Classes`); the macOS bundle declares it in `Info.plist`.
+- **Several at once:** `bilc/app/dev.sh A B` builds bilc and the app into `bilc/dist/dev/`, starts Ollama once if it isn't running, and opens one copy per name. `BILC_APP_INSTANCE=<name>` gives a copy its own settings, a "(name)" window title, and, unless `BILC_CONFIG_DIR` is set, its own bilc config under `<config dir>/chickenfaight/bilc-instances/<name>`, so each is a separate device. Pair each to a different account to play one against the other in the BYOM arena.
 
 ## Updates
 

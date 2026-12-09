@@ -9,6 +9,8 @@ from .schemas import (
     PromptSubmission,
     Rating,
     TopicRead,
+    Friend,
+    FriendList,
     UserProfile,
     UserPublic,
     UserRead,
@@ -19,12 +21,15 @@ from .schemas import (
     ChallengeToday,
     TipsTip,
     UserSearchPage,
-    Verdict,
 )
+from .verdict import Scorecard, Verdict
 from .topic import AdminTopic, AdminTopicsPage, TopicUpload, TopicUploadResult
 from .match import MatchHistoryPage, MatchRead, MatchSummary, ParticipantRead, TurnRead
 from .bilc import (
     BilcDeviceRead,
+    BilcModelRead,
+    BilcModelUpdate,
+    Chicken,
     BilcRegister,
     BilcRegistered,
     BilcRelease,
@@ -32,10 +37,14 @@ from .bilc import (
     BilcTokenRequest,
     BilcTokens,
     Hello,
+    HelloModel,
     PairingCodeRead,
 )
 
 __all__ = [
+    "BilcModelRead",
+    "BilcModelUpdate",
+    "Chicken",
     "ArenaStats",
     "FriendshipStatus",
     "FriendsPage",
@@ -51,6 +60,8 @@ __all__ = [
     "PromptSubmission",
     "Rating",
     "TopicRead",
+    "Friend",
+    "FriendList",
     "AdminTopic",
     "AdminTopicsPage",
     "TopicUpload",
@@ -65,6 +76,7 @@ __all__ = [
     "ChallengeToday",
     "TipsTip",
     "UserSearchPage",
+    "Scorecard",
     "Verdict",
     "BilcDeviceRead",
     "BilcRegister",
@@ -74,5 +86,6 @@ __all__ = [
     "BilcTokenRequest",
     "BilcTokens",
     "Hello",
+    "HelloModel",
     "PairingCodeRead",
 ]

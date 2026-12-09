@@ -1,51 +1,59 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { profileHref } from "../lib/routes";
+import Avatar from "./avatar";
 import Icon from "./line-icon";
 import InfoDialog, { type DetailTitle } from "./info-dialog";
+import PopoverMenu from "./popover-menu";
+import { showQueueIndicator, useQueue } from "./providers/queue-provider";
 import { useSession } from "./providers/session-provider";
+import QueueStatusIndicator from "./queue-status-indicator";
+import { MobileNavigation } from "./sidebar";
 import UserSearch from "./user-search";
 
-const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white";
-const panel = "rounded-3xl border border-white/[0.07] bg-[#202124]";
+const menuItem = "block w-full rounded-control px-4 py-3 text-left transition-colors duration-(--duration-fast) hover:bg-white/[0.06] focus-ring";
 
-// The app's top bar: wordmark, navigation, player search, and the profile menu.
-export default function SiteHeader({ current, query }: { current?: "play" | "leaderboards"; query?: string }) {
+export function Wordmark({ compact = false }: { compact?: boolean }) {
+  return <span translate="no" className={`whitespace-nowrap font-extrabold tracking-[-0.04em] ${compact ? "text-lg max-[359px]:text-base sm:text-xl" : "text-xl"}`}>chicken<span className="text-accent">fAIght.</span></span>;
+}
+
+// The header holds the queue, help, search, and account actions.
+export default function SiteHeader({ query }: { current?: "play" | "leaderboards"; query?: string }) {
   const { user, status: session, logout, loggingOut, logoutError } = useSession();
-  const [menu, setMenu] = useState(false);
+  const queueStatus = useQueue();
+  const queueVisible = usePathname() !== "/" && showQueueIndicator(queueStatus);
   const [detail, setDetail] = useState<DetailTitle | null>(null);
-  const profileButton = useRef<HTMLButtonElement>(null);
-
-  async function signOut() {
-    if (await logout()) setMenu(false);
-  }
+  const name = user?.username || user?.tag || (session === "in" ? "Player" : "Guest player");
 
   return (
     <>
-      <header className="z-20 flex h-16 shrink-0 xl:h-[76px] items-center justify-between border-b border-white/[0.07] px-6 xl:px-10">
-      <Link href="/" className={`flex items-center gap-2.5 rounded-xl ${focus}`} aria-label="Chicken fAIght home"><span className="text-[#f04b58]"></span><span className="text-xl font-extrabold tracking-[-0.06em]">chicken<span className="text-[#f04b58]">fAIght</span><span className="text-[#f04b58]">.</span></span></Link>
-      <nav aria-label="Main navigation" className="flex h-full items-center gap-8 text-sm font-semibold">
-        <Link href="/" aria-current={current === "play" ? "page" : undefined} className={`flex h-full items-center border-b-2 ${current === "play" ? "border-[#f04b58] text-white" : "border-transparent text-zinc-400 hover:text-white"} ${focus}`}>Play</Link>
-        <Link href="/leaderboards" aria-current={current === "leaderboards" ? "page" : undefined} className={`flex h-full items-center border-b-2 ${current === "leaderboards" ? "border-[#f04b58] text-white" : "border-transparent text-zinc-400 hover:text-white"} ${focus}`}>Leaderboards</Link>
-        <button onClick={() => setDetail("How to play")} className={`text-zinc-400 hover:text-white ${focus}`}>How to play</button>
-      </nav>
-      <div className="flex items-center gap-4">
-      <UserSearch key={query} initialQuery={query} />
-      <div className="relative" onMouseEnter={() => setMenu(true)} onMouseLeave={() => setMenu(false)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(false); }} onKeyDown={(event) => { if (event.key === "Escape") { setMenu(false); profileButton.current?.focus(); } }}>
-        <button ref={profileButton} aria-expanded={menu} aria-controls="profile-options" onClick={() => setMenu(true)} className={`flex items-center gap-3 rounded-xl px-2 py-2 text-left ${focus}`}>
-          <span className="flex h-10 w-10 items-center justify-center rounded-full border border-[#f04b58]/30 bg-[#f04b58]/10 text-sm font-bold text-[#ff7882]">{(user?.username || user?.tag)?.slice(0, 2).toUpperCase() || "CF"}</span>
-          <span><span className="block max-w-36 truncate text-xs font-bold">{user?.username || user?.tag || (session === "in" ? "Player" : "Guest player")}</span>{!user && <span className="mt-1 block text-[10px] text-zinc-400">{session === "loading" ? "Checking session…" : session === "error" ? "Session unavailable" : "Lobby preview"}</span>}</span>
-          <Icon name="chevron" className="h-4 w-4 text-zinc-400" />
-        </button>
-        {menu && <div id="profile-options" className="absolute right-0 top-full w-56 pt-2"><div className={`${panel} p-2 text-sm`}>
-          {session === "in" ? <><Link href={user?.tag ? profileHref(user.tag) : "/profile/me"} className={`block rounded-xl px-4 py-3 hover:bg-white/5 ${focus}`}>My profile</Link><button disabled={loggingOut} onClick={signOut} className={`w-full rounded-xl px-4 py-3 text-left text-[#ff7882] hover:bg-white/5 disabled:opacity-50 ${focus}`}>{loggingOut ? "Signing out…" : "Sign out"}</button></> : <Link href="/login" className={`block rounded-xl px-4 py-3 hover:bg-white/5 ${focus}`}>Sign in</Link>}
-          {logoutError && <p role="alert" className="px-4 py-2 text-xs text-red-300">{logoutError}</p>}
-        </div></div>}
-      </div>
-      </div>
-    </header>
+      <header style={{ viewTransitionName: "site-header" }} className={`${queueVisible ? "sticky top-0" : "relative"} z-20 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-line bg-canvas/75 px-gutter backdrop-blur-sm max-[359px]:px-3 xl:h-[76px]`}>
+        <Link href="/" className={`shrink-0 rounded-control focus-ring ${queueVisible ? "max-[479px]:hidden" : ""}`} aria-label="chickenfAIght. home"><Wordmark compact /></Link>
+        {queueVisible && <QueueStatusIndicator status={queueStatus} />}
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-4">
+          <button type="button" onClick={() => setDetail("How to play")} className="hidden min-h-11 shrink-0 items-center rounded-control px-2 text-sm font-semibold text-ink-muted transition-colors duration-(--duration-fast) hover:text-ink focus-ring lg:flex">How to play</button>
+          <MobileNavigation onHelp={() => setDetail("How to play")} />
+          <UserSearch key={query} initialQuery={query} compact={queueVisible} />
+          <PopoverMenu label="Profile options" buttonClassName="flex h-11 min-w-11 items-center justify-center rounded-control text-left transition-colors duration-(--duration-fast) hover:bg-white/[0.04] focus-ring lg:h-auto lg:gap-3 lg:px-2 lg:py-2"
+            button={<>
+              <Avatar name={name} url={user?.avatar_url ?? null} size={36} />
+              <span className="max-[1100px]:sr-only"><span className="block max-w-36 truncate text-xs font-bold">{name}</span>{!user && <span className="mt-1 block text-xs text-ink-muted">{session === "loading" ? "Checking session…" : session === "error" ? "Session unavailable" : "Lobby preview"}</span>}</span>
+              <Icon name="chevron" className="hidden h-4 w-4 text-ink-muted lg:block" />
+            </>}>
+            {session === "in"
+              ? <>
+                  <Link href={user?.tag ? profileHref(user.tag) : "/profile/me"} className={menuItem}>My profile</Link>
+                  <Link href="/settings" className={menuItem}>Settings</Link>
+                  <button type="button" aria-disabled={loggingOut} onClick={() => { if (!loggingOut) void logout(); }} className={`${menuItem} text-accent-ink aria-disabled:opacity-50`}>{loggingOut ? "Signing out…" : "Sign out"}</button>
+                </>
+              : <Link href="/login" className={menuItem}>Sign in</Link>}
+            {logoutError && <p role="alert" className="px-4 py-2 text-xs text-danger">{logoutError}</p>}
+          </PopoverMenu>
+        </div>
+      </header>
       <InfoDialog title={detail} onClose={() => setDetail(null)} />
     </>
   );

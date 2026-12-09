@@ -14,7 +14,7 @@ async def arena_stats(session: AsyncSession, user: User) -> ArenaStats:
         select(Match.id)
         .join(MatchParticipant, MatchParticipant.match_id == Match.id)
         .where(MatchParticipant.user_id == user.id,
-               Match.status.in_([MatchStatus.COMPLETED, MatchStatus.FORFEITED]))
+               Match.status.in_([MatchStatus.COMPLETED, MatchStatus.FORFEITED]), Match.custom.is_(False))
     )
     totals = await session.execute(results.with_only_columns(
         func.count(), func.count().filter(won),

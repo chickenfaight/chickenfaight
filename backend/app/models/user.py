@@ -31,6 +31,9 @@ class User(Base):
     points: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     streak: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     last_played_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Equipped cosmetics (app/services/leagues.py); null shows none. Only owned ones can be equipped.
+    title_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    frame_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

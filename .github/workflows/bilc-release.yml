@@ -13,7 +13,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The desktop app (BILC.md, "Desktop app") needs cgo, so each OS builds its own download, one
+  # file with the CLI inside: a .deb and a plain binary for Linux, a universal .dmg for macOS, and an
+  # .exe for Windows. Unsigned: macOS and Windows warn on first open.
+  app:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, os: linux }
+          - { runner: macos-15, os: darwin }
+          - { runner: windows-2025, os: windows }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: bilc/app
+    steps:
+      - name: Download tagged source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: bilc/app/go.mod
+          cache-dependency-path: bilc/app/go.sum
+
+      - name: Install build headers
+        if: matrix.os == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev
+
+      - name: Build the download
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          BILC_SERVER_URL: ${{ vars.BILC_SERVER_URL }}
+          BILC_SITE_URL: ${{ vars.BILC_SITE_URL }}
+        run: VERSION="${RELEASE_TAG#bilc/v}" ./package.sh
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: bilc-app-${{ matrix.os }}
+          path: bilc/app/dist/bilc-app_*
+
   release:
+    needs: app
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -77,6 +122,16 @@ jobs:
           kill "$server"
           test "$("$RUNNER_TEMP/bin/bilc" version)" = "bilc $VERSION"
 
+      - name: Add the desktop apps
+        uses: actions/download-artifact@v6
+        with:
+          pattern: bilc-app-*
+          path: bilc/dist
+          merge-multiple: true
+
+      - name: Add the desktop apps to checksums.txt
+        run: (cd dist && sha256sum bilc-app_* >> checksums.txt)
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,5 +143,5 @@ jobs:
             --verify-tag \
             --latest \
             --title "BILC $VERSION" \
-            --notes "Install or update on Linux and macOS: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/bilc/install.sh | sh\`. Windows: download the zip for your CPU. Verify downloads against checksums.txt." \
-            dist/*.tar.gz dist/*.zip dist/checksums.txt install.sh uninstall.sh
+            --notes "Install or update on Linux and macOS: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/bilc/install.sh | sh\`. Windows: download the zip for your CPU. Desktop app (unsigned, the CLI included): Ubuntu/Debian bilc-app_linux_amd64.deb, macOS bilc-app_darwin_universal.dmg (right-click BILC and choose Open the first time), Windows bilc-app_windows_amd64.exe (More info, then Run anyway). Verify downloads against checksums.txt." \
+            dist/*.tar.gz dist/*.zip dist/bilc-app_* dist/checksums.txt install.sh uninstall.sh

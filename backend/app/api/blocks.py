@@ -1,10 +1,10 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.friends import write_limit
+from app.api.friends import friendship_changed, write_limit
 from app.api.rate_limit import rate_limit
 from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
@@ -27,8 +27,9 @@ async def list_blocked(
 
 # Blocking changes friendships too, so it shares the friends routes' write budget.
 @router.put("/{user_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[write_limit])
-async def block(user_id: UUID, user: CurrentUserDependency, session: SessionDependency) -> None:
+async def block(user_id: UUID, request: Request, user: CurrentUserDependency, session: SessionDependency) -> None:
     await FriendService(session).block(user, user_id)
+    friendship_changed(request, user.id, user_id, friends=False)
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[write_limit])

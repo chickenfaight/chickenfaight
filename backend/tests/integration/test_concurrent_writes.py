@@ -136,7 +136,8 @@ async def test_overlapping_results_preserve_rewards_ratings_and_one_daily_bonus(
             assert (a.points, b.points, a.streak, b.streak) == (90, 70, 1, 1)
             ratings = list(await session.scalars(select(Rating).where(Rating.ladder_id == ladder.id)))
             assert all(r.games_played == 2 for r in ratings)
-            assert sorted(r.elo for r in ratings) == [969, 1031]
+            # Both matches are placement matches (K = 64).
+            assert sorted(r.elo for r in ratings) == [942, 1058]
             assert await session.scalar(select(func.count()).select_from(ChallengeCompletion).where(ChallengeCompletion.user_id.in_([first.id, second.id]))) == 2
     finally:
         async with AsyncSession(db_engine) as session:

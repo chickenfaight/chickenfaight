@@ -1,34 +1,46 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
-import Icon from "./line-icon";
-
-const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white";
+import { JUDGE_RUBRIC } from "../lib/judge-rubric";
+import { JUDGE_CATEGORIES, MAX_CATEGORY_SCORE, MAX_TOTAL_SCORE } from "../lib/protocol";
+import Modal from "./modal";
 
 const details = {
-  "How to play": { intro: "Your words. Your strategy. Your AI.", items: ["Choose a game mode and an AI model, then join the matchmaking queue.", "Once matched, you’ll enter a dedicated arena and write one prompt to guide your AI.", "Watch your AI generate its response for that game’s topic or theme.", "An AI judge picks the winner. Your rating belongs to that model’s ladder."] },
-  "Bring your own model": { intro: "Homegrown intelligence. Same arena.", items: ["The BYOM arena connects a model on your machine through BILC, the BYOM Interface Layer Client.", "Device pairing is easy and can be found on the left sidebar."] },
-} satisfies Record<string, { intro: string; items: string[] }>;
+  "How to play": [
+    "Choose a game mode and use Quick Queue or a specific model to find a match.",
+    "In Debate, pick Pro or Con (the first pick locks both sides). Then write one strategy prompt before the timer ends.",
+    "Watch your AI compete across opening and response rounds, then see how the judge scored both sides.",
+  ],
+  "Bring your own model": [
+    "Connect a model running on your computer through BILC, the BYOM Interface Layer Client.",
+    "Open Local models in the navigation to pair a device.",
+  ],
+} satisfies Record<string, string[]>;
 
 export type DetailTitle = keyof typeof details;
 
 // Modal explaining a lobby feature; open while `title` is set. Closing (button or Escape) calls `onClose`.
 export default function InfoDialog({ title, onClose }: { title: DetailTitle | null; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
   const shown = title ?? "How to play";
-
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (title && !element.open) element.showModal();
-    else if (!title && element.open) element.close();
-  }, [title]);
-
   return (
-      <dialog ref={dialog} onClose={onClose} aria-labelledby={titleId} className="fixed inset-0 m-auto w-[min(520px,90vw)] rounded-3xl border border-white/10 bg-[#202124] p-8 text-[#f5f3ef] backdrop:bg-black/70">
-      <div className="flex items-center justify-between gap-4"><h2 id={titleId} className="text-xl font-bold">{shown}</h2><button autoFocus onClick={() => dialog.current?.close()} aria-label="Close" className={`rounded-xl p-2 hover:bg-white/5 ${focus}`}><Icon name="cross" /></button></div>
-      <p className="mt-3 text-sm text-[#ff7882]">{details[shown].intro}</p><ol className="mt-6 space-y-4">{details[shown].items.map((item, i) => <li key={item} className="flex gap-3 text-sm leading-relaxed text-zinc-300"><span className="font-mono text-zinc-500">0{i + 1}</span>{item}</li>)}</ol>
-    </dialog>
+    <Modal open={title !== null} title={shown} onClose={onClose} closable>
+      <ol className="mt-4 list-decimal space-y-3 pl-5 text-sm leading-relaxed text-ink-muted marker:font-semibold marker:text-accent-ink">
+        {details[shown].map((item) => <li key={item} className="pl-1">{item}</li>)}
+      </ol>
+      {shown === "How to play" && <section aria-labelledby="how-to-play-scoring" className="mt-5 border-t border-line pt-5">
+        <h3 id="how-to-play-scoring" className="text-base font-semibold">How the judge scores</h3>
+        <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+          The judge gives each opening 0–{MAX_CATEGORY_SCORE} points per category. The higher total out of {MAX_TOTAL_SCORE} wins. If totals tie, the judge picks a winner and explains the deciding difference.
+        </p>
+        <dl className="mt-4 space-y-3 text-sm leading-relaxed">
+          {JUDGE_CATEGORIES.map(category => {
+            const { label, description } = JUDGE_RUBRIC[category];
+            return <div key={category}>
+              <dt className="font-semibold">{label}</dt>
+              <dd className="text-ink-muted">{description}</dd>
+            </div>;
+          })}
+        </dl>
+      </section>}
+    </Modal>
   );
 }

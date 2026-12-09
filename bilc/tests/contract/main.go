@@ -28,8 +28,11 @@ func run() error {
 	if len(os.Args) != 4 {
 		return fmt.Errorf("expected server, code, fake model URL")
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
+	// Playwright normally stops the client. Bound its lifetime if the runner dies.
+	watchdog, stopWatchdog := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer stopWatchdog()
+	ctx, stopSignals := signal.NotifyContext(watchdog, os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	client := &auth.Client{ServerURL: os.Args[1]}
 	registration, err := client.Register(ctx, auth.RegisterRequest{PairingCode: os.Args[2], DeviceName: "Contract device", Platform: "test", ClientVersion: "0.1.0"})
 	if err != nil {
@@ -38,15 +41,18 @@ func run() error {
 	store := &memoryStore{token: registration.RefreshToken}
 	session := &auth.Session{Client: client, Store: store, BilcID: registration.BilcID}
 	local := &model.OpenAI{BaseURL: os.Args[3], Name: "contract-model"}
-	handler := &match.Handler{Model: local}
+	handler := &match.Handler{Model: local, DefaultName: "contract-model"}
 	defer handler.Wait()
+	offered := protocol.HelloModel{Name: "contract-model", Metadata: map[string]any{"parameter_size": "3B"}}
 	manager := &conn.Manager{
 		URL:   strings.Replace(os.Args[1], "http://", "ws://", 1) + "/v1/bilc/ws",
 		Token: session.AccessToken, Handler: handler,
-		Hello: protocol.Hello{ProtocolVersion: 1, ClientVersion: "0.1.0", Platform: "test", Model: protocol.HelloModel{Name: "contract-model", Metadata: map[string]any{"parameter_size": "3B"}}},
+		Hello: protocol.Hello{ProtocolVersion: 1, ClientVersion: "0.1.0", Platform: "test", Model: offered, Models: []protocol.HelloModel{offered}},
 	}
-	time.AfterFunc(25*time.Second, cancel)
-	return manager.Run(ctx)
+	if err := manager.Run(ctx); err != nil {
+		return err
+	}
+	return watchdog.Err()
 }
 
 func main() {

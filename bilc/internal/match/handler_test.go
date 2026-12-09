@@ -188,8 +188,8 @@ func TestModelFailuresMapToErrorCodes(t *testing.T) {
 		m    *fakeModel
 		code string
 	}{
-		"bad response":      {&fakeModel{deltas: []string{"half"}, err: fmt.Errorf("%w: boom", model.ErrBadResponse)}, protocol.CodeModelError},
-		"unreachable":       {&fakeModel{setupErr: fmt.Errorf("%w: refused", model.ErrUnavailable)}, protocol.CodeModelUnavailable},
+		"bad response":      {&fakeModel{deltas: []string{"half"}, err: fmt.Errorf("%w: test-only response diagnostic", model.ErrBadResponse)}, protocol.CodeModelError},
+		"unreachable":       {&fakeModel{setupErr: fmt.Errorf("%w: test-only connection diagnostic", model.ErrUnavailable)}, protocol.CodeModelUnavailable},
 		"closed early":      {&fakeModel{deltas: []string{"half"}, closeNow: true}, protocol.CodeModelError},
 		"deadline passed":   {&fakeModel{hang: true}, protocol.CodeModelTimeout},
 		"setup bad request": {&fakeModel{setupErr: fmt.Errorf("%w: HTTP 400", model.ErrBadResponse)}, protocol.CodeModelError},
@@ -202,8 +202,8 @@ func TestModelFailuresMapToErrorCodes(t *testing.T) {
 			}
 			h.Handle(ctx, turnRequest("t1", "m1", deadline), w.send)
 			e := errorCode(t, w.waitFor(t, protocol.TypeError))
-			if e.Code != tc.code || e.TurnID != "t1" {
-				t.Fatalf("error = %+v, want %s", e, tc.code)
+			if e != (protocol.Error{Code: tc.code, Message: "Local model turn failed", TurnID: "t1"}) {
+				t.Fatalf("error = %+v, want %s with a fixed description for turn t1", e, tc.code)
 			}
 			h.Wait()
 			for _, r := range w.responses() {
@@ -301,5 +301,82 @@ func TestMalformedMatchMessages(t *testing.T) {
 	}
 	if h.Handle(ctx, protocol.Envelope{Type: "SOMETHING_ELSE"}, w.send) {
 		t.Fatal("non-match message reported as handled")
+	}
+}
+
+func TestMatchAssignPicksAnOfferedModel(t *testing.T) {
+	fallback, small := &fakeModel{deltas: []string{"default"}}, &fakeModel{deltas: []string{"small"}}
+	h := &Handler{Model: fallback, DefaultName: "llama3.2:3b", Models: map[string]model.Model{"qwen3:1.7b": small}}
+	w := newWire()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); h.Wait() })
+
+	h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: "m1", Side: "pro", Model: "qwen3:1.7b"}), w.send)
+	h.Handle(ctx, turnRequest("t1", "m1", time.Minute), w.send)
+	h.Wait()
+	if len(small.got) != 1 || len(fallback.got) != 0 {
+		t.Fatalf("small got %d turns, default got %d", len(small.got), len(fallback.got))
+	}
+
+	// Naming the default, or no model, plays the default.
+	h.Handle(ctx, envelope(protocol.TypeMatchEnd, protocol.MatchEnd{MatchID: "m1", Status: "completed"}), w.send)
+	h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: "m2", Side: "con", Model: "llama3.2:3b"}), w.send)
+	h.Handle(ctx, turnRequest("t2", "m2", time.Minute), w.send)
+	h.Wait()
+	if len(fallback.got) != 1 {
+		t.Fatalf("default got %d turns", len(fallback.got))
+	}
+}
+
+func TestAModelThatIsNotOfferedNeverPlays(t *testing.T) {
+	fallback := &fakeModel{deltas: []string{"default"}}
+	h := &Handler{Model: fallback, DefaultName: "llama3.2:3b"}
+	w := newWire()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); h.Wait() })
+	h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: "m1", Side: "pro", Model: "../../etc/passwd"}), w.send)
+	h.Handle(ctx, turnRequest("t1", "m1", time.Minute), w.send)
+	if code := errorCode(t, w.waitFor(t, protocol.TypeError)).Code; code != protocol.CodeModelUnavailable {
+		t.Fatalf("code = %q", code)
+	}
+	if len(fallback.got) != 0 {
+		t.Fatal("the default played instead")
+	}
+}
+
+func TestAModelRemovedOnTheWebsiteStopsPlaying(t *testing.T) {
+	fallback, small := &fakeModel{deltas: []string{"default"}}, &fakeModel{deltas: []string{"small"}}
+	var removed []string
+	h := &Handler{Model: fallback, DefaultName: "llama3.2:3b", Models: map[string]model.Model{"qwen3:1.7b": small},
+		OnRemove: func(name string) error { removed = append(removed, name); return nil }}
+	w := newWire()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); h.Wait() })
+
+	h.Handle(ctx, envelope(protocol.TypeModelRemove, protocol.ModelRemove{}), w.send)
+	if code := errorCode(t, w.waitFor(t, protocol.TypeError)).Code; code != protocol.CodeBadMessage {
+		t.Fatalf("code = %q", code)
+	}
+	if !h.Handle(ctx, envelope(protocol.TypeModelRemove, protocol.ModelRemove{Name: "llama3.2:3b"}), w.send) {
+		t.Fatal("MODEL_REMOVE is the handler's")
+	}
+	if len(removed) != 1 || removed[0] != "llama3.2:3b" {
+		t.Fatalf("removed %v from the config", removed)
+	}
+	// Neither by name nor as the default does it play again; the other model still does.
+	for i, name := range []string{"llama3.2:3b", ""} {
+		match, w := fmt.Sprintf("m%d", i), newWire()
+		h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: match, Side: "pro", Model: name}), w.send)
+		h.Handle(ctx, turnRequest("t"+match, match, time.Minute), w.send)
+		if code := errorCode(t, w.waitFor(t, protocol.TypeError)).Code; code != protocol.CodeModelUnavailable {
+			t.Fatalf("code = %q", code)
+		}
+		h.Handle(ctx, envelope(protocol.TypeMatchEnd, protocol.MatchEnd{MatchID: match, Status: "completed"}), w.send)
+	}
+	h.Handle(ctx, envelope(protocol.TypeMatchAssign, protocol.MatchAssign{MatchID: "m9", Side: "pro", Model: "qwen3:1.7b"}), w.send)
+	h.Handle(ctx, turnRequest("t9", "m9", time.Minute), w.send)
+	h.Wait()
+	if len(fallback.got) != 0 || len(small.got) != 1 {
+		t.Fatalf("default got %d turns, small got %d", len(fallback.got), len(small.got))
 	}
 }

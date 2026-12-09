@@ -1,7 +1,7 @@
 """Lifecycle regressions: fake clocks/sockets/models, no real DB or provider."""
 import asyncio
 from json import JSONDecodeError
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -10,9 +10,10 @@ import pytest
 from fastapi import WebSocketDisconnect
 
 from app.engine.game_engine import ConnectionActivity, GameEngine
+from app.services.challenge import today
 from app.services.matchmaking import Matchmaker
 from app.services.rewards import _advance_streak, effective_streak
-from test_engine_heartbeat import Socket
+from test_engine_heartbeat import JOIN, Socket
 
 
 def engine():
@@ -43,7 +44,7 @@ def test_streak_grace_boundary(gap, expected):
 async def test_quick_queue_fills_regular_queue_only(daily_first):
     mm = Matchmaker()
     model, daily, regular, quick = (uuid4() for _ in range(4))
-    registrations = [(daily, date(2026, 11, 15)), (regular, None)]
+    registrations = [(daily, today()), (regular, None)]
     for user, day in registrations if daily_first else reversed(registrations):
         mm.register(user, model, 1000, day)
     mm.register(quick, None, 1000)
@@ -52,7 +53,7 @@ async def test_quick_queue_fills_regular_queue_only(daily_first):
     assert game.call_count == 1
     assert set(game.call_args.args[1]) == {regular, quick}
     assert game.call_args.args[3] is None
-    assert mm.get_status(daily) == {"status": "queued"}
+    assert mm.get_status(daily)["queue"]["mode"] == "daily"
 
 
 @pytest.mark.parametrize("joined", [0, 1])
@@ -61,6 +62,7 @@ async def test_join_deadline_decides_no_show_without_inference(joined):
     game.JOIN_WINDOW_SECONDS = 0.01
     for player in game.players[:joined]:
         game.connections[player] = SimpleNamespace(send_json=AsyncMock())
+        game.joined.add(player)
     game.generate_arguments = AsyncMock()
     await asyncio.wait_for(game.play(), 1)
     assert game.result["end_reason"] == "no_show"
@@ -74,6 +76,9 @@ async def test_departure_before_other_player_arrives_does_not_count_as_joined():
     game.JOIN_WINDOW_SECONDS = 0.02
     socket = Socket()
     task = asyncio.create_task(game.handle_connection(game.players[0], socket))
+    await socket.messages.put(JOIN)
+    await socket.messages.put({"type": "CHOOSE_SIDE", "payload": {"side": "pro"}})
+    assert (await asyncio.wait_for(socket.sent.get(), 1))["payload"]["code"] == "SIDE_SELECTION_NOT_OPEN"
     await socket.messages.put(WebSocketDisconnect())
     await asyncio.wait_for(task, 1)
     await asyncio.wait_for(game.play(), 1)
@@ -95,6 +100,10 @@ async def test_replaced_socket_cannot_submit_or_resign():
         await asyncio.wait_for(old_task, 1)
         assert game.result is None
         assert game.connections[player] is new
+        await new.messages.put(JOIN)
+        await new.messages.put({"type": "CHOOSE_SIDE", "payload": {"side": "pro"}})
+        assert (await asyncio.wait_for(new.sent.get(), 1))["payload"]["code"] == "SIDE_SELECTION_NOT_OPEN"
+        game.prompt_deadline = datetime.now(UTC) + timedelta(minutes=2)
         await new.messages.put({"type": "SUBMIT_PROMPT", "payload": {"prompt": "accepted"}})
         await asyncio.wait_for(game.prompt_received[player].wait(), 1)
         assert game.prompts[player] == "accepted"
@@ -114,6 +123,9 @@ async def test_replaced_socket_cannot_submit_or_resign():
 async def test_rejected_message_leaves_prompt_editable(message, code):
     game, socket = engine(), Socket()
     player = game.players[0]
+    game.connections[player] = socket
+    game.joined.add(player)
+    game.prompt_deadline = datetime.now(UTC) + timedelta(minutes=2)
     task = asyncio.create_task(game.receive_messages(player, socket, ConnectionActivity()))
     try:
         await socket.messages.put(message)
@@ -187,7 +199,7 @@ async def test_cancelling_real_engine_voids_and_awaits_inflight_work(phase):
         def __init__(self, model=None):
             self.client = SimpleNamespace(close=AsyncMock())
 
-        async def stream(self, messages, max_tokens):
+        async def stream(self, messages, max_tokens, **kwargs):
             if phase == "generating":
                 entered.set()
                 try:
@@ -205,7 +217,9 @@ async def test_cancelling_real_engine_voids_and_awaits_inflight_work(phase):
 
     game.judge_clients = SimpleNamespace(judge=judge, client=SimpleNamespace(close=AsyncMock()))
     if phase != "joining":
-        game.both_connected.set()
+        game.joined.update(game.players)
+        game.assign_sides(game.players[0])
+        game.connections.update({player: SimpleNamespace(send_json=AsyncMock()) for player in game.players})
         for player in game.players:
             game.prompts[player] = "private"
             game.prompt_received[player].set()
@@ -235,7 +249,7 @@ async def test_cancelling_real_engine_voids_and_awaits_inflight_work(phase):
 @pytest.mark.records_matches
 async def test_failed_recording_can_retry_and_concurrent_calls_commit_once():
     game = engine()
-    game.result = {"status": "voided", "winner": None, "end_reason": "model_failure"}
+    game.decide({"status": "voided", "winner": None, "end_reason": "model_failure"})
     with patch("app.engine.game_engine.SessionFactory", return_value=AsyncMock()), patch(
         "app.engine.game_engine.record_match", new=AsyncMock(side_effect=[RuntimeError("unavailable"), None])
     ) as record:

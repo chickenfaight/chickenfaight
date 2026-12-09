@@ -1,25 +1,45 @@
 import asyncio
 import logging
+import random
 import time
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
-from typing import Literal
+from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.db.session import SessionFactory
 from app.engine.game_engine import GameEngine
 from app.engine.game_types import DEFAULT_GAME, get_game_type
-from app.services.arena import BYOM_ARENA_ID
+from app.repositories.arena import ArenaRepository
+from app.schemas.schemas import QueueMode, QueueStatus
+from app.services.arena import BYOM_ARENA, BYOM_ARENA_ID
 from app.services.bilc_connections import BilcConnections
 from app.services.bilc_rules import SizeClass, class_distance
+from app.services.challenge import today
 from app.services.exceptions import AlreadyMatchedError, AlreadyQueuedError
 
 logger = logging.getLogger(__name__)
 
-QueueKey = tuple[UUID, date | None, str]
-QuickQueueKey = tuple[Literal["quick"], str]
-ByomQueueKey = tuple[Literal["byom"], str]
-UserQueueKey = QueueKey | QuickQueueKey | ByomQueueKey
+QueueKey = tuple[UUID, date | None] | tuple[UUID, date | None, str]
+BYOM_KEY: QueueKey = (BYOM_ARENA_ID, None)
+# Cloud players wait in one queue per game whatever model they picked, and each plays their own:
+# CLOUD_KEY for regular Debate matches, (CLOUD_QUEUE_ID, None, game) for other games, and
+# (DAILY_QUEUE_ID, day) for a day's challenge.
+CLOUD_QUEUE_ID = UUID("00000000-0000-4000-8000-0000000c10d0")
+CLOUD_KEY: QueueKey = (CLOUD_QUEUE_ID, None)
+DAILY_QUEUE_ID = UUID("00000000-0000-4000-8000-00000000da11")
+
+
+def cloud_queue_key(game: str = DEFAULT_GAME) -> QueueKey:
+    return CLOUD_KEY if game == DEFAULT_GAME else (CLOUD_QUEUE_ID, None, game)
+
+
+def queue_game(key: QueueKey) -> str:
+    return key[2] if len(key) == 3 else DEFAULT_GAME
+
 
 # How long a BYOM player waits for their own size class before neighboring classes are allowed.
 BYOM_WIDEN_AFTER = 30.0
@@ -28,9 +48,21 @@ BYOM_WIDEN_AFTER = 30.0
 @dataclass(frozen=True)
 class ByomEntry:
     user_id: UUID
-    device_id: UUID
+    device_id: UUID | None  # a BILC device, or
     size_class: SizeClass
     joined_at: float  # time.monotonic()
+    endpoint_id: UUID | None = None  # a saved endpoint (BYOK), which is always ready and counts as large
+    device_model: str | None = None  # which of the device's offered models plays (`HELLO.models`)
+    game: str = DEFAULT_GAME
+
+
+@dataclass
+class QueueEntry:
+    key: QueueKey | None  # current queue, None while still in Quick Queue
+    mode: QueueMode       # the player's original choice, even after a quick transfer
+    joined_at: float
+    model_display_name: str | None = None
+    model_id: UUID | None = None  # the model the player picked; None for Quick Queue
     game: str = DEFAULT_GAME
 
 
@@ -59,30 +91,47 @@ class Matchmaker:
         self.bilc = bilc if bilc is not None else BilcConnections()
         # BYOM players wait here instead of `queues`: they pair by game and device size class (`pair_byom`).
         self.byom_queue: list[ByomEntry] = []
-        # One queue per (model_id, challenge_day, game): regular matches use challenge_day None; daily-challenge
-        # players wait in their own queue so they only meet others playing today's challenge.
+        # Cloud players wait in one queue per game (CLOUD_KEY for Debate, (CLOUD_QUEUE_ID, None, game)
+        # for other games) or (DAILY_QUEUE_ID, day) for today's challenge; each keeps their own model.
         self.queues: defaultdict[QueueKey, list[tuple[UUID, float, int]]] = defaultdict(list)
-        self.queued_users: dict[UUID, UserQueueKey] = {}
+        self.queued_users: dict[UUID, QueueEntry] = {}
         self.assignments: dict[UUID, UUID] = {}  # dict[user_id, match_id]
-        # Quick Queue per game; emptied keys are removed so bool(self.randomqueue) is False when idle.
-        self.randomqueue: defaultdict[str, deque[tuple[UUID, float]]] = defaultdict(deque)
+        self.randomqueue: deque[tuple[UUID, float]] = deque()
         self.engines: dict[UUID, GameEngine] = {}       # dict[match_id, engine]
         self.tasks: dict[UUID, asyncio.Task[None]] = {} # dict[match_id, async task]
+        # Told (lobby_id, match_id) when a custom lobby's match ends (`LobbyService.match_ended`).
+        self.on_lobby_match_end: Callable[[UUID, UUID], None] | None = None
 
     async def run(self):
         while True:
             await self.match_available_players()
             await asyncio.sleep(1)
 
+    def _pop_quick_for_game(self, game: str) -> tuple[UUID, float] | None:
+        for entry in self.randomqueue:
+            queued = self.queued_users.get(entry[0])
+            if queued is not None and queued.game == game:
+                self.randomqueue.remove(entry)
+                return entry
+        return None
+
     async def match_available_players(self):
-        for (model_id, challenge_day, game), queue in self.queues.items():
-            quick = self.randomqueue.get(game)
-            if challenge_day is None and quick and len(queue) % 2 == 1:
-                user_id, joined_at = quick.popleft()
-                if not quick:
-                    del self.randomqueue[game]
-                queue.append((user_id, joined_at, 1000))
-                self.queued_users[user_id] = (model_id, challenge_day, game)
+        day = today()
+        for key in list(self.queues):
+            if key[1] is not None and key[1] < day:
+                for user_id, _, _ in self.queues.pop(key):
+                    del self.queued_users[user_id]
+
+        for key, queue in self.queues.items():
+            challenge_day = key[1]
+            game = queue_game(key)
+            # A Quick Queue player for the same game can fill an odd regular queue, playing their opponent's model.
+            if challenge_day is None and self.randomqueue and len(queue) % 2 == 1:
+                quick_entry = self._pop_quick_for_game(game)
+                if quick_entry is not None:
+                    user_id, joined_at = quick_entry
+                    queue.append((user_id, joined_at, 1000))
+                    self.queued_users[user_id].key = key
             while len(queue) >= 2:
                 player1pos = -1
                 player2pos = -1
@@ -107,23 +156,61 @@ class Matchmaker:
                 queue.remove(player1)
                 queue.remove(player2)
 
-                del self.queued_users[players[0][0]]
-                del self.queued_users[players[1][0]]
+                chosen = {user_id: self.queued_users.pop(user_id).model_id for user_id, _, _ in players}
+                picked = {user_id: model_id for user_id, model_id in chosen.items() if model_id is not None}
                 self.assignments[players[0][0]] = match_id
                 self.assignments[players[1][0]] = match_id
-
-                self.start(GameEngine(
-                    match_id,
-                    (players[0][0], players[1][0]),
-                    model_id,
-                    challenge_day,
-                    game_type=get_game_type(game),
-                ))
+                # At least one of the two picked a model (a Quick Queue player only fills in).
+                model_id = picked.get(players[0][0]) or picked[players[1][0]]
+                kwargs: dict = {"player_models": picked}
+                if game != DEFAULT_GAME:
+                    kwargs["game_type"] = get_game_type(game)
+                self.start(GameEngine(match_id, (players[0][0], players[1][0]), model_id,
+                                      challenge_day, **kwargs))
         self.match_byom_players()
+        await self.match_quick_players()
+
+    async def match_quick_players(self) -> None:
+        """Pair remaining Quick Queue players of the same game after all arena queues have had their turn."""
+        counts: defaultdict[str, int] = defaultdict(int)
+        for user_id, _ in self.randomqueue:
+            entry = self.queued_users.get(user_id)
+            if entry is not None:
+                counts[entry.game] += 1
+        if not any(count >= 2 for count in counts.values()):
+            return
+        try:
+            async with SessionFactory() as session:
+                model_ids = await ArenaRepository(session).get_queueable_model_ids()
+        except SQLAlchemyError:
+            logger.exception("Could not load models for Quick Queue; players remain queued")
+            return
+        if not model_ids:
+            return
+        # Loading the catalogue yields control: players may have cancelled in the meantime.
+        by_game: defaultdict[str, list[tuple[UUID, float]]] = defaultdict(list)
+        for item in self.randomqueue:
+            entry = self.queued_users.get(item[0])
+            if entry is not None:
+                by_game[entry.game].append(item)
+        for game, items in by_game.items():
+            while len(items) >= 2:
+                first_item, second_item = items.pop(0), items.pop(0)
+                self.randomqueue.remove(first_item)
+                self.randomqueue.remove(second_item)
+                model_id = random.choice(model_ids)
+                players = (first_item[0], second_item[0])
+                match_id = uuid4()
+                for user_id in players:
+                    del self.queued_users[user_id]
+                    self.assignments[user_id] = match_id
+                kwargs = {"game_type": get_game_type(game)} if game != DEFAULT_GAME else {}
+                self.start(GameEngine(match_id, players, model_id, **kwargs))
 
     def match_byom_players(self) -> None:
         # Devices that went offline (or got busy) since queueing wait without being paired.
-        ready = [entry for entry in self.byom_queue if self.bilc.status(entry.device_id) == "idle"]
+        ready = [entry for entry in self.byom_queue
+                 if entry.device_id is None or self.bilc.status(entry.device_id) == "idle"]
         by_game: defaultdict[str, list[ByomEntry]] = defaultdict(list)
         for entry in ready:
             by_game[entry.game].append(entry)
@@ -131,24 +218,29 @@ class Matchmaker:
         for game, entries in by_game.items():
             for first, second in pair_byom(entries, now):
                 match_id = uuid4()
-                if not self.bilc.reserve(first.device_id, match_id):
-                    continue
-                if not self.bilc.reserve(second.device_id, match_id):
-                    self.bilc.release(first.device_id, match_id)
+                reserved = []
+                for entry in (first, second):
+                    if entry.device_id is not None:
+                        if not self.bilc.reserve(entry.device_id, match_id, entry.device_model):
+                            break
+                        reserved.append(entry.device_id)
+                else:
+                    reserved = None
+                if reserved is not None:  # a device was taken: undo, and try again next pass
+                    for device_id in reserved:
+                        self.bilc.release(device_id, match_id)
                     continue
                 for entry in (first, second):
                     self.byom_queue.remove(entry)
                     del self.queued_users[entry.user_id]
                     self.assignments[entry.user_id] = match_id
-                devices = {first.user_id: first.device_id, second.user_id: second.device_id}
-                self.start(GameEngine(
-                    match_id,
-                    (first.user_id, second.user_id),
-                    BYOM_ARENA_ID,
-                    devices=devices,
-                    bilc=self.bilc,
-                    game_type=get_game_type(game),
-                ))
+                devices = {entry.user_id: entry.device_id for entry in (first, second) if entry.device_id is not None}
+                endpoints = {entry.user_id: entry.endpoint_id for entry in (first, second) if entry.endpoint_id is not None}
+                device_models = {entry.user_id: entry.device_model for entry in (first, second) if entry.device_model is not None}
+                kwargs: dict = {"devices": devices, "bilc": self.bilc, "endpoints": endpoints, "device_models": device_models}
+                if game != DEFAULT_GAME:
+                    kwargs["game_type"] = get_game_type(game)
+                self.start(GameEngine(match_id, (first.user_id, second.user_id), BYOM_ARENA_ID, **kwargs))
 
     def start(self, game: GameEngine) -> None:
         self.engines[game.match_id] = game
@@ -173,6 +265,11 @@ class Matchmaker:
 
             self.engines.pop(game.match_id, None)
             self.tasks.pop(game.match_id, None)
+            if getattr(game, "lobby_id", None) is not None and self.on_lobby_match_end is not None:
+                try:
+                    self.on_lobby_match_end(game.lobby_id, game.match_id)
+                except Exception:
+                    logger.exception("Match %s: couldn't return its lobby to waiting", game.match_id)
 
     async def close(self) -> None:
         """Await match cancellation before disposing the database."""
@@ -200,31 +297,39 @@ class Matchmaker:
         elo: int,
         challenge_day: date | None = None,
         *,
+        model_display_name: str | None = None,
         game: str = DEFAULT_GAME,
-    ):
+    ) -> None:
         game = get_game_type(game).name
         self.check_free(user_id)
+        joined_at = time.time()
         if model_id is None:
-            self.randomqueue[game].append((user_id, time.time()))
-            self.queued_users[user_id] = ("quick", game)
+            self.randomqueue.append((user_id, joined_at))
+            self.queued_users[user_id] = QueueEntry(None, "quick", joined_at, game=game)
         else:
-            key: QueueKey = (model_id, challenge_day, game)
-            self.queues[key].append((user_id, time.time(), elo))
-            self.queued_users[user_id] = key
+            key = (DAILY_QUEUE_ID, challenge_day) if challenge_day else cloud_queue_key(game)
+            self.queues[key].append((user_id, joined_at, elo))
+            self.queued_users[user_id] = QueueEntry(
+                key, "daily" if challenge_day else "model", joined_at,
+                model_display_name, model_id, game=game,
+            )
 
     def register_byom(
         self,
         user_id: UUID,
-        device_id: UUID,
+        device_id: UUID | None,
         size_class: SizeClass,
+        endpoint_id: UUID | None = None,
+        device_model: str | None = None,
         *,
         game: str = DEFAULT_GAME,
     ) -> None:
-        """Queue for the BYOM arena with one of the user's devices (the route checked it's idle)."""
+        """Queue for the BYOM arena with one of the user's devices (the route checked it's idle) or
+        saved endpoints."""
         game = get_game_type(game).name
         self.check_free(user_id)
-        self.byom_queue.append(ByomEntry(user_id, device_id, size_class, time.monotonic(), game=game))
-        self.queued_users[user_id] = ("byom", game)
+        self.byom_queue.append(ByomEntry(user_id, device_id, size_class, time.monotonic(), endpoint_id, device_model, game=game))
+        self.queued_users[user_id] = QueueEntry(BYOM_KEY, "byom", time.time(), BYOM_ARENA.display_name, game=game)
 
     def check_free(self, user_id: UUID) -> None:
         if user_id in self.queued_users:
@@ -232,21 +337,31 @@ class Matchmaker:
         if (match_id := self.active_match(user_id)) is not None:
             raise AlreadyMatchedError(user_id, match_id)
 
-    def get_status(self, user_id: UUID) -> dict[str, str]:
+    def get_status(self, user_id: UUID) -> QueueStatus:
         if (match_id := self.active_match(user_id)) is not None:
             return {
                 "status": "matched",
                 "match_id": str(match_id),
             }
 
-        if user_id in self.queued_users:
-            return {"status": "queued"}
+        if (entry := self.queued_users.get(user_id)) is not None:
+            return {
+                "status": "queued",
+                "queue": {
+                    "mode": entry.mode,
+                    "game": entry.game,
+                    "model_id": (str(entry.model_id or entry.key[0])
+                                 if entry.key is not None and entry.mode != "quick" else None),
+                    "model_display_name": entry.model_display_name,
+                    "joined_at": datetime.fromtimestamp(entry.joined_at, UTC),
+                    "elapsed_seconds": max(0, int(time.time() - entry.joined_at)),
+                },
+            }
 
         return {"status": "none"}
 
     def remove_user(self, user_id: UUID) -> None:
-        """Take a user out of matchmaking entirely (account deletion): leave any queue, and
-        forfeit a live match so the opponent gets the win."""
+        """Leave any queue, or forfeit an undecided match before both arguments finish."""
         if (match_id := self.active_match(user_id)) is not None:
             self.engines[match_id].resign(user_id)
         else:
@@ -256,19 +371,15 @@ class Matchmaker:
         if (match_id := self.active_match(user_id)) is not None:
             raise AlreadyMatchedError(user_id, match_id)
 
-        if user_id not in self.queued_users:
+        entry = self.queued_users.get(user_id)
+        if entry is None:
             return
 
-        key = self.queued_users[user_id]
-        if len(key) == 2 and key[0] == "quick":
-            game = key[1]
-            remaining = deque(entry for entry in self.randomqueue[game] if entry[0] != user_id)
-            if remaining:
-                self.randomqueue[game] = remaining
-            else:
-                self.randomqueue.pop(game, None)
-        elif len(key) == 2 and key[0] == "byom":
-            self.byom_queue = [entry for entry in self.byom_queue if entry.user_id != user_id]
+        key = entry.key
+        if key is None:
+            self.randomqueue = deque(item for item in self.randomqueue if item[0] != user_id)
+        elif key == BYOM_KEY:
+            self.byom_queue = [item for item in self.byom_queue if item.user_id != user_id]
         else:
-            self.queues[key] = [entry for entry in self.queues[key] if entry[0] != user_id]
+            self.queues[key] = [item for item in self.queues[key] if item[0] != user_id]
         del self.queued_users[user_id]

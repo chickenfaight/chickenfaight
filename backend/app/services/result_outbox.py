@@ -20,10 +20,19 @@ Writer = Callable[[MatchReport], Awaitable[None]]
 def encode(report: MatchReport) -> str:
     # Explicit payload allowlist: never persist arbitrary model/player fields or prompts.
     payload = asdict(report)
+    if not report.rated_surrender:
+        del payload['rated_surrender']
+    if not report.custom:
+        del payload['custom']
     payload['result'] = {key: report.result[key] for key in
-                         ('status', 'winner', 'end_reason', 'reason', 'arguments') if key in report.result}
+                         ('status', 'winner', 'end_reason', 'reason', 'arguments', 'turns') if key in report.result}
     if 'arguments' in report.result:
         payload['result']['arguments'] = {side: report.result['arguments'].get(side, '') for side in ('pro', 'con')}
+    if 'turns' in report.result:
+        payload['result']['turns'] = [{key: turn.get(key) for key in ('side', 'phase', 'content')}
+                                      for turn in report.result['turns']]
+    if scorecard := report.scorecard:
+        payload['result']['scorecard'] = scorecard.model_dump(mode='json')
     payload['sides'] = {str(key): value for key, value in report.sides.items()}
     payload['model_names'] = {str(key): value for key, value in report.model_names.items()}
     return json.dumps(payload, default=lambda value: list(value) if isinstance(value, frozenset) else str(value))
@@ -38,7 +47,10 @@ def decode(raw: str) -> MatchReport:
     value['ended_at'] = datetime.fromisoformat(value['ended_at'])
     value['challenge_day'] = date.fromisoformat(value['challenge_day']) if value['challenge_day'] else None
     value['truncated'] = frozenset(value['truncated'])
-    return MatchReport(**value)
+    report = MatchReport(**value)
+    if scorecard := report.scorecard:
+        report.result['scorecard'] = scorecard.model_dump(mode='json')
+    return report
 
 
 class ResultOutbox:

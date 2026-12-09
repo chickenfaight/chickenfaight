@@ -28,7 +28,7 @@ def identity() -> BilcIdentity:
 
 @pytest.fixture
 def connections() -> BilcConnections:
-    return BilcConnections(record_hello=AsyncMock())
+    return BilcConnections(record_hello=AsyncMock(return_value=True))
 
 
 @pytest.fixture
@@ -61,8 +61,8 @@ def test_hello_is_acknowledged_and_recorded(socket_client, identity, connections
         assert connections.online(identity.user_id) == {identity.device_id}
         assert connections.online(uuid4()) == set()
         hang_up(socket)
-    device_id, hello = connections.record_hello.await_args.args
-    assert device_id == identity.device_id
+    recorded_identity, hello = connections.record_hello.await_args.args
+    assert recorded_identity == identity
     assert hello == Hello.model_validate(HELLO["payload"])
 
 
@@ -175,3 +175,22 @@ def test_missing_token_closes_4401(connections):
         with TestClient(app).websocket_connect(WS):
             pass
     assert closed.value.code == 4401
+
+
+def test_models_removed_while_offline_are_withdrawn_after_hello(socket_client, identity, connections):
+    connections.record_hello = AsyncMock(return_value=["llama3.2:3b"])
+    with socket_client.websocket_connect(WS) as socket:
+        assert say_hello(socket)["type"] == "HELLO_ACK"
+        assert socket.receive_json() == {"type": "MODEL_REMOVE", "payload": {"name": "llama3.2:3b"}}
+        assert connections.offered_model(identity.device_id, None) is None
+        assert connections.offered_model(identity.device_id, "llama3.2:3b") is None
+        hang_up(socket)
+
+
+def test_a_revoked_device_is_refused_after_hello(socket_client, connections):
+    connections.record_hello = AsyncMock(return_value=None)
+    with socket_client.websocket_connect(WS) as socket:
+        socket.send_json(HELLO)
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+    assert closed.value.code == 4403

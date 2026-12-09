@@ -1,3 +1,5 @@
+import base64
+import binascii
 import os
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -13,6 +15,22 @@ def required_environment_variable(name: str) -> str:
     if not value:
         raise RuntimeError(f"Missing required environment variable: {name}")
     return value
+
+
+def encryption_keys(value: str | None) -> tuple[bytes, ...]:
+    """Comma-separated base64 32-byte keys (`openssl rand -base64 32`)."""
+    keys = []
+    for part in (value or "").split(","):
+        if not part.strip():
+            continue
+        try:
+            key = base64.b64decode(part.strip(), validate=True)
+        except binascii.Error as exc:
+            raise RuntimeError("BYOK_ENCRYPTION_KEYS must be comma-separated base64 keys") from exc
+        if len(key) != 32:
+            raise RuntimeError("Each BYOK_ENCRYPTION_KEYS key must be 32 bytes (openssl rand -base64 32)")
+        keys.append(key)
+    return tuple(keys)
 
 
 def with_psycopg_driver(database_url: str) -> str:
@@ -49,6 +67,12 @@ class Settings:
     inference_judge_model: str
 
     match_result_directory: str = "~/.local/share/chickenfaight/results"
+    # AES-256-GCM keys for players' saved endpoint API keys (BYOK); the first encrypts, every one
+    # decrypts, so keys can be rotated. Empty: saving endpoints is turned off (503 `BYOK_UNAVAILABLE`).
+    byok_encryption_keys: tuple[bytes, ...] = ()
+    # Lets saved endpoints use plain http and private, loopback, and link-local addresses. Development
+    # only: on a server it would let players reach the server's own network.
+    byok_allow_private_networks: bool = False
 
     @property
     def inference_is_openrouter(self) -> bool:
@@ -61,6 +85,8 @@ class Settings:
 
         return cls(
             match_result_directory=os.getenv("MATCH_RESULT_DIRECTORY", "~/.local/share/chickenfaight/results"),
+            byok_encryption_keys=encryption_keys(os.getenv("BYOK_ENCRYPTION_KEYS")),
+            byok_allow_private_networks=os.getenv("BYOK_ALLOW_PRIVATE_NETWORKS", "false").lower() == "true",
             database_url=with_psycopg_driver(required_environment_variable("POSTGRES_URL")),
             test_database_url=with_psycopg_driver(test_database_url) if test_database_url else None,
             google_client_id=required_environment_variable("GOOGLE_CLIENT_ID"),

@@ -84,9 +84,14 @@ def parse_free_models(payload: object) -> list[OpenRouterModel]:
 ARENA_MODELS_FILE = Path(__file__).with_name("arena_models.txt")
 
 
-def read_arena_models(path: Path = ARENA_MODELS_FILE) -> set[str]:
+def read_arena_model_order(path: Path = ARENA_MODELS_FILE) -> list[str]:
+    """The listed model IDs in file order: arenas are offered in this order, the first as the default."""
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return {line for line in lines if line and not line.startswith("#")}
+    return list(dict.fromkeys(line for line in lines if line and not line.startswith("#")))
+
+
+def read_arena_models(path: Path = ARENA_MODELS_FILE) -> set[str]:
+    return set(read_arena_model_order(path))
 
 
 def only_arena_models(models: list[OpenRouterModel], allowed: set[str]) -> list[OpenRouterModel]:
@@ -115,7 +120,7 @@ async def import_models(session: AsyncSession, models: list[OpenRouterModel]) ->
         cached_price = model.pricing.get("input_cache_read")
         rows.append({
             "api_model_id": model.id,
-            "display_name": model.name,
+            "display_name": model.name.rstrip().removesuffix("(free)").rstrip() or model.name,
             "input_cost": model.pricing["prompt"] * Decimal(1_000_000),
             "output_cost": model.pricing["completion"] * Decimal(1_000_000),
             "cached_input_cost": cached_price * Decimal(1_000_000) if cached_price is not None else None,
@@ -184,7 +189,11 @@ async def main() -> None:
     from app.db.session import SessionFactory, engine
 
     try:
-        models = only_arena_models(await fetch_free_models(), read_arena_models())
+        allowed = read_arena_models()
+        free_models = await fetch_free_models()
+        models = only_arena_models(free_models, allowed)
+        unavailable = allowed - {model.id for model in models}
+        unvetted = {model.id for model in free_models} - allowed
         async with SessionFactory() as session:
             count = await import_models(session, models)
         async with SessionFactory() as session:
@@ -193,8 +202,16 @@ async def main() -> None:
             # A model can't be queued for without its ladder.
             ladders = await provision_ladders(session)
         print(f"Imported or updated {count} free model(s) under the OpenRouter provider; added {ladders} ladder(s).")
+        if unavailable:
+            print(f"Listed arena model(s) absent, no longer free, or requiring reasoning: {', '.join(sorted(unavailable))}.")
+        if unvetted:
+            print(f"Other free model(s) not in arena_models.txt (test game compatibility before adding): {', '.join(sorted(unvetted))}.")
         if delisted:
             print(f"Deactivated {len(delisted)} model(s) not in arena_models.txt, no longer free, or unplayable: {', '.join(sorted(delisted))}.")
+        print("Free pricing does not guarantee availability: OpenRouter free variants are limited to "
+              "20 requests/minute and 50 requests/day across free models "
+              "(1,000/day after purchasing $10 in credits); "
+              "upstream providers may also rate-limit concurrent turns. Seeding does not test inference.")
     finally:
         await engine.dispose()
 

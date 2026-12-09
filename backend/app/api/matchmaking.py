@@ -8,20 +8,24 @@ from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
 from app.engine.game_types import DEFAULT_GAME, get_game_type
 from app.models.user import User
-from app.models.ladder_rating import DEFAULT_ELO, Ladder
+from app.models.ladder_rating import CLOUD_LADDER_SLUG, DEFAULT_ELO, Ladder
 from sqlalchemy import select
-from app.schemas.schemas import QueueRequest
+from app.schemas.schemas import QueueRequest, QueueStatus
 from app.services.arena import BYOM_ARENA_ID, ArenaService
 from app.services.bilc import BilcService
+from app.services.endpoints import EndpointService
 from app.services.bilc_connections import BilcConnections
+from app.services.bilc_rules import size_class
 from app.services.matchmaking import Matchmaker
 from app.services.challenge import today
 from app.services.exceptions import (
     ArenaNotFoundError,
     BilcBusyError,
+    BilcModelOfflineError,
     BilcOfflineError,
-    ByomQueueInvalidError,
     ChallengeAlreadyCompletedError,
+    InLobbyError,
+    QueueInvalidError,
 )
 from app.services.rewards import completed_challenge
 from app.services.user import require_tag
@@ -39,24 +43,29 @@ async def queue_match(
     request: Request,
     user: CurrentUserDependency,
     session: SessionDependency,
-) -> dict[str, str]:
+) -> QueueStatus:
     """Registers user to the matchmaking queue."""
     require_tag(user)
     try:
         game = get_game_type(body.game).name
     except ValueError as exc:
-        raise ByomQueueInvalidError(str(exc)) from exc
+        raise QueueInvalidError(str(exc)) from exc
     if body.daily and game != DEFAULT_GAME:
-        raise ByomQueueInvalidError("The daily challenge is only available for Debate.")
+        raise QueueInvalidError("The daily challenge is only available for Debate.")
 
     matchmaker: Matchmaker = request.app.state.matchmaker
+    if (lobbies := getattr(request.app.state, "lobbies", None)) is not None and lobbies.lobby_of(user.id):
+        raise InLobbyError("Leave your custom lobby to queue for ranked play.")
     if body.model_id == BYOM_ARENA_ID:
         await queue_byom(body, request, user, session, game=game)
         return matchmaker.get_status(user.id)
-    if body.bilc_id is not None:
-        raise ByomQueueInvalidError("Only the BYOM arena takes a device.")
+    if body.bilc_id is not None or body.bilc_model_id is not None or body.endpoint_id is not None:
+        raise QueueInvalidError("Only the BYOM arena takes a device or endpoint.")
+    if body.daily and body.model_id is None:
+        raise QueueInvalidError("Choose a cloud model for the daily challenge.")
+    model_name = None
     if body.model_id is not None:
-        await ArenaService(session).require_active(body.model_id)
+        model_name = (await ArenaService(session).get_active(body.model_id)).display_name
     challenge_day = None
     if body.daily:
         challenge_day = today()
@@ -65,36 +74,51 @@ async def queue_match(
     rating = None
     if body.model_id is not None:
         rating_service = RatingService(session)
-        res = await session.execute(select(Ladder).where(Ladder.slug == f"ladder-{body.model_id}"))
+        # Every cloud model shares one ladder (US9).
+        res = await session.execute(select(Ladder).where(Ladder.slug == CLOUD_LADDER_SLUG))
         ladder = res.scalars().one_or_none()
         if ladder is None:
             # The model is fine, so without this the 404 would give no clue; it's a setup problem.
-            logger.warning("Model %s has no ladder, so it can't be queued for. Run `uv run python -m app.db.seed_ladders`.", body.model_id)
+            logger.warning("The cloud ladder is missing, so no model can be queued for. Run `uv run python -m app.db.seed_ladders`.")
             raise ArenaNotFoundError()
         rating = await rating_service.get_rating(user.id, ladder.id)
     elo = rating.elo if rating is not None else DEFAULT_ELO
-    matchmaker.register(user.id, body.model_id, elo, challenge_day, game=game)
+    matchmaker.register(user.id, body.model_id, elo, challenge_day, model_display_name=model_name, game=game)
 
     return matchmaker.get_status(user.id)
 
 
 async def queue_byom(body: QueueRequest, request: Request, user: User, session: AsyncSession, *, game: str = DEFAULT_GAME) -> None:
-    """The BYOM arena needs one of the caller's own devices, connected and not already playing."""
+    """The BYOM arena needs one of the caller's own devices, connected and not already playing, or one
+    of their saved endpoints."""
     if body.daily:
-        raise ByomQueueInvalidError("The daily challenge isn't played in the BYOM arena.")
-    if body.bilc_id is None:
-        raise ByomQueueInvalidError("Choose one of your BILC devices to play with.")
-    device = await BilcService(session).get_owned(user, body.bilc_id)
+        raise QueueInvalidError("The daily challenge isn't played in the BYOM arena.")
+    if [body.bilc_id, body.bilc_model_id, body.endpoint_id].count(None) != 2:
+        raise QueueInvalidError("Choose one of your BILC devices or saved endpoints to play with.")
+    if body.endpoint_id is not None:
+        endpoint = await EndpointService(session).get_owned(user, body.endpoint_id)
+        # Its size is unknown, and an unknown size counts as large (PROTOCOL.md, "BYOM arena").
+        request.app.state.matchmaker.register_byom(user.id, None, "large", endpoint_id=endpoint.id, game=game)
+        return
+    service = BilcService(session)
+    local_name = None
+    if body.bilc_model_id is not None:
+        device, model = await service.get_owned_model(user, body.bilc_model_id)
+        local_name = model.local_name
+    else:
+        device = await service.get_owned(user, body.bilc_id)
     bilc: BilcConnections = request.app.state.bilc_connections
     match bilc.status(device.id):
         case "offline":
             raise BilcOfflineError()
         case "busy":
             raise BilcBusyError()
-    size_class = bilc.size_class(device.id)
-    if size_class is None:  # disconnected since the status check
+    if bilc.hello(device.id) is None:  # disconnected since the status check
         raise BilcOfflineError()
-    request.app.state.matchmaker.register_byom(user.id, device.id, size_class, game=game)
+    played = bilc.offered_model(device.id, local_name)
+    if played is None:
+        raise BilcModelOfflineError()
+    request.app.state.matchmaker.register_byom(user.id, device.id, size_class(played.model_dump()), device_model=played.name, game=game)
 
 @router.delete("/queue", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_queue(request: Request, user: CurrentUserDependency) -> Response:
@@ -103,6 +127,6 @@ async def cancel_queue(request: Request, user: CurrentUserDependency) -> Respons
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 @router.get("/status", status_code=status.HTTP_200_OK)
-async def queue_status(request: Request, user: CurrentUserDependency):
+async def queue_status(request: Request, user: CurrentUserDependency) -> QueueStatus:
     """Gets user queued status."""
     return request.app.state.matchmaker.get_status(user.id)

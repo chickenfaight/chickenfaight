@@ -18,6 +18,8 @@ class Topic(Base):
     pro_position: Mapped[str] = mapped_column(String(255), nullable=False)
     con_position: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(nullable=False, default=True, server_default=text("true"))
+    # Typed by a custom lobby's host; never active, and hidden from the topic picker and admin list.
+    is_custom: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=text("false"))
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -18,13 +18,15 @@ async def connect_game(
     """Opens a WebSocket connection for the game."""
     matchmaker: Matchmaker = websocket.app.state.matchmaker
 
-    if matchmaker.assignments.get(user_id) != match_id:
+    engine = matchmaker.engines.get(match_id)
+    playing = matchmaker.assignments.get(user_id) == match_id
+    # Lobby members who aren't playing may watch a custom match (PROTOCOL.md, "Spectators").
+    if not playing and not (engine is not None and engine.can_watch(user_id)):
         raise WebSocketException(
             code=4403,
             reason="Not assigned to this match",
         )
 
-    engine = matchmaker.engines.get(match_id)
     if engine is None:
         raise WebSocketException(
             code=4403,

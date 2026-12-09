@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -159,6 +160,22 @@ func TestPairRefusesWhenAlreadyPaired(t *testing.T) {
 	}
 }
 
+func TestPairRequiresExplicitCustomServer(t *testing.T) {
+	server := newFakeServer(t)
+	h := newHarness(t)
+	path := filepath.Join(h.cli.configDir, "config.json")
+	if err := config.Save(path, config.Config{ServerURL: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.cli.run([]string{"pair", "ABCD2345"}); err == nil || !strings.Contains(err.Error(), "pass --server") {
+		t.Fatalf("error = %v, want an explicit server requirement", err)
+	}
+	// The explicit retry with the same code succeeds because the first command never sent it.
+	if err := h.cli.run([]string{"pair", "ABCD2345", "--server", server.URL}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPairWarnsAboutPlainHTTPOverTheNetwork(t *testing.T) {
 	h := newHarness(t)
 	// .invalid never resolves, so pairing fails quickly after the warning.
@@ -270,6 +287,53 @@ func TestModelSet(t *testing.T) {
 	}
 	if !strings.Contains(h.stderr.String(), "prompts will leave it") {
 		t.Fatalf("stderr = %q", h.stderr.String())
+	}
+}
+
+func TestModelAddRemoveAndList(t *testing.T) {
+	h := newHarness(t)
+	for _, args := range [][]string{
+		{"model", "add", "llama3.2:3b"}, // no default yet, so it becomes the default
+		{"model", "add", "--model", "qwen3:1.7b"},
+		{"model", "add", "gemma3:4b"},
+		{"model", "add", "qwen3:1.7b"}, // already offered: no change
+	} {
+		if err := h.cli.run(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if got := h.config(t).Offered(); !slices.Equal(got, []string{"llama3.2:3b", "qwen3:1.7b", "gemma3:4b"}) {
+		t.Fatalf("offered = %v", got)
+	}
+	// Removing the default promotes the next model.
+	if err := h.cli.run([]string{"model", "remove", "llama3.2:3b"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := h.config(t)
+	if cfg.Model.Name != "qwen3:1.7b" || !slices.Equal(cfg.Models, []string{"gemma3:4b"}) || cfg.Model.BaseURL != config.DefaultModelURL {
+		t.Fatalf("config = %+v", cfg)
+	}
+	h.stdout.Reset()
+	if err := h.cli.run([]string{"model", "list"}); err != nil {
+		t.Fatal(err)
+	}
+	if h.stdout.String() != "qwen3:1.7b (default)\ngemma3:4b\n" {
+		t.Fatalf("list = %q", h.stdout.String())
+	}
+	if err := h.cli.run([]string{"model", "remove", "nope"}); err == nil {
+		t.Fatal("removing an unknown model should fail")
+	}
+}
+
+func TestModelAddIsCapped(t *testing.T) {
+	h := newHarness(t)
+	for i := range config.MaxModels {
+		if err := h.cli.run([]string{"model", "add", fmt.Sprintf("m%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.cli.run([]string{"model", "add", "one-too-many"}); err == nil {
+		t.Fatal("expected the cap to refuse")
 	}
 }
 

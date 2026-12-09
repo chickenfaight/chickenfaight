@@ -30,8 +30,7 @@ class LeaderboardService:
             LeaderboardEntry(
                 rank=rank,
                 user=UserPublic.model_validate(user),
-                rating=Rating(ladder=slug, elo=rating.elo, games_played=rating.games_played,
-                              wins=rating.wins, losses=rating.losses),
+                rating=Rating.of(rating, slug),
             )
             for rank, (user, rating) in enumerate(rows, start=offset + 1)
         ]

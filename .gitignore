@@ -6,3 +6,14 @@
 
 .env*
 !.env.example
+
+# Impeccable downloaded engine/cache
+.agents/skills/impeccable/scripts/bin/
+
+__pycache__/
+
+# Stray package manager files at the repo root; each component has its own
+/package.json
+/package-lock.json
+/pnpm-lock.yaml
+/node_modules/

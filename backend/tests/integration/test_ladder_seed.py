@@ -1,9 +1,9 @@
-"""Provisioning ladders, without which a cloud model can't be queued for."""
+"""Provisioning the two ladders, without which nothing can be queued for."""
 import logging
 
 from sqlalchemy import func, select
 
-from app.db.seed_ladders import cloud_ladder_slug, provision_ladders
+from app.db.seed_ladders import provision_ladders
 from app.models import Ladder
 
 QUEUE = "/v1/match/queue"
@@ -21,16 +21,14 @@ async def remove_ladders(session) -> None:
     await session.commit()
 
 
-async def test_adds_a_ladder_per_active_model_and_one_byom_ladder(db_session, make_model):
+async def test_adds_the_cloud_and_byom_ladders(db_session, make_model):
     await remove_ladders(db_session)
-    active, inactive = await make_model(), await make_model(is_active=False)
-    assert await provision_ladders(db_session) >= 2
-    found = await slugs(db_session)
-    assert cloud_ladder_slug(active.id) in found and "byom-arena" in found
-    assert cloud_ladder_slug(inactive.id) not in found
-    ladder = await db_session.scalar(select(Ladder).where(Ladder.slug == cloud_ladder_slug(active.id)))
+    await make_model()
+    assert await provision_ladders(db_session) == 2
+    assert await slugs(db_session) == {"cloud-arena", "byom-arena"}
+    kinds = dict((await db_session.execute(select(Ladder.slug, Ladder.kind))).all())
     await db_session.commit()
-    assert (ladder.kind, ladder.provider_model_id) == ("cloud", active.api_model_id)
+    assert kinds == {"cloud-arena": "cloud", "byom-arena": "byom"}
 
 
 async def test_running_again_changes_nothing(db_session, make_model):
@@ -43,14 +41,12 @@ async def test_running_again_changes_nothing(db_session, make_model):
     await db_session.commit()
 
 
-async def test_a_model_with_a_new_id_gets_its_own_ladder(db_session, make_model):
-    # The same API model imported under a new UUID, after an old ladder was left behind.
-    model = await make_model()
-    await remove_ladders(db_session)
-    db_session.add(Ladder(slug="ladder-from-an-old-import", display_name="Old", kind="cloud", provider_model_id=model.api_model_id))
-    await db_session.commit()
+async def test_every_model_shares_the_cloud_ladder(db_session, make_model):
+    await make_model(), await make_model()
     await provision_ladders(db_session)
-    assert cloud_ladder_slug(model.id) in await slugs(db_session)
+    cloud = await db_session.scalar(select(func.count()).select_from(Ladder).where(Ladder.kind == "cloud"))
+    await db_session.commit()
+    assert cloud == 1
 
 
 async def test_missing_ladder_is_a_logged_404_and_provisioning_fixes_it(client, log_in, make_user, make_model, db_session, caplog):
@@ -60,8 +56,8 @@ async def test_missing_ladder_is_a_logged_404_and_provisioning_fixes_it(client, 
     with caplog.at_level(logging.WARNING, logger="app.api.matchmaking"):
         response = await client.post(QUEUE, json={"model_id": str(model.id)})
     assert response.status_code == 404 and response.json()["code"] == "NOT_FOUND"
-    assert str(model.id) in caplog.text and "seed_ladders" in caplog.text
+    assert "cloud ladder" in caplog.text and "seed_ladders" in caplog.text
     await db_session.commit()
     await provision_ladders(db_session)
     response = await client.post(QUEUE, json={"model_id": str(model.id)})
-    assert response.status_code == 202 and response.json() == {"status": "queued"}
+    assert response.status_code == 202 and response.json()["status"] == "queued"

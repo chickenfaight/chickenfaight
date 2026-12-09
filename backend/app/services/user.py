@@ -7,8 +7,13 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from app.models.avatar import Avatar
+from app.models.endpoint import ModelEndpoint
+from app.repositories.bilc import BilcRepository
+from app.schemas.bilc import Chicken
+from app.schemas.schemas import ProfileModel
 from app.models.user import User
-from app.models.ladder_rating import Rating as RatingM
+from app.models.ladder_rating import Ladder, Rating as RatingM
+from app.services.leagues import title_name
 from app.repositories.friend import FriendRepository
 from app.repositories.user import UserRepository
 from app.schemas import (
@@ -22,6 +27,7 @@ from app.schemas import (
     SignupData,
     Rating,
 )
+from app.schemas.profile import CategoryScoreAverages, ScoreAverages
 from app.services.exceptions import (
     UserNotFoundError,
     TagAlreadySetError,
@@ -127,18 +133,17 @@ class UserService:
             friend_request = "received"
         
         # Fetch ratings only for the profile being requested
-        statement = select(RatingM).where(RatingM.user_id == user.id)
-        result = await self.session.execute(statement)
-        ratings = result.scalars().all()
-        ratingsclean = []
-        for rat in ratings:
-            ratingsclean.append(Rating(
-                ladder=str(rat.ladder_id),
-                elo=rat.elo,
-                games_played=rat.games_played,
-                wins=rat.wins,
-                losses=rat.losses
-            ))
+        statement = (
+            select(RatingM, Ladder.slug).join(Ladder, Ladder.id == RatingM.ladder_id)
+            .where(RatingM.user_id == user.id).order_by(Ladder.kind.desc())  # cloud, then BYOM
+        )
+        ratingsclean = [Rating.of(rating, slug) for rating, slug in (await self.session.execute(statement)).all()]
+
+        match_count, categories = await self.users.score_averages(user.id)
+        score_averages = ScoreAverages(
+            match_count=match_count, total=sum(categories.values()),
+            categories=CategoryScoreAverages.model_validate(categories),
+        ) if match_count else None
 
         return UserProfile.model_validate(user).model_copy(update={
             "is_friend": is_friend,
@@ -147,7 +152,31 @@ class UserService:
             "streak": effective_streak(user, datetime.now(UTC)),
             "rank": await points_rank(self.session, user),
             "ratings": ratingsclean,
+            "score_averages": score_averages,
+            "title": title_name(user.title_id),
+            "frame": user.frame_id,
+            "models": await self.public_models(user.id),
         })
+
+    async def public_models(self, user_id: UUID) -> list[ProfileModel]:
+        """A player's BYOM models for their profile: each offered model on their unrevoked devices, then
+        their saved endpoints. Names, model IDs, and chickens only; never a URL, key, or platform."""
+        repository = BilcRepository(self.session)
+        devices = {device.id: device for device in await repository.list_active(user_id)}
+        models = [
+            ProfileModel(
+                id=model.id, kind="device", name=model.display_name or model.local_name, model=model.local_name,
+                chicken=Chicken.of(model), device_name=devices[model.device_id].name,
+            )
+            for model in await repository.list_models(list(devices))
+        ]
+        endpoints = await self.session.scalars(
+            select(ModelEndpoint).where(ModelEndpoint.user_id == user_id).order_by(ModelEndpoint.created_at)
+        )
+        return models + [
+            ProfileModel(id=endpoint.id, kind="endpoint", name=endpoint.name, model=endpoint.model, chicken=Chicken.of(endpoint))
+            for endpoint in endpoints
+        ]
 
     async def search(self, query: str, limit: int, offset: int) -> UserSearchPage:
         query = query.strip()

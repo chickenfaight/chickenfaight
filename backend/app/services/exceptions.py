@@ -63,6 +63,12 @@ class AvatarInvalidError(TagError):
     detail = "Use a PNG, JPEG, or WebP image up to 2 MB."
 
 
+class AvatarUploadTimeoutError(TagError):
+    code = "AVATAR_UPLOAD_TIMEOUT"
+    status_code = 408
+    detail = "The profile picture upload took too long. Try again."
+
+
 class ConversationTooLongError(TagError):
     code = "CONVERSATION_TOO_LONG"
     status_code = 422
@@ -181,6 +187,18 @@ class FriendRequestNotFoundError(TagError):
     detail = "That friend request is no longer open."
 
 
+class BilcModelNotFoundError(TagError):
+    code = "NOT_FOUND"
+    status_code = 404
+    detail = "You have no device model with that ID."
+
+
+class BilcModelOfflineError(TagError):
+    code = "BILC_OFFLINE"
+    status_code = 409
+    detail = "That device isn't offering this model right now. Add it with `bilc model add`, restart `bilc run`, then try again."
+
+
 class BilcOfflineError(TagError):
     code = "BILC_OFFLINE"
     status_code = 409
@@ -193,7 +211,7 @@ class BilcBusyError(TagError):
     detail = "That device is already playing a debate."
 
 
-class ByomQueueInvalidError(TagError):
+class QueueInvalidError(TagError):
     code = "VALIDATION_ERROR"
     status_code = 422
 
@@ -209,3 +227,106 @@ class InvalidCredentialsError(ServiceError):
     def __init__(self):
         super().__init__("Incorrect tag or password.")
 
+
+
+class EndpointError(TagError):
+    """A saved model endpoint (BYOK) was rejected; an instance may carry a more specific detail."""
+
+    def __init__(self, detail: str | None = None):
+        if detail is not None:
+            self.detail = detail
+        super().__init__()
+
+
+class EndpointInvalidError(EndpointError):
+    code = "ENDPOINT_INVALID"
+    status_code = 422
+    detail = "That endpoint isn't valid."
+
+
+class EndpointKeyRequiredError(EndpointError):
+    code = "ENDPOINT_KEY_REQUIRED"
+    status_code = 422
+    detail = "Enter the API key again to change the URL, so it is never sent somewhere new without you."
+
+
+class EndpointLimitError(EndpointError):
+    code = "ENDPOINT_LIMIT"
+    status_code = 409
+    detail = "You can save up to 10 endpoints. Remove one first."
+
+
+class EndpointNotFoundError(EndpointError):
+    code = "NOT_FOUND"
+    status_code = 404
+    detail = "You have no endpoint with that ID."
+
+
+class ByokUnavailableError(EndpointError):
+    code = "BYOK_UNAVAILABLE"
+    status_code = 503
+    detail = "Saving model endpoints is turned off on this server."
+
+
+class CosmeticNotOwnedError(EndpointError):
+    code = "COSMETIC_NOT_OWNED"
+    status_code = 422
+    detail = "You haven't unlocked that yet."
+
+
+class LobbyError(TagError):
+    """A custom lobby action was refused (PROTOCOL.md, "Custom lobbies"); an instance may carry a
+    more specific detail."""
+
+    def __init__(self, detail: str | None = None):
+        if detail is not None:
+            self.detail = detail
+        super().__init__()
+
+
+class LobbyNotFoundError(LobbyError):
+    code = "NOT_FOUND"
+    status_code = 404
+    detail = "That lobby doesn't exist or you aren't in it."
+
+
+class LobbyForbiddenError(LobbyError):
+    code = "FORBIDDEN"
+    status_code = 403
+    detail = "Only the lobby's host can do that."
+
+
+class InLobbyError(LobbyError):
+    code = "IN_LOBBY"
+    status_code = 409
+    detail = "Leave your lobby first."
+
+
+class LobbyFullError(LobbyError):
+    code = "LOBBY_FULL"
+    status_code = 409
+    detail = "That lobby is full."
+
+
+class LobbyNotReadyError(LobbyError):
+    code = "LOBBY_NOT_READY"
+    status_code = 409
+    detail = "The lobby isn't ready to start."
+
+
+class FriendOfflineError(LobbyError):
+    code = "FRIEND_OFFLINE"
+    status_code = 409
+    detail = "You can only invite friends who are online."
+
+
+class MessageInvalidError(LobbyError):
+    code = "MESSAGE_INVALID"
+    status_code = 422
+    detail = "Messages are 1–300 characters of plain text."
+
+
+class TopicInvalidError(LobbyError):
+    code = "TOPIC_INVALID"
+    status_code = 422
+    detail = "That topic isn't allowed."

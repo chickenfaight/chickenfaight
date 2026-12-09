@@ -131,16 +131,19 @@ async def test_non_text_completion_is_a_failed_turn(inference_server, finish_rea
         await client.client.close()
 
 
-async def test_incomplete_http_stream_voids_match_without_retry_or_judging(inference_server):
+async def test_incomplete_http_stream_is_retried_once_then_voids_without_judging(inference_server):
     inference_server["body"] = chunk({"content": "partial argument"})
     with patch("app.inference.model_client.settings", replace(settings, inference_base_url=inference_server["url"])):
         client = OpenAIModelClient("http-test")
     with patch("app.engine.game_engine.OpenAIModelClient"):
         game = GameEngine(uuid4(), (uuid4(), uuid4()), uuid4())
-    game.cloud_client = client
+    game.cloud_clients = {"http-test": client}
     game.api_model_id = "http-test"
     game.topic = SimpleNamespace(topic="T", pro_position="P", con_position="C")
-    game.both_connected.set()
+    game.joined.update(game.players)
+    game.connections.update({player: SimpleNamespace(send_json=AsyncMock()) for player in game.players})
+    game.assign_sides(game.players[0])
+    game.send_setup_state = AsyncMock()
     game.broadcast_initial_game_state = AsyncMock()
     game.broadcast_result = AsyncMock()
     game.judge_clients = SimpleNamespace(judge=AsyncMock())
@@ -152,8 +155,8 @@ async def test_incomplete_http_stream_voids_match_without_retry_or_judging(infer
         result = game.broadcast_result.await_args.args[0]
         assert (result["status"], result["end_reason"], result["winner"]) == ("voided", "model_failure", None)
         game.judge_clients.judge.assert_not_awaited()
-        # Each side has distinct wrapped messages. A retry would duplicate one.
+        # Nobody saw the partial text, so each side's turn was retried once with the same messages.
         messages = [json.dumps(request["messages"]) for request in inference_server["requests"]]
-        assert messages and len(messages) == len(set(messages))
+        assert len(messages) == 4 and len(set(messages)) == 2
     finally:
         await client.client.close()

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // DefaultModelURL is local Ollama's OpenAI-compatible endpoint.
@@ -23,8 +24,40 @@ type Model struct {
 
 type Config struct {
 	ServerURL string `json:"server_url"`
-	Model     Model  `json:"model"`
-	BilcID    string `json:"bilc_id,omitempty"`
+	// The default model; Models are more models offered from the same server.
+	Model  Model    `json:"model"`
+	Models []string `json:"models,omitempty"`
+	BilcID string   `json:"bilc_id,omitempty"`
+}
+
+// MaxModels is the most models one device offers (PROTOCOL.md, HELLO.models).
+const MaxModels = 16
+
+// Remove stops offering a model, making the next one the default if it was; false if it wasn't offered.
+func (c *Config) Remove(name string) bool {
+	offered := c.Offered()
+	if !slices.Contains(offered, name) {
+		return false
+	}
+	rest := slices.DeleteFunc(offered, func(n string) bool { return n == name })
+	c.Model.Name, c.Models = "", nil
+	if len(rest) > 0 {
+		c.Model.Name, c.Models = rest[0], rest[1:]
+	}
+	return true
+}
+
+// Offered is every model name this device plays with, default first, each once.
+func (c Config) Offered() []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, name := range append([]string{c.Model.Name}, c.Models...) {
+		if name != "" && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // DirEnv overrides the config directory, on every OS, so one machine can run
@@ -52,10 +85,21 @@ func Dir() (string, error) {
 // serverURL as the server.
 func Load(path, serverURL string) (Config, error) {
 	cfg := Config{ServerURL: serverURL, Model: Model{BaseURL: DefaultModelURL}}
-	data, err := os.ReadFile(path)
+	// Establish a trusted directory before using either config or fallback credentials.
+	if err := prepareDirectory(filepath.Dir(path)); err != nil {
+		return Config{}, err
+	}
+	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return cfg, nil
 	}
+	if err != nil {
+		return Config{}, fmt.Errorf("inspect config: %w", err)
+	}
+	if !info.Mode().IsRegular() || !trustedConfigFile(info) {
+		return Config{}, fmt.Errorf("unsafe config file %q: use a regular file owned by you and writable only by you", path)
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
@@ -67,8 +111,8 @@ func Load(path, serverURL string) (Config, error) {
 
 // Save writes the config atomically, readable only by this user.
 func Save(path string, cfg Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create config directory: %w", err)
+	if err := prepareDirectory(filepath.Dir(path)); err != nil {
+		return err
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

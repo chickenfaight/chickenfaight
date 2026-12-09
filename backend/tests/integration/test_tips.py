@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ class FakeClient:
         self.client = type("Http", (), {"close": staticmethod(lambda: _done())})()
         FakeClient.instances.append(self)
 
-    async def stream(self, messages, max_tokens=400):
+    async def stream(self, messages, max_tokens=400, **kwargs):
         self.calls.append((messages, max_tokens))
         for step in FakeClient.script:
             if isinstance(step, BaseException):
@@ -46,7 +47,8 @@ def ask(*texts):
 async def test_reply_streams_from_the_selected_model(client, log_in, make_user, make_model, fake_model):
     log_in(await make_user("Rooster_42"))
     model = await make_model()
-    response = await client.post(CHAT, json={"model_id": str(model.id), "messages": ask("How do I open strong?")})
+    payload = json.dumps({"model_id": str(model.id), "messages": ask("🐓" * 2000)})
+    response = await client.post(CHAT, content=payload, headers={"Content-Type": "application/json"})
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain")
     assert response.text == "Lead with your strongest point."
@@ -63,7 +65,10 @@ async def test_coach_knows_the_game_and_tips_and_keeps_player_text_out_of_system
     assert messages[0] == {"role": "system", "content": SYSTEM_PROMPT}
     assert messages[1:] == conversation
     assert len(TIPS) >= 4 and all(tip in SYSTEM_PROMPT for tip in TIPS)
-    assert "judge" in SYSTEM_PROMPT and "400 tokens" in SYSTEM_PROMPT
+    assert "up to 120 words" in SYSTEM_PROMPT
+    assert all(category in SYSTEM_PROMPT for category in (
+        "argument quality", "support for claims", "weighing and persuasiveness", "clarity and structure",
+    ))
     assert max_tokens == 500
 
 
@@ -115,22 +120,28 @@ async def test_unknown_or_inactive_model_is_rejected(client, log_in, make_user, 
         assert response.status_code == 404
 
 
-async def test_model_failing_before_replying_is_a_502(client, log_in, make_user, make_model, fake_model):
+async def test_model_failing_before_replying_is_a_502(client, log_in, make_user, make_model, fake_model, caplog):
     log_in(await make_user("Rooster_42"))
     model = await make_model()
-    fake_model.script = [TimeoutError()]
+    diagnostic = "test-only coach setup diagnostic"
+    fake_model.script = [TimeoutError(diagnostic)]
     response = await client.post(CHAT, json={"model_id": str(model.id), "messages": ask("Hi")})
     assert response.status_code == 502
     assert response.json()["code"] == "MODEL_UNAVAILABLE"
+    assert diagnostic not in caplog.text
+    assert "failed: TimeoutError" in caplog.text
 
 
-async def test_model_failing_mid_reply_ends_with_a_note(client, log_in, make_user, make_model, fake_model):
+async def test_model_failing_mid_reply_ends_with_a_note(client, log_in, make_user, make_model, fake_model, caplog):
     log_in(await make_user("Rooster_42"))
     model = await make_model()
-    fake_model.script = ["Start strong", ValueError("boom")]
+    diagnostic = "test-only coach stream diagnostic"
+    fake_model.script = ["Start strong", ValueError(diagnostic)]
     response = await client.post(CHAT, json={"model_id": str(model.id), "messages": ask("Hi")})
     assert response.status_code == 200
     assert response.text == "Start strong\n\n[The model stopped responding.]"
+    assert diagnostic not in caplog.text
+    assert "stopped: ValueError" in caplog.text
 
 
 async def test_chat_is_rate_limited(client, log_in, make_user, make_model, fake_model):

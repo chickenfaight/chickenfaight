@@ -33,16 +33,29 @@ class TopicRepository:
             Topic.topic == topic,
             Topic.pro_position == pro_position,
             Topic.con_position == con_position,
+            Topic.is_custom.is_(False),
         ).limit(1)
         result = await self.session.execute(statement)
         return result.scalar_one_or_none()
 
     async def count(self) -> int:
-        return await self.session.scalar(select(func.count()).select_from(Topic)) or 0
+        return await self.session.scalar(
+            select(func.count()).select_from(Topic).where(Topic.is_custom.is_(False))) or 0
 
     async def list_recent(self, limit: int) -> list[Topic]:
         """Newest first, ties broken by ID so the order is stable."""
-        statement = select(Topic).order_by(Topic.created_at.desc(), Topic.id.desc()).limit(limit)
+        statement = (select(Topic).where(Topic.is_custom.is_(False))
+                     .order_by(Topic.created_at.desc(), Topic.id.desc()).limit(limit))
+        return list(await self.session.scalars(statement))
+
+    async def search_active(self, query: str | None, limit: int, offset: int) -> list[Topic]:
+        """Active topics by category then topic, matching `query` in either, ignoring case."""
+        statement = select(Topic).where(Topic.is_active.is_(True))
+        if query:
+            pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            statement = statement.where(
+                Topic.topic.ilike(pattern, escape="\\") | Topic.category.ilike(pattern, escape="\\"))
+        statement = statement.order_by(Topic.category, Topic.topic, Topic.id).limit(limit).offset(offset)
         return list(await self.session.scalars(statement))
 
     def add(self, topic: Topic) -> None:

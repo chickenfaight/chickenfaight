@@ -1,46 +1,30 @@
-"""Provision a ladder for each active model and the one BYOM ladder. `seed_models` runs this too."""
+"""Provision the two ladders (US9): every cloud model shares `cloud-arena`; BILC devices and saved
+endpoints share `byom-arena`. The migration creates both; this restores a missing one."""
 import asyncio
 import sys
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Ladder, Model
+from app.models import Ladder
+from app.models.ladder_rating import BYOM_LADDER_SLUG, CLOUD_LADDER_SLUG
 
-
-def cloud_ladder_slug(model_id: object) -> str:
-    return f"ladder-{model_id}"
+LADDERS = (
+    {"slug": CLOUD_LADDER_SLUG, "display_name": "Cloud models", "kind": "cloud",
+     "provider_metadata": {"provider": "cloud"}},
+    {"slug": BYOM_LADDER_SLUG, "display_name": "BYOM / BYOK", "kind": "byom",
+     "provider_metadata": {"provider": "byom", "context_length": 4096}},
+)
 
 
 async def provision_ladders(session: AsyncSession) -> int:
-    """Add any missing ladders in one transaction using a fresh session; returns how many."""
+    """Add any missing ladder in one transaction using a fresh session; returns how many."""
     added = 0
     async with session.begin():
-        # BACKEND.md: exactly one `byom` row.
-        if await session.scalar(select(Ladder.id).where(Ladder.kind == "byom")) is None:
-            session.add(Ladder(
-                slug="byom-arena",
-                display_name="BYOM Arena",
-                kind="byom",
-                is_active=True,
-                provider_metadata={"provider": "byom", "context_length": 4096},
-            ))
-            added += 1
-
-        models = (await session.scalars(select(Model).where(Model.is_active.is_(True)))).all()
         existing = set(await session.scalars(select(Ladder.slug)))
-        for model in models:
-            # By slug, since that's how the queue finds a model's ladder.
-            slug = cloud_ladder_slug(model.id)
-            if slug not in existing:
-                session.add(Ladder(
-                    slug=slug,
-                    display_name=f"Ladder: {model.display_name}",
-                    kind="cloud",
-                    provider_model_id=model.api_model_id,
-                    is_active=True,
-                    provider_metadata={"provider": "cloud", "context_length": model.context_window or 8192},
-                ))
+        for ladder in LADDERS:
+            if ladder["slug"] not in existing:
+                session.add(Ladder(is_active=True, **ladder))
                 added += 1
     return added
 

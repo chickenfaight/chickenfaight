@@ -1,6 +1,5 @@
 import pytest
 
-from app.db.seed_ladders import cloud_ladder_slug, provision_ladders
 from app.models import Ladder, Rating, User
 from sqlalchemy import select
 
@@ -8,15 +7,8 @@ URL = "/v1/ladders"
 
 
 @pytest.fixture
-async def ladders(make_model, db_session):
-    model, other, inactive = [await make_model() for _ in range(3)]
-    await provision_ladders(db_session)
-    inactive.is_active = False  # delisting leaves the ladder and its ratings in place
-    await db_session.commit()
-    slugs = [cloud_ladder_slug(row.id) for row in (model, other, inactive)] + ["byom-arena"]
-    rows = (await db_session.scalars(select(Ladder).where(Ladder.slug.in_(slugs)))).all()
-    by_slug = {row.slug: row for row in rows}
-    return tuple(by_slug[slug] for slug in slugs)
+async def ladders(cloud_ladder, byom_ladder):
+    return cloud_ladder, byom_ladder
 
 
 async def test_catalog_and_standings_require_auth(client):
@@ -24,37 +16,42 @@ async def test_catalog_and_standings_require_auth(client):
     assert (await client.get(f"{URL}/byom-arena/leaderboard")).status_code == 401
 
 
-async def test_catalog_only_lists_active_ladders(client, log_in, make_user, ladders, db_session):
-    cloud, other, delisted, byom = ladders
-    other.is_active = False
+async def test_catalog_lists_the_two_active_ladders(client, log_in, make_user, ladders, db_session):
+    cloud, byom = ladders
+    db_session.add(Ladder(slug="ladder-left-over", display_name="Old", kind="cloud"))
     await db_session.commit()
     log_in(await make_user())
     response = await client.get(URL)
     assert response.status_code == 200
     assert response.json() == [
-        {"slug": cloud.slug, "display_name": "Test model", "kind": "cloud"},
-        {"slug": byom.slug, "display_name": byom.display_name, "kind": "byom"},
+        {"slug": "cloud-arena", "display_name": cloud.display_name, "kind": "cloud"},
+        {"slug": "byom-arena", "display_name": byom.display_name, "kind": "byom"},
     ]
-    for slug in (other.slug, delisted.slug, "missing"):
+    for slug in ("ladder-left-over", "missing"):
         response = await client.get(f"{URL}/{slug}/leaderboard")
         assert response.status_code == 404
         assert response.json()["code"] == "NOT_FOUND"
+    byom.is_active = False
+    await db_session.commit()
+    assert [ladder["slug"] for ladder in (await client.get(URL)).json()] == ["cloud-arena"]
 
 
-async def test_standings_paginate_only_the_top_50_rated_players(client, log_in, make_user, ladders, db_session):
-    cloud, other, _, byom = ladders
+async def test_standings_paginate_only_the_top_50_placed_players(client, log_in, make_user, ladders, db_session):
+    cloud, byom = ladders
     caller = await make_user("viewer")
     players = [User(tag=f"player{i:02}", email=f"private{i}@example.invalid") for i in range(52)]
     untagged = User()
-    db_session.add_all([*players, untagged])
+    placing = User(tag="placing")
+    db_session.add_all([*players, untagged, placing])
     await db_session.flush()
     db_session.add_all([
-        *(Rating(user_id=user.id, ladder_id=cloud.id, elo=1500 - i // 3, games_played=1)
+        *(Rating(user_id=user.id, ladder_id=cloud.id, elo=1500 - i // 3, games_played=3, league="platinum")
           for i, user in reversed(list(enumerate(players)))),
         Rating(user_id=caller.id, ladder_id=cloud.id, elo=1700, games_played=0),
-        Rating(user_id=untagged.id, ladder_id=cloud.id, elo=1800, games_played=1),
-        Rating(user_id=caller.id, ladder_id=byom.id, elo=1234, games_played=1),
-        Rating(user_id=players[0].id, ladder_id=byom.id, elo=1100, games_played=1),
+        Rating(user_id=placing.id, ladder_id=cloud.id, elo=1600, games_played=2),
+        Rating(user_id=untagged.id, ladder_id=cloud.id, elo=1800, games_played=3),
+        Rating(user_id=caller.id, ladder_id=byom.id, elo=1234, games_played=3, league="gold", peak_league="diamond"),
+        Rating(user_id=players[0].id, ladder_id=byom.id, elo=1100, games_played=4, league="gold", league_at_risk=True),
     ])
     await db_session.commit()
     log_in(caller)
@@ -70,14 +67,15 @@ async def test_standings_paginate_only_the_top_50_rated_players(client, log_in, 
     assert [entry["user"]["tag"] for entry in entries] == [user.tag for user in players[:50]]
     assert [entry["rating"]["elo"] for entry in entries] == [1500 - i // 3 for i in range(50)]
     assert set(entries[0]["user"]) == {"id", "tag", "username", "avatar_url"}
-    assert entries[0]["rating"]["ladder"] == cloud.slug
+    assert entries[0]["rating"] == {
+        "ladder": "cloud-arena", "elo": 1500, "games_played": 3, "wins": 0, "losses": 0,
+        "league": "platinum", "peak_league": None, "league_at_risk": False, "placement_left": 0,
+    }
     assert (await client.get(url, params={"offset": 50})).json() == []
-    assert (await client.get(f"{URL}/{other.slug}/leaderboard")).json() == []
 
     byom_entries = (await client.get(f"{URL}/{byom.slug}/leaderboard")).json()
-    assert [(entry["user"]["tag"], entry["rating"]["elo"]) for entry in byom_entries] == [
-        ("viewer", 1234), ("player00", 1100),
-    ]
+    assert [(entry["user"]["tag"], entry["rating"]["elo"], entry["rating"]["league"], entry["rating"]["league_at_risk"])
+            for entry in byom_entries] == [("viewer", 1234, "gold", False), ("player00", 1100, "gold", True)]
 
 
 async def test_standings_validate_page_and_rate_limit(client, log_in, make_user, ladders):

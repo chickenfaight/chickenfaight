@@ -113,15 +113,41 @@ Example:
 		}
 		return fmt.Errorf("check model %s: %w", cfg.Model.Name, err)
 	}
-	if size, ok := info.Metadata["parameter_size"].(string); ok {
-		fmt.Fprintf(c.stderr, "Model %s (%s parameters) ready.\n", info.Name, size)
-	} else {
-		fmt.Fprintf(c.stderr, "Model %s ready (size unknown, so it plays in the largest class).\n", info.Name)
+	c.reportModel(info)
+	offered := []protocol.HelloModel{helloModel(info)}
+	extras := map[string]model.Model{}
+	// The other offered models are optional: one that's missing is skipped, not fatal.
+	for _, name := range cfg.Offered()[1:] {
+		extra := &model.OpenAI{BaseURL: cfg.Model.BaseURL, Name: name}
+		infoCtx, cancelInfo := context.WithTimeout(ctx, 10*time.Second)
+		extraInfo, err := extra.Info(infoCtx)
+		cancelInfo()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			fmt.Fprintf(c.stderr, "warning: skipping model %s: %v\n", name, err)
+			continue
+		}
+		c.reportModel(extraInfo)
+		extras[name] = extra
+		offered = append(offered, helloModel(extraInfo))
 	}
 	fmt.Fprintln(c.stderr, "Connecting to", cfg.ServerURL, "(Ctrl-C to stop).")
 
 	session := &auth.Session{Client: &auth.Client{ServerURL: cfg.ServerURL}, Store: store, BilcID: cfg.BilcID}
-	handler := &match.Handler{Model: local, Log: c.stderr}
+	handler := &match.Handler{Model: local, Models: extras, DefaultName: cfg.Model.Name, Log: c.stderr,
+		OnRemove: func(name string) error {
+			// Reload first: the config may have changed while this ran (e.g. bilc model add).
+			current, err := config.Load(path, defaultServerURL)
+			if err != nil {
+				return err
+			}
+			if !current.Remove(name) {
+				return nil // already gone
+			}
+			return config.Save(path, current)
+		}}
 	defer handler.Wait()
 	manager := &conn.Manager{
 		URL:   socketURL(serverURL),
@@ -130,7 +156,8 @@ Example:
 			ProtocolVersion: protocol.Version,
 			ClientVersion:   version,
 			Platform:        platform(),
-			Model:           protocol.HelloModel{Name: info.Name, ContextLength: info.ContextLength, Metadata: info.Metadata},
+			Model:           offered[0],
+			Models:          offered,
 		},
 		Log:     c.stderr,
 		Handler: handler,
@@ -185,4 +212,16 @@ func socketURL(server *url.URL) string {
 	u.Scheme = map[string]string{"http": "ws", "https": "wss"}[server.Scheme]
 	u.Path = strings.TrimRight(u.Path, "/") + "/v1/bilc/ws"
 	return u.String()
+}
+
+func helloModel(info model.ModelInfo) protocol.HelloModel {
+	return protocol.HelloModel{Name: info.Name, ContextLength: info.ContextLength, Metadata: info.Metadata}
+}
+
+func (c *cli) reportModel(info model.ModelInfo) {
+	if size, ok := info.Metadata["parameter_size"].(string); ok {
+		fmt.Fprintf(c.stderr, "Model %s (%s parameters) ready.\n", info.Name, size)
+	} else {
+		fmt.Fprintf(c.stderr, "Model %s ready (size unknown, so it plays in the largest class).\n", info.Name)
+	}
 }

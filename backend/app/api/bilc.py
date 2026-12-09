@@ -10,6 +10,8 @@ from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
 from app.schemas import (
     BilcDeviceRead,
+    BilcModelRead,
+    BilcModelUpdate,
     BilcRegister,
     BilcRegistered,
     BilcRelease,
@@ -44,7 +46,23 @@ async def create_pairing_code(user: CurrentUserDependency, session: SessionDepen
 @router.get("/devices", response_model=list[BilcDeviceRead])
 async def list_devices(request: Request, user: CurrentUserDependency, session: SessionDependency) -> list[BilcDeviceRead]:
     live = connections(request)
-    return await BilcService(session).list_devices(user, live.status, live.size_class)
+    return await BilcService(session).list_devices(user, live.status, live.hello)
+
+
+# Renaming, restyling, and removing models only touch the caller's own rows: a modest limit.
+edit_limit = rate_limit(burst=30, per_minute=60)
+
+
+@router.patch("/models/{model_id}", response_model=BilcModelRead, dependencies=[edit_limit])
+async def update_model(
+    request: Request, model_id: UUID, body: BilcModelUpdate, user: CurrentUserDependency, session: SessionDependency,
+) -> BilcModelRead:
+    return await BilcService(session).update_model(user, model_id, body, connections(request).hello)
+
+
+@router.delete("/models/{model_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[edit_limit])
+async def remove_model(request: Request, model_id: UUID, user: CurrentUserDependency, session: SessionDependency) -> None:
+    await BilcService(session).remove_model(user, model_id, connections(request).withdraw)
 
 
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
