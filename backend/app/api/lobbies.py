@@ -118,8 +118,13 @@ async def list_topics(
     q: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    shuffle: bool = False,
 ) -> TopicsPage:
-    found = await TopicRepository(session).search_active((q or "").strip() or None, limit + 1, offset)
+    query = (q or "").strip() or None
+    if shuffle:
+        sample = await TopicRepository(session).sample_active(query, limit)
+        return TopicsPage(items=[ListedTopic.model_validate(topic) for topic in sample], next_offset=None)
+    found = await TopicRepository(session).search_active(query, limit + 1, offset)
     return TopicsPage(items=[ListedTopic.model_validate(topic) for topic in found[:limit]],
                       next_offset=offset + limit if len(found) > limit else None)
 

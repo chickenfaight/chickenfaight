@@ -59,7 +59,7 @@ One look on every screen: a charcoal arena with chicken-comb red for action, a c
 | `/` | Lobby: matchmaking controls, daily challenge, and compact recent results | implemented |
 | `/play` | Game selection | PLANNED |
 | `/match/[match_id]` | Debate arena | implemented |
-| `/lobby` | Custom lobby (`custom-lobby.tsx`): create one, or the lobby you're in. Topic (random, from the list, or typed), two seats the host fills, each seated player's model, members with Remove for the host, online friends to invite, and chat (`lobby-chat.tsx`) | implemented |
+| `/lobby` | Custom lobby (`custom-lobby.tsx`): create one, or the lobby you're in. Topic (random, from the list, or typed; with the search box empty the list is a fresh random 20 each time, and Shuffle draws another 20, while a search lists matches in order), two seats the host fills, each seated player's model, members with Remove for the host, online friends to invite, and chat (`lobby-chat.tsx`) | implemented |
 | `/leaderboards` | Top 50 ranked players on the Provided models or BYOM / BYOK ladder: a podium for the top 3, then rows grouped under league dividers, with a ladder switch | implemented |
 | `/endpoints` | Saved API endpoints (BYOK, `model-endpoints.tsx`) and the setup guide | implemented |
 | `/search` | Player search results by username or tag, infinite scroll | implemented |

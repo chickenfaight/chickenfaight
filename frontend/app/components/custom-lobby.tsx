@@ -160,6 +160,9 @@ function TopicPanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
   const [mode, setMode] = useState<"random" | "listed" | "custom">(lobby.topic.kind);
   const [query, setQuery] = useState("");
   const [topics, setTopics] = useState<ListedTopic[] | null>(null);
+  // Each Shuffle press asks the server for a new random handful.
+  const [shuffles, setShuffles] = useState(0);
+  const browsing = !query.trim();
   const [custom, setCustom] = useState({ topic: "", pro: "", con: "" });
   const current = lobby.topic.topic;
 
@@ -167,11 +170,13 @@ function TopicPanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
     if (!isHost || mode !== "listed") return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      api(`/v1/topics?limit=20&q=${encodeURIComponent(query.trim())}`, controller.signal)
+      // With nothing typed, a fresh random mix each time; a search lists its matches in order.
+      const params = query.trim() ? `q=${encodeURIComponent(query.trim())}` : "shuffle=true";
+      api(`/v1/topics?limit=20&${params}`, controller.signal)
         .then(data => setTopics(parseTopicPage(data).items)).catch(() => { if (!controller.signal.aborted) setTopics([]); });
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [isHost, mode, query]);
+  }, [isHost, mode, query, shuffles]);
 
   async function saveCustom(event: FormEvent) {
     event.preventDefault();
@@ -192,8 +197,11 @@ function TopicPanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
       </div>
       {mode === "listed" && <div className="mt-3">
         <label htmlFor="topic-search" className="sr-only">Search topics</label>
-        <input id="topic-search" value={query} onChange={event => setQuery(event.target.value)} maxLength={100} autoComplete="off" placeholder="Search topics"
-          className="h-11 w-full rounded-control border border-line-strong bg-inset px-3.5 text-sm text-ink placeholder:text-ink-faint focus-ring" />
+        <div className="flex gap-2">
+          <input id="topic-search" value={query} onChange={event => setQuery(event.target.value)} maxLength={100} autoComplete="off" placeholder="Search topics"
+            className="h-11 min-w-0 flex-1 rounded-control border border-line-strong bg-inset px-3.5 text-sm text-ink placeholder:text-ink-faint focus-ring" />
+          {browsing && <Button className="h-11" onClick={() => setShuffles(count => count + 1)}>Shuffle</Button>}
+        </div>
         <ul className="well mt-2 max-h-56 overflow-y-auto p-1.5">
           {topics === null ? <li className="px-2 py-2 text-sm text-ink-faint">Loading…</li>
             : topics.length === 0 ? <li className="px-2 py-2 text-sm text-ink-faint">No topics match.</li>

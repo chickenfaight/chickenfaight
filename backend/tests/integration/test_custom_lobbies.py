@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.main import app
 from app.models import Friendship, Match, ModelEndpoint, Topic
 from app.repositories.friend import FriendRepository
+from app.repositories.topic import TopicRepository
 from app.services.rewards import MatchReport, record_match
 from app.models.ladder_rating import CLOUD_LADDER_SLUG
 
@@ -184,6 +185,24 @@ async def test_custom_topics_are_checked_and_never_listed(client, log_in, make_u
     assert "Hidden" not in str((await client.get("/v1/topics", params={"q": "hidden"})).json())
 
 
+async def test_shuffled_topics_are_a_fresh_random_sample(client, log_in, make_user, db_session):
+    log_in(await make_user())
+    db_session.add_all([Topic(category="Shuffle", topic=f"Shuffled topic {number}?", pro_position="Yes", con_position="No")
+                        for number in range(30)]
+                       + [Topic(category="Shuffle", topic="Retired topic?", pro_position="Yes", con_position="No", is_active=False)])
+    await db_session.commit()
+    params = {"q": "shuffled topic", "limit": 10, "shuffle": "true", "offset": 5}
+    samples = [(await client.get("/v1/topics", params=params)).json() for _ in range(5)]
+    for sample in samples:
+        names = [topic["topic"] for topic in sample["items"]]
+        assert len(names) == len(set(names)) == 10 and sample["next_offset"] is None
+        assert all(name.startswith("Shuffled topic") for name in names)
+    # Five draws of 10 from 30 all coming out the same has odds of about 1 in 10^30.
+    assert len({tuple(topic["topic"] for topic in sample["items"]) for sample in samples}) > 1
+    everything = (await client.get("/v1/topics", params={"q": "shuffle", "limit": 50, "shuffle": "true"})).json()["items"]
+    assert len(everything) == 30 and "Retired topic?" not in str(everything)
+
+
 async def test_seated_players_pick_their_own_models_and_the_host_starts(
         client, log_in, make_user, make_model, db_session, online, monkeypatch):
     host, guest, lobby = await lobby_with_guest(client, log_in, make_user, db_session, online)
@@ -306,3 +325,12 @@ async def test_a_deleted_judge_endpoint_stops_the_start(
     log_in(host)
     response = await client.post(f"{url}/start")
     assert (response.status_code, response.json()["code"]) == (409, "LOBBY_NOT_READY")
+
+
+async def test_a_random_topic_can_be_any_active_one_and_never_an_inactive_one(db_session):
+    active = [Topic(category="Draw", topic=f"Draw {number}?", pro_position="Yes", con_position="No") for number in range(4)]
+    db_session.add_all([*active, Topic(category="Draw", topic="Off?", pro_position="Yes", con_position="No", is_active=False)])
+    await db_session.commit()
+    drawn = {(await TopicRepository(db_session).get_random_active()).topic for _ in range(200)}
+    # Missing one of four in 200 fair draws has odds of about 1 in 10^24.
+    assert drawn == {topic.topic for topic in active}
