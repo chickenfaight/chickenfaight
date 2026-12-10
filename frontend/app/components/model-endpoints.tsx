@@ -36,7 +36,7 @@ function errorMessage(error: unknown): string {
 }
 
 function checkLabel(endpoint: ModelEndpoint): { text: string; tone: string } {
-  if (endpoint.last_test_ok === true) return { text: "Connected", tone: "border-win/35 bg-win/10 text-win" };
+  if (endpoint.last_test_ok === true) return { text: "Last check passed", tone: "border-win/35 bg-win/10 text-win" };
   if (endpoint.last_test_ok === false) return { text: "Last check failed", tone: "border-loss/35 bg-loss/10 text-loss" };
   return { text: "Not checked yet", tone: "border-line-strong text-ink-faint" };
 }
@@ -196,6 +196,7 @@ export default function ModelEndpoints() {
       <div>
         <h2 id="endpoints-title" className="text-lg font-bold">Your endpoints</h2>
         {endpoints && <p className="text-sm text-ink-muted">{endpoints.length} of {MAX_ENDPOINTS} saved. Only you can see these.</p>}
+        {endpoints && endpoints.length > 0 && <p className="text-sm text-ink-muted">A connection check verifies one short reply. The endpoint can still fail during a debate.</p>}
       </div>
       {endpoints && endpoints.length > 0 && <Button variant="primary" aria-haspopup="dialog" aria-disabled={full} onClick={() => { if (!full) setEditing("new"); }}>Add endpoint</Button>}
     </div>

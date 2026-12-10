@@ -143,13 +143,15 @@ async def test_a_spectator_who_leaves_the_lobby_is_closed(custom):
     assert custom.watcher not in custom.engine.watchers
 
 
-async def test_the_hosts_endpoint_judges_and_a_failure_voids(custom):
+@pytest.mark.parametrize("error, attempts", [(ValueError, GameEngine.MODEL_ATTEMPTS), (RuntimeError, 1)])
+async def test_the_hosts_endpoint_judges_and_a_failure_voids(custom, caplog, error, attempts):
     """A host's saved endpoint replaces the site's judge; if it gives no verdict, the match is void."""
     engine = custom.engine
     host, endpoint_id = custom.device_player, uuid4()
     engine.judge_endpoint = (host, endpoint_id)
     config = SimpleNamespace(name="My judge", model="judge-model")
-    judge = SimpleNamespace(judge=AsyncMock(side_effect=ValueError("no verdict")), client=SimpleNamespace(close=AsyncMock()))
+    private_details = "Private judge details"
+    judge = SimpleNamespace(judge=AsyncMock(side_effect=error(private_details)), client=SimpleNamespace(close=AsyncMock()))
     default = engine.judge_clients
     spectator = Player()
     with (patch("app.engine.game_engine.load_config", AsyncMock(return_value=config)) as load,
@@ -158,9 +160,12 @@ async def test_the_hosts_endpoint_judges_and_a_failure_voids(custom):
     load.assert_awaited_once_with(None, host, endpoint_id)
     default.client.close.assert_awaited_once()  # the unused site judge is closed
     assert engine.judge_clients is judge and engine.judge_info == {"name": "My judge", "model": "judge-model"}
-    assert judge.judge.await_count == engine.MODEL_ATTEMPTS
+    assert judge.judge.await_count == attempts
+    judge.client.close.assert_awaited_once()
     assert (engine.result["status"], engine.result["end_reason"]) == ("voided", "judge_failure")
     assert "host's judge" in engine.result["reason"]
+    assert private_details not in engine.result["reason"]
+    assert private_details not in caplog.text
     state = next(m["payload"] for m in spectator.history if m["type"] == "MATCH_STATE")
     assert state["judge"] == {"name": "My judge", "model": "judge-model"}
 
