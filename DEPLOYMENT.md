@@ -155,7 +155,7 @@ Review the source-controlled admin allowlist in `backend/app/auth/admins.py`.
 Frontend and backend share one stable `X.Y.Z` version and one `app/vX.Y.Z` tag,
 even when only one component changed. BILC versions are independent. CI checks
 that `frontend/package.json`, `backend/pyproject.toml`, and the backend entry in
-`backend/uv.lock` agree; release CI also requires an exact match with the tag.
+`backend/uv.lock` agree. App release also requires an exact match with the tag.
 Separate `frontend/v*` and `backend/v*` tags do not trigger an app release.
 
 The release script uses Git, Python 3.11+, and, for app bumps, `uv` and `npm`.
@@ -179,9 +179,12 @@ Run it from a clean local `main` that matches GitHub's `origin/main`.
    Use `python3 .github/scripts/release.py app publish` to tag a version already
    on `origin/main` whose CI has passed.
 
-2. The **App release** workflow (`.github/workflows/build.yml`) runs all CI
-   suites, including Chromium, Firefox, and WebKit. Only after they pass does it
-   publish the versioned `ghcr.io/chickenfaight/backend` image for **linux/amd64**
+2. The **App release** workflow (`.github/workflows/build.yml`) waits up to 20
+   minutes for the CI run triggered by a push to `main` for the exact tagged
+   commit. If CI fails or is cancelled, rerun the failed CI checks and then rerun
+   App release. If the wait times out, rerun App release once CI passes.
+   After CI passes and the tag version is verified, the workflow publishes
+   the versioned `ghcr.io/chickenfaight/backend` image for **linux/amd64**
    and **linux/arm64** and create the shared GitHub Release with source archives
    and the multi-platform image digest. Check the manifest before deploying an
    older release or deploying to a new architecture.
