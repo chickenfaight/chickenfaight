@@ -183,7 +183,7 @@ Player prompts are never returned by any endpoint or message except to their aut
 | GET | `/auth/me` | session | — | `UserRead`. This is how clients validate a stored session: 401 if the cookie is missing, forged, expired, or logged out (implemented) |
 | POST | `/auth/signup` | public | `{ tag: str, username: str, email?: str (≤ 320), password: str (8–128) }`. `tag` and `username` follow their rules above | 204 and sets the session cookie; `TAG_*` and `USERNAME_*` errors; 422 for a malformed body (implemented) |
 | POST | `/auth/login` | public | `{ tag: str (≤ 64, ignoring case), password: str (1–128) }`. Sign-in uses the tag, never the username, since usernames change and repeat | 204 and sets the session cookie; 401 `INVALID_CREDENTIALS` (implemented) |
-| POST | `/auth/logout` | public | — | 204; deletes the session server-side, so a copy of the old cookie stops working, and clears the cookie (implemented) |
+| POST | `/auth/logout` | public | — | 204. Deletes the session, closes its social WebSockets, and clears its cookie. Other sessions stay signed in (implemented) |
 | PUT | `/v1/users/me/tag` | session | `{ tag: str }` (3–24 chars, `[a-zA-Z0-9_]`, unique ignoring case) | `UserRead`; sets the tag once, then `TAG_ALREADY_SET` (implemented) |
 | PUT | `/v1/users/me/avatar` | session | Raw image body (PNG, JPEG, or WebP, ≤ 2 MB, received within 20 s) | `UserRead`; re-encoded to a 256×256 WebP with metadata removed; `avatar_url` becomes `/v1/users/{id}/avatar?v=…`, relative to the backend, with a new `v` on every upload; 422 `AVATAR_INVALID` or 408 `AVATAR_UPLOAD_TIMEOUT` (implemented) |
 | DELETE | `/v1/users/me/avatar` | session | — | `UserRead` with `avatar_url: null`; the Google picture returns at the next Google sign-in (implemented) |
@@ -402,6 +402,8 @@ Disconnecting after submitting a prompt leaves the match running. Once judging s
 ## WebSocket — social (web ↔ server) (implemented)
 
 `GET /v1/social/ws`, session cookie. The signed-in app opens one per tab and keeps it while the tab is open. Unauthenticated is 4401. The client's first message is `HELLO { protocol_version: 1 }`; anything else first gets `BAD_MESSAGE`, another version closes 4426, and 15 s without `HELLO` closes 4408. After `HELLO` the client only echoes `HEARTBEAT`; everything else is server → client, and actions go through REST ("Custom lobbies").
+
+Logging out or reaching the session expiry closes that session's social sockets with 4401. Other valid sessions for the same account keep their sockets.
 
 | Type | Direction | Payload |
 |---|---|---|

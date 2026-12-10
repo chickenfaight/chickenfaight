@@ -12,7 +12,7 @@ from app.auth.google import oauth
 from app.config import settings
 from app.db.session import get_session
 from app.schemas import GoogleIdentity, LoginData, SignupData, UserRead
-from app.services.auth_session import SessionService
+from app.services.auth_session import SessionService, hash_token
 from app.services.user import UserService
 
 
@@ -102,6 +102,8 @@ async def logout(request: Request, session: SessionDependency) -> Response:
     token = request.session.get("session_token")
     if isinstance(token, str) and token:
         await SessionService(session).end(token)
+        if (social := getattr(request.app.state, "social", None)) is not None:
+            social.end_session(hash_token(token))
     request.session.clear()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
     
