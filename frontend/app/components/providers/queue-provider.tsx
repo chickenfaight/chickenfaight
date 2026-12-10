@@ -12,25 +12,29 @@ export type ActiveQueue = {
   modelName: string | null;
   joinedAt: string | null;
   elapsedSince: number; // performance.now() offset, seeded from the server
+  // Seconds after joining when an asynchronous challenge may be posted instead; null when it can't.
+  asyncAfter: number | null;
 };
 type QueueState = {
   phase: QueuePhase;
   queue: ActiveQueue | null;
   error: string;
   joinUnconfirmed: boolean;
+  posting: boolean; // posting an asynchronous challenge
 };
 // `deviceId`: for BYOM, the model source, "device:<id>" or "endpoint:<id>".
 type Join = { kind: "join"; arena: Arena; daily: boolean; deviceId: string };
-type Operation = "status" | "cancel" | Join;
+type Operation = "status" | "cancel" | "post" | Join;
 type JoinFailure = "arena" | "device" | "challenge" | null;
 type Actions = {
   join: (arena: Arena, daily: boolean, deviceId: string) => Promise<JoinFailure>;
   cancel: () => void;
   retry: () => void;
+  postChallenge: () => void;
 };
 type QueueValue = QueueState & Actions;
 
-const initial: QueueState = { phase: "checking", queue: null, error: "", joinUnconfirmed: false };
+const initial: QueueState = { phase: "checking", queue: null, error: "", joinUnconfirmed: false, posting: false };
 const signedOut: QueueState = { ...initial, phase: "signed-out" };
 const QueueContext = createContext<QueueValue | null>(null);
 
@@ -50,11 +54,13 @@ function waitingQueue(info: QueueInfo | null, previous: ActiveQueue | null, join
     const elapsedSince = performance.now() - info.elapsed_seconds * 1000;
     // Keep a stable running timer. Catch it up if the browser clock paused during sleep.
     if (previous?.joinedAt === info.joined_at && elapsedSince >= previous.elapsedSince - 1000) return previous;
-    return { mode: info.mode, modelName: info.model_display_name, joinedAt: info.joined_at, elapsedSince };
+    // Relative to joining, so a skewed browser clock doesn't move the offer.
+    const asyncAfter = info.async_available_at ? Math.max(0, (Date.parse(info.async_available_at) - Date.parse(info.joined_at)) / 1000) : null;
+    return { mode: info.mode, modelName: info.model_display_name, joinedAt: info.joined_at, elapsedSince, asyncAfter };
   }
   if (previous) return previous;
   const mode = !joined ? null : joined.daily ? "daily" : joined.arena.id === "quick" ? "quick" : joined.arena.kind === "byom" ? "byom" : "model";
-  return { mode, modelName: joined?.arena.display_name ?? null, joinedAt: null, elapsedSince: performance.now() };
+  return { mode, modelName: joined?.arena.display_name ?? null, joinedAt: null, elapsedSince: performance.now(), asyncAfter: null };
 }
 
 export function queueName(queue: ActiveQueue): string {
@@ -104,7 +110,7 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
     async function run(operation: Operation): Promise<JoinFailure> {
       const join = typeof operation === "object" ? operation : null;
       if (active && (active.operation !== "status" || operation === "status")) return null;
-      if ((join && state.phase !== "idle") || (operation === "cancel" && !state.queue)) return null;
+      if ((join && state.phase !== "idle") || ((operation === "cancel" || operation === "post") && !state.queue)) return null;
       if (state.phase === "matched" || state.phase === "signed-out") return null;
 
       clearTimeout(timer);
@@ -113,7 +119,8 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
       active = { operation, controller };
       const { signal } = controller;
       let submitted: Join | null = null;
-      if (join || operation === "cancel" || state.phase === "error") {
+      if (operation === "post") publish({ ...state, posting: true, error: "" });
+      else if (join || operation === "cancel" || state.phase === "error") {
         publish({ ...state, phase: join ? "joining" : operation === "cancel" ? "cancelling" : "checking", error: "" });
       }
       const readStatus = async () => parseQueueStatus(await api("/v1/match/status", signal));
@@ -124,6 +131,8 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
           if (operation === "cancel") {
             await api("/v1/match/queue", signal, "DELETE");
             next = { status: "none" };
+          } else if (operation === "post") {
+            next = parseQueueStatus(await api("/v1/match/async", signal, "POST"));
           } else {
             next = await readStatus();
             if (join && next.status === "none" && !signal.aborted) {
@@ -146,7 +155,7 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
             if (state.phase !== "finishing") publish({ ...initial, phase: "finishing" });
             poll();
           } else {
-            publish({ ...state, phase: "matched", error: "", joinUnconfirmed: false });
+            publish({ ...state, phase: "matched", error: "", joinUnconfirmed: false, posting: false });
             router.push(`/match/${encodeURIComponent(next.match_id)}`);
           }
         } else if (next.status === "none") {
@@ -161,6 +170,11 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
         if (error instanceof ApiError && error.status === 401) {
           publish(signedOut);
           void refresh();
+          return null;
+        } else if (operation === "post" && error instanceof ApiError && error.code?.startsWith("ASYNC_")) {
+          // Still queued: say why, and keep waiting for a live opponent.
+          publish({ ...state, phase: "queued", posting: false, error: error.detail ?? "You can’t post a challenge right now." });
+          poll();
           return null;
         } else if (submitted && error instanceof ApiError) {
           const code = error.code;
@@ -197,6 +211,7 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
       join: (arena, daily, deviceId) => run({ kind: "join", arena, daily, deviceId }),
       cancel: () => { void run("cancel"); },
       retry: () => { void run("status"); },
+      postChallenge: () => { void run("post"); },
     } };
     const visible = () => { if (document.visibilityState === "visible") void run("status"); };
     document.addEventListener("visibilitychange", visible);
@@ -220,6 +235,7 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
       if (actions.current?.scope === scope) actions.current.commands.retry();
       else if (status === "error") void refresh();
     },
+    postChallenge: () => { if (actions.current?.scope === scope) actions.current.commands.postChallenge(); },
   }), [published, refresh, scope, status]);
 
   return <QueueContext.Provider value={value}>{children}</QueueContext.Provider>;

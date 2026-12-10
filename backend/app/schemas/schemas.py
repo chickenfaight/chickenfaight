@@ -233,6 +233,8 @@ class QueueInfo(TypedDict):
     model_display_name: str | None
     joined_at: datetime
     elapsed_seconds: int
+    # When the player may post an asynchronous challenge instead; None in queues that can't.
+    async_available_at: datetime | None
 
 
 class NotQueued(TypedDict):
@@ -250,6 +252,44 @@ class Matched(TypedDict):
 
 
 type QueueStatus = NotQueued | WaitingInQueue | Matched
+
+
+class AsyncChallengeRead(BaseModel):
+    """The author's own asynchronous challenge; never its prompt."""
+    id: UUID
+    topic: TopicRead | None
+    side: Literal["pro", "con"]
+    model_display_name: str | None
+    status: Literal["waiting", "in_play"]
+    created_at: datetime
+    expires_at: datetime
+
+
+class OwnAsyncChallenge(BaseModel):
+    challenge: AsyncChallengeRead | None
+
+
+class NotificationRead(BaseModel):
+    id: UUID
+    kind: Literal["async_result", "async_expired", "async_interrupted"]
+    match_id: UUID | None
+    outcome: Literal["win", "loss", "void"] | None
+    topic: str | None
+    read: bool
+    created_at: datetime
+
+
+class NotificationsPage(BaseModel):
+    items: list[NotificationRead]
+    next_offset: int | None
+
+
+class UnreadCount(BaseModel):
+    count: int
+
+
+class MarkNotificationsRead(BaseModel):
+    ids: list[UUID] | None = Field(default=None, max_length=50)
 
 
 class ChallengeTwist(BaseModel):

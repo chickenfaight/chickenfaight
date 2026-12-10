@@ -60,7 +60,7 @@ hosting environment/secret store, never committed files or frontend variables.
 |---|---|
 | `APP_ENV` | Explicitly `production`; never `development`, which permits destructive local DB resets |
 | `POSTGRES_URL` | Production PostgreSQL connection URL; protect credentials and configure host-required TLS |
-| `SESSION_SECRET` | Strong, stable random secret; generate with `openssl rand -hex 32` |
+| `SESSION_SECRET` | Strong, stable random secret; generate with `openssl rand -hex 32`. It also derives the key for posted asynchronous challenges' prompts, so changing it gives up every challenge still waiting (their authors are notified) |
 | `ADMIN_USER_IDS` | Optional comma-separated UUIDs of verified accounts granted topic administration. An empty list grants nobody. |
 | `BILC_JWT_SECRET` | Independent strong random secret generated the same way |
 | `BYOK_ENCRYPTION_KEYS` | One or more base64 32-byte keys, comma-separated, encrypting players' saved API keys; generate with `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`. Keep it stable and backed up separately from the database: losing it makes every saved key unreadable (players must enter them again). To rotate, put a new key first, keep the old one after it until every endpoint has been re-saved, then remove it |

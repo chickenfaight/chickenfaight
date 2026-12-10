@@ -10,6 +10,7 @@ from app.models.ladder_rating import Ladder, Rating
 from app.models.block import UserBlock
 from app.models.cosmetics import UserCosmetic
 from app.models.endpoint import ModelEndpoint
+from app.models.async_challenge import AsyncChallenge, AsyncChallengeStatus, Notification, NotificationKind
 
-__all__ = ["User", "Topic", "Model", "Provider", "InferenceAdapter", "Friendship", "FriendRequest", "UserSession", "Avatar", "Match", "MatchCategoryScore", "MatchParticipant", "ChallengeCompletion", "Turn", "BilcDevice", "BilcDeviceModel", "BilcPairingCode", "BilcSpentRefreshToken", "Ladder", "Rating", "UserBlock", "UserCosmetic", "ModelEndpoint"]
+__all__ = ["User", "Topic", "Model", "Provider", "InferenceAdapter", "Friendship", "FriendRequest", "UserSession", "Avatar", "Match", "MatchCategoryScore", "MatchParticipant", "ChallengeCompletion", "Turn", "BilcDevice", "BilcDeviceModel", "BilcPairingCode", "BilcSpentRefreshToken", "Ladder", "Rating", "UserBlock", "UserCosmetic", "ModelEndpoint", "AsyncChallenge", "AsyncChallengeStatus", "Notification", "NotificationKind"]
 

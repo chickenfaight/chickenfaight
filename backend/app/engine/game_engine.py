@@ -110,6 +110,8 @@ class GameEngine:
     FIRST_TOKEN_TIMEOUT = 30
     TURN_TIMEOUT = 90
     JUDGE_TIMEOUT = 120
+    # "host" or "guest" in an asynchronous challenge's engines (`app/engine/async_engine.py`).
+    async_role: str | None = None
     MAX_SPECTATORS = 6
     SPECTATOR_MODEL_NAME = "Watching this match"
 
@@ -238,12 +240,7 @@ class GameEngine:
                         model_id = self.player_models.get(player, self.model_id)
                         chosen = model if model_id == self.model_id else await arenas.get_active(model_id)
                         self.cloud_models[player] = (chosen.api_model_id, chosen.display_name)
-                if self.challenge_day is not None:
-                    self.topic = await topic_for(session, self.challenge_day)
-                elif self.topic_id is not None:
-                    self.topic = await TopicRepository(session).get_by_id(self.topic_id)
-                else:
-                    self.topic = await TopicRepository(session).get_random_active()
+                self.topic = await self.load_topic(session)
                 if self.topic is None:
                     raise RuntimeError("No active topic found")
                 await self.load_players(session)
@@ -296,6 +293,13 @@ class GameEngine:
                             await client.client.close()
             finally:
                 await self.judge_clients.client.close()
+
+    async def load_topic(self, session) -> Topic | None:
+        if self.challenge_day is not None:
+            return await topic_for(session, self.challenge_day)
+        if self.topic_id is not None:
+            return await TopicRepository(session).get_by_id(self.topic_id)
+        return await TopicRepository(session).get_random_active()
 
     async def wait_for_players(self) -> bool:
         try:
@@ -638,6 +642,7 @@ class GameEngine:
             payload["you"] = None if watcher else self.sides[player]
             payload["ready"] = [self.sides[user_id] for user_id in self.players if user_id in self.prompts]
             payload["judge"] = self.judge_info
+            payload["async"] = self.async_role
             payload["challenge"] = {
                 "title": self.twist.title,
                 "description": self.twist.description,
@@ -651,8 +656,10 @@ class GameEngine:
                 await socket.send_json({"type": kind, "payload": payload})
 
     async def broadcast_initial_game_state(self, kind: str = "MATCH_STATE") -> None:
+        # An asynchronous challenge's author counts as joined without a socket.
         await asyncio.gather(
-            *(self.send_setup_state(player, self.connections[player], kind) for player in self.joined),
+            *(self.send_setup_state(player, self.connections[player], kind)
+              for player in self.joined if player in self.connections),
             *(self.send_setup_state(user_id, self.watchers[user_id], kind, watcher=True)
               for user_id in self.watching if user_id in self.watchers),
         )
@@ -1062,7 +1069,8 @@ class GameEngine:
 
             self.prompts[player] = submission.prompt
             self.prompt_received[player].set()
-            if len(self.prompts) == 1:
+            # An asynchronous challenge's host plays alone, so has no opponent to hurry.
+            if len(self.prompts) == 1 and len(self.players) == 2:
                 shortened_deadline = now + timedelta(seconds=self.OPPONENT_READY_WINDOW_SECONDS)
                 if shortened_deadline < self.prompt_deadline:
                     self.prompt_deadline = shortened_deadline

@@ -12,7 +12,7 @@ import DropdownSelect, { type DropdownGroup } from "./dropdown-select";
 import ModelPicker from "./model-picker";
 import { queueName, showQueueIndicator, useQueue } from "./providers/queue-provider";
 import { useSocial } from "./providers/social-provider";
-import { QueueElapsed, QueueSearchRing } from "./queue-status-indicator";
+import { QueueElapsed, QueueSearchRing, useAsyncOffer } from "./queue-status-indicator";
 
 // `daily` joins today's daily-challenge queue for the chosen model instead of a regular match.
 // A device's choices on Play: each model it offers, or the device itself before it reports any.
@@ -48,9 +48,10 @@ function ownModelGroups(devices: BilcDevice[], endpoints: ModelEndpoint[]): Drop
 
 export default function MatchmakingCard({ daily = false, onChallengeDone }: { daily?: boolean; onChallengeDone?: () => void }) {
   const queueState = useQueue();
-  const { phase, queue, error, join, cancel, retry } = queueState;
+  const { phase, queue, error, join, cancel, retry, posting, postChallenge } = queueState;
   const { lobby: customLobby } = useSocial();
   const lobbyNoticeId = useId();
+  const asyncOffer = useAsyncOffer(queue) && phase === "queued";
   const [arenas, setArenas] = useState<Arena[]>([]);
   const [catalogPhase, setCatalogPhase] = useState<"loading" | "ready" | "error" | "signed-out">("loading");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -210,6 +211,11 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the debate starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue picks an available provided model for you." : "Your opponent may pick a different model."}</span>
       {queue && phase !== "matched" && <QueueElapsed since={queue.elapsedSince} className="stat text-2xl text-accent-ink" />}
     </div>
+    {asyncOffer && <div className="mb-3 rounded-control border border-accent/35 bg-accent-wash px-3 py-3 sm:px-4">
+      <p className="text-sm font-semibold">No opponent yet?</p>
+      <p id="async-offer" className="mt-1 text-sm leading-relaxed text-ink-muted">Post a challenge: choose your side and write your prompt now. The debate plays when another player answers it, and the result arrives in your notifications. Unanswered challenges expire after 12 hours.</p>
+      <Button size="md" className="mt-3" aria-describedby="async-offer" aria-disabled={posting} onClick={() => { if (!posting) postChallenge(); }}>{posting ? "Posting…" : "Post a challenge"}</Button>
+    </div>}
     <div role="status" id={lobbyNoticeId}>
       {blockedByLobby && <p className="mb-3 rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink">
         Leave your <Link href="/lobby" className={smallLink}>custom lobby</Link> before joining a queue.
