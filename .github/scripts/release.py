@@ -75,7 +75,7 @@ def release(args):
         run("npm", "version", version, "--no-git-tag-version", "--ignore-scripts",
             cwd=ROOT / "frontend")
         run(sys.executable, str(ROOT / ".github/scripts/check-app-version.py"), "--tag", tag)
-        run("git", "commit", "-m", f"Bump app version to {version}", "--", *APP_FILES)
+        run("git", "commit", "-m", f"[app release] {version}", "--", *APP_FILES)
 
     if existing:
         if git("rev-parse", f"{tag_ref}^{{commit}}") != head:

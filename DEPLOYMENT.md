@@ -168,7 +168,8 @@ Run it from a clean local `main` that matches GitHub's `origin/main`.
    ```
 
    The script bumps the shared version, verifies the three version files,
-   creates an annotated `app/vX.Y.Z` tag on the bump commit, and pushes
+   commits them with the message `[app release] X.Y.Z`, creates an annotated
+   `app/vX.Y.Z` tag on that commit, and pushes
    `main` and the tag in one atomic operation. The account running the script
    must be allowed to push under the `protect-main` ruleset. If GitHub rejects
    the push, both refs stay local. After resolving the rejection, retry with
