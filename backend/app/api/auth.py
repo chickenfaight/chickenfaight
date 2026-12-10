@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import UUID
 
 from authlib.integrations.base_client.errors import OAuthError
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -9,6 +10,7 @@ from starlette.responses import RedirectResponse
 from app.api.rate_limit import TokenBucket, client_ip, rate_limit_by_ip
 from app.auth.dependencies import CurrentUserDependency
 from app.auth.google import oauth
+from app.auth.login_browser import remember_password_browser, remembered_account
 from app.config import settings
 from app.db.session import get_session
 from app.schemas import GoogleIdentity, LoginData, SignupData, UserRead
@@ -77,7 +79,9 @@ async def create_account(data: SignupData, request: Request, session: SessionDep
     """Create a password account with its tag, and sign it in."""
     user = await UserService(session).create_account(data)
     start_cookie_session(request, await SessionService(session).start(user))
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    remember_password_browser(response, user.id, data.tag)
+    return response
 
 
 @router.post("/login", status_code=status.HTTP_204_NO_CONTENT, dependencies=[login_ip_limit])
@@ -85,10 +89,22 @@ async def password_login(data: LoginData, request: Request, session: SessionDepe
     """Sign in with a tag and password. Google-only accounts have no password and always fail."""
     tag = data.tag.lower()
     login_ip_tag_limit.check((client_ip(request), tag))
-    login_tag_limit.check(tag)
-    user = await UserService(session).sign_in_with_password(data)
+    remembered_id = remembered_account(request, tag)
+    if remembered_id is None:
+        login_tag_limit.check(tag)
+
+    def check_remembered_account(user_id: UUID | None) -> None:
+        # Use the same account row for both the hint and the password check.
+        if user_id != remembered_id:
+            login_tag_limit.check(tag)
+
+    user = await UserService(session).sign_in_with_password(
+        data, before_verify=check_remembered_account if remembered_id is not None else None,
+    )
     start_cookie_session(request, await SessionService(session).start(user))
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    remember_password_browser(response, user.id, tag)
+    return response
 
 
 @router.get("/me", response_model=UserRead)

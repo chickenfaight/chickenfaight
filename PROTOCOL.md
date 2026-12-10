@@ -106,7 +106,7 @@ Server-side constants; clients read deadlines from messages rather than hard-cod
 | Saved endpoint rate limits (implemented) | Creating and editing share a burst of 10 and 20/min per user; testing a burst of 5 and 10/min per user. Each test waits at most 20 s |
 | Match history rate limit (implemented) | A burst of 20 and 60/min per user, on each of the two routes |
 | Profile picture rate limits (implemented) | Upload: a burst of 5 and 10/min per user. Viewing pictures: a burst of 100 and 300/min per user, since one page can show 20 |
-| Sign-in and signup rate limits (implemented) | `POST /auth/login`: a burst of 10 and 10/min per client IP, then a burst of 4 and 1 per 2 min per IP and tag pair, then a shared burst of 5 and 1/min per tag. Both tag checks ignore case. `POST /auth/signup`: a burst of 5 and 1/min per client IP |
+| Sign-in and signup rate limits (implemented) | `POST /auth/login`: a burst of 10 and 10/min per client IP, then a burst of 4 and 1 per 2 min per IP and tag pair, then a shared burst of 5 and 1/min per tag for browsers without a valid hint for that account. Both tag checks ignore case. `POST /auth/signup`: a burst of 5 and 1/min per client IP |
 | Social socket | At most 5 per user (a sixth closes the oldest with 4409). Heartbeat every 15 s, closed after 45 s silent. A user goes offline 10 s after their last social socket closes. Each socket's outgoing queue holds 256 messages; a client that falls further behind is closed with 4408 |
 | Custom lobbies | 8 members; one lobby per user; invites expire after 2 min; chat messages ≤ 300 characters, the last 100 kept for the lobby's life; custom topic ≤ 200 characters, each position ≤ 255; 6 spectators per match |
 | Lobby rate limits | Chat: a burst of 5, then 30/min per user. Invites: a burst of 10 and 20/min per user. Creating a lobby: a burst of 5 and 10/min per user. Every other lobby action: a burst of 20 and 60/min per user. `GET /v1/topics`: a burst of 20 and 60/min per user |
@@ -229,6 +229,8 @@ Player prompts are never returned by any endpoint or message except to their aut
 | DELETE | `/v1/bilc/devices/{id}` | session | `{id}: uuid` | 204; revokes tokens, closes its socket 4403; 404 `NOT_FOUND` for another user's, revoked, or unknown device (implemented) |
 | PATCH | `/v1/bilc/models/{id}` | session | `{ name?: str (1–64)\|null, chicken?: Chicken }`; `name: null` goes back to the local name | `BilcModel`; 404 `NOT_FOUND` for anyone else's or a revoked device's; 30 burst, 60/min per user (implemented) |
 | DELETE | `/v1/bilc/models/{id}` | session | — | 204; the device stops offering it (see "Chickens"); 404 `NOT_FOUND` for anyone else's or a revoked device's; shares the PATCH limit (implemented) |
+
+Successful password signup and sign-in also set an HTTP-only, signed browser hint for 30 days, scoped to `/auth/login`. The hint survives logout and skips only the shared tag limit for the same account ID and tag. The browser still needs the correct password and remains subject to both IP-based limits. A browser without a matching hint uses all three limits.
 
 `/health` and `/auth/*` stay unversioned: the OAuth redirect URI is registered with Google.
 
