@@ -15,18 +15,40 @@ class TopicFileTests(unittest.TestCase):
     def test_comments_whitespace_and_unicode(self):
         self.assertEqual(
             self.read("  # comment\n\n Culture | Café culture | Support cafés | Oppose cafés \n"),
-            [("Culture", "Café culture", "Support cafés", "Oppose cafés")],
+            [("Culture", "Debate", "Café culture", "Support cafés", "Oppose cafés")],
+        )
+
+    def test_multi_game_formats(self):
+        self.assertEqual(
+            self.read(
+                "Nature | Poem | Summer storm\n"
+                "Sci-Fi | short story | First contact | | \n"
+                "Food | debate | Pizza? | Yes | No\n"
+            ),
+            [
+                ("Nature", "Poem", "Summer storm", "", ""),
+                ("Sci-Fi", "Short Story", "First contact", "", ""),
+                ("Food", "Debate", "Pizza?", "Yes", "No"),
+            ],
         )
 
     def test_invalid_fields_report_line_number(self):
-        for line in ["topic|pro|con", "category|topic|pro|con|extra", "|topic|pro|con", "category|topic||con", "x" * 256 + "|topic|pro|con"]:
+        for line in [
+            "topic|pro|con",
+            "category|topic|pro|con|extra",
+            "category|Debate|OnlyThreeFields",
+            "category|UnknownGame|Topic",
+            "|topic|pro|con",
+            "category|topic||con",
+            "x" * 256 + "|topic|pro|con",
+        ]:
             with self.subTest(line=line):
                 with self.assertRaisesRegex(ValueError, r"topics.txt:2:"):
                     self.read("category|valid|pro|con\n" + line)
 
     def test_maximum_length_is_accepted(self):
         fields = ("c" * 255, "x" * 255, "y" * 255, "z" * 255)
-        self.assertEqual(self.read("|".join(fields)), [fields])
+        self.assertEqual(self.read("|".join(fields)), [(fields[0], "Debate", fields[1], fields[2], fields[3])])
 
     def test_example_file(self):
         path = Path(__file__).resolve().parents[1] / "topics.example.txt"

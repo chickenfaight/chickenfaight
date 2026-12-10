@@ -24,7 +24,7 @@ function MatchRow({ match, index }: { match: MatchSummary; index: number }) {
       <span className={`stat w-14 shrink-0 rounded-control border py-1.5 text-center text-base ${OUTCOME_COLOR[match.outcome]}`}>{OUTCOME_LABEL[match.outcome]}</span>
       <span className="min-w-0 flex-1">
         <span className="block break-words text-sm font-bold leading-snug [overflow-wrap:anywhere]">{match.topic ?? "Topic removed"}</span>
-        <span className="mt-1 block truncate text-xs text-ink-muted">vs {opponentName(match)}</span>
+        <span className="mt-1 block truncate text-xs text-ink-muted">{match.game} · vs {opponentName(match)}</span>
         <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-faint">
           <span className={`font-semibold ${SIDE_TEXT[match.you]}`}>{SIDE_LABEL[match.you]}</span>
           <span className="min-w-0 break-words [overflow-wrap:anywhere]">{modelLabel(match)}</span>

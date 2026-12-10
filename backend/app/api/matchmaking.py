@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.rate_limit import rate_limit
 from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
+from app.engine.game_types import DEFAULT_GAME, get_game_type
 from app.models.user import User
 from app.models.ladder_rating import BYOM_LADDER_SLUG, CLOUD_LADDER_SLUG, DEFAULT_ELO, Ladder
 from sqlalchemy import select
@@ -50,11 +51,18 @@ async def queue_match(
 ) -> QueueStatus:
     """Registers user to the matchmaking queue."""
     require_tag(user)
+    try:
+        game = get_game_type(body.game).name
+    except ValueError as exc:
+        raise QueueInvalidError(str(exc)) from exc
+    if body.daily and game != DEFAULT_GAME:
+        raise QueueInvalidError("The daily challenge is only available for Debate.")
+
     matchmaker: Matchmaker = request.app.state.matchmaker
     if (lobbies := getattr(request.app.state, "lobbies", None)) is not None and lobbies.lobby_of(user.id):
         raise InLobbyError("Leave your custom lobby to queue for ranked play.")
     if body.model_id == BYOM_ARENA_ID:
-        await queue_byom(body, request, user, session)
+        await queue_byom(body, request, user, session, game=game)
         return matchmaker.get_status(user.id)
     if body.bilc_id is not None or body.bilc_model_id is not None or body.endpoint_id is not None:
         raise QueueInvalidError("Only the BYOM arena takes a device or endpoint.")
@@ -80,7 +88,7 @@ async def queue_match(
             raise ArenaNotFoundError()
         rating = await rating_service.get_rating(user.id, ladder.id)
     elo = rating.elo if rating is not None else DEFAULT_ELO
-    matchmaker.register(user.id, body.model_id, elo, challenge_day, model_display_name=model_name)
+    matchmaker.register(user.id, body.model_id, elo, challenge_day, model_display_name=model_name, game=game)
 
     return matchmaker.get_status(user.id)
 
@@ -92,7 +100,7 @@ async def byom_elo(session: AsyncSession, user: User) -> int:
     return rating.elo if rating is not None else DEFAULT_ELO
 
 
-async def queue_byom(body: QueueRequest, request: Request, user: User, session: AsyncSession) -> None:
+async def queue_byom(body: QueueRequest, request: Request, user: User, session: AsyncSession, *, game: str = DEFAULT_GAME) -> None:
     """The BYOM arena needs one of the caller's own devices, connected and not already playing, or one
     of their saved endpoints."""
     if body.daily:
@@ -101,7 +109,7 @@ async def queue_byom(body: QueueRequest, request: Request, user: User, session: 
         raise QueueInvalidError("Choose one of your BILC devices or saved endpoints to play with.")
     if body.endpoint_id is not None:
         endpoint = await EndpointService(session).get_owned(user, body.endpoint_id)
-        request.app.state.matchmaker.register_byom(user.id, None, await byom_elo(session, user), endpoint_id=endpoint.id)
+        request.app.state.matchmaker.register_byom(user.id, None, await byom_elo(session, user), endpoint_id=endpoint.id, game=game)
         return
     service = BilcService(session)
     local_name = None
@@ -124,7 +132,7 @@ async def queue_byom(body: QueueRequest, request: Request, user: User, session: 
     elo = await byom_elo(session, user)
     if bilc.hello(device.id) is None:  # disconnected while the rating loaded
         raise BilcOfflineError()
-    request.app.state.matchmaker.register_byom(user.id, device.id, elo, device_model=played.name)
+    request.app.state.matchmaker.register_byom(user.id, device.id, elo, device_model=played.name, game=game)
 
 @router.delete("/queue", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_queue(request: Request, user: CurrentUserDependency) -> Response:

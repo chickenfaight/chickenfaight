@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node executes the TypeScript source directly; Next disallows .ts imports.
-import { parseFriendPage, parseLobby, parseMatchMessage, parseSocialMessage } from "../../app/lib/protocol.ts";
+import { parseFriendPage, parseLobby, parseMatchMessage, parseSocialMessage, parseTopicPage } from "../../app/lib/protocol.ts";
+// @ts-expect-error Node executes the TypeScript source directly; Next disallows .ts imports.
+import { getJudgeRubric, JUDGE_RUBRIC } from "../../app/lib/judge-rubric.ts";
 
 const host = { id: "11111111-1111-4111-8111-111111111111", tag: "host_hen", username: null, avatar_url: null };
 const guest = { id: "22222222-2222-4222-8222-222222222222", tag: "guest_hen", username: "Guest", avatar_url: null };
@@ -16,11 +18,28 @@ const lobby = {
 
 test("a lobby parses, keeping chat as literal text", () => {
   const parsed = parseLobby(lobby);
+  assert.equal(parsed.game, "Debate");
+  assert.equal(parseLobby({ ...lobby, game: "Poem" }).game, "Poem");
   assert.equal(parsed.seats[0].model?.name, "Cloud");
   assert.equal(parsed.topic.topic?.topic, "Is cereal soup?");
   assert.equal(parsed.messages[0].text, "<b>hi</b>");
   assert.throws(() => parseLobby({ ...lobby, seats: [lobby.seats[0]] }));
   assert.throws(() => parseLobby({ ...lobby, topic: { kind: "made-up", topic_id: null, topic: null } }));
+});
+
+test("topic pages carry game and judge rubrics adapt per game", () => {
+  const page = parseTopicPage({
+    items: [
+      { id: "1", category: "Nature", game: "Poem", topic: "Rain", pro_position: "", con_position: "" },
+      { id: "2", category: "Tech", topic: "AI", pro_position: "For", con_position: "Against" },
+    ],
+    next_offset: null,
+  });
+  assert.deepEqual(page.items.map((item: { game: string }) => item.game), ["Poem", "Debate"]);
+  assert.equal(getJudgeRubric("Debate").argument_quality.label, JUDGE_RUBRIC.argument_quality.label);
+  assert.equal(getJudgeRubric("Poem").argument_quality.label, "Poetic craft");
+  assert.equal(getJudgeRubric("Short Story").clarity_and_structure.label, "Pacing and structure");
+  assert.equal(getJudgeRubric("Unknown").argument_quality.label, JUDGE_RUBRIC.argument_quality.label);
 });
 
 test("every social message parses", () => {

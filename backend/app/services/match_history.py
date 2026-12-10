@@ -80,6 +80,7 @@ class MatchHistoryService:
     def _summary(match: Match, you: MatchParticipant, topic: Topic | None, participants: list[ParticipantRead]) -> MatchSummary:
         return MatchSummary(
             id=match.id,
+            game=match.game,
             topic=topic.topic if topic else None,
             status=match.status,
             winner_side=match.winner_side,

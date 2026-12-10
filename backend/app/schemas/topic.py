@@ -23,6 +23,7 @@ class AdminTopic(BaseModel):
 
     id: UUID
     category: str
+    game: str
     topic: str
     pro_position: str
     con_position: str

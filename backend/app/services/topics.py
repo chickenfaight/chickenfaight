@@ -3,46 +3,72 @@ admin upload route, and adding parsed topics without duplicating existing ones."
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine.game_types import DEFAULT_GAME, get_game_type
 from app.models.topic import Topic
 from app.repositories.topic import TopicRepository
 from app.schemas import AdminTopic, AdminTopicsPage, TopicUploadResult
 from app.services.exceptions import TopicsInvalidError
 
-ParsedTopic = tuple[str, str, str, str]
+ParsedTopic = tuple[str, str, str, str, str]
 
 # One upload's limits (PROTOCOL.md). The example file has about 460 topics.
 MAX_UPLOAD_TOPICS = 1000
 RECENT_TOPICS_SHOWN = 50
 
 
+def _valid_field(value: str) -> bool:
+    return 1 <= len(value) <= 255
+
+
 def parse_topics(text: str, source: str | None = None) -> list[ParsedTopic]:
-    """Parse `category | topic | pro position | con position` lines; blank lines and `#` comments
-    are skipped. Raises ValueError naming the first bad line (prefixed with `source` if given)."""
-    topics = []
+    """Parse topic lines (`category | topic | pro | con` for Debate, `category | game | topic | pro | con`,
+    or `category | game | topic` for non-Debate games). Blank lines and `#` comments are skipped."""
+    topics: list[ParsedTopic] = []
     for line_number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         fields = [field.strip() for field in line.split("|")]
-        if len(fields) != 4 or any(not field or len(field) > 255 for field in fields):
-            where = f"{source}:{line_number}:" if source else f"Line {line_number}:"
-            raise ValueError(
-                f"{where} expected category | topic | pro position | con position; "
-                "each field must contain 1–255 characters."
-            )
-        topics.append((fields[0], fields[1], fields[2], fields[3]))
+        where = f"{source}:{line_number}:" if source else f"Line {line_number}:"
+        if len(fields) == 4 and all(_valid_field(field) for field in fields):
+            topics.append((fields[0], DEFAULT_GAME, fields[1], fields[2], fields[3]))
+            continue
+        if len(fields) in (3, 5):
+            try:
+                game_type = get_game_type(fields[1])
+            except ValueError as exc:
+                raise ValueError(f"{where} unknown game '{fields[1]}'.") from exc
+            if len(fields) == 3 and not game_type.has_positions and _valid_field(fields[0]) and _valid_field(fields[2]):
+                topics.append((fields[0], game_type.name, fields[2], "", ""))
+                continue
+            if len(fields) == 5 and _valid_field(fields[0]) and _valid_field(fields[2]):
+                pro, con = fields[3], fields[4]
+                positions_ok = (
+                    _valid_field(pro) and _valid_field(con)
+                    if game_type.has_positions
+                    else len(pro) <= 255 and len(con) <= 255
+                )
+                if positions_ok:
+                    topics.append((fields[0], game_type.name, fields[2], pro, con))
+                    continue
+        raise ValueError(
+            f"{where} expected category | topic | pro position | con position, "
+            "category | game | topic | pro position | con position, or category | game | topic; "
+            "each required field must contain 1–255 characters."
+        )
     return topics
 
 
 async def add_topics(session: AsyncSession, topics: list[ParsedTopic], *, is_active: bool) -> int:
-    """Add topics not already stored (identical category/topic/positions), including duplicates
+    """Add topics not already stored (identical category/game/topic/positions), including duplicates
     within `topics`. Returns how many were added. The caller owns the transaction."""
     repository = TopicRepository(session)
     added = 0
-    for category, topic, pro_position, con_position in dict.fromkeys(topics):
-        if await repository.get_by_content(topic, pro_position, con_position, category):
+    for category, game, topic, pro_position, con_position in dict.fromkeys(topics):
+        if await repository.get_by_content(topic, pro_position, con_position, category, game=game):
             continue
         repository.add(Topic(
             category=category,
+            game=game,
             topic=topic,
             pro_position=pro_position,
             con_position=con_position,

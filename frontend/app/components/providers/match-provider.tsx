@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 import { backendUrl } from "../../lib/auth";
-import { parseMatchMessage, type ArenaPlayer, type AsyncRole, type ArenaResult, type ArenaTopic, type MatchChallenge, type MatchMessage, type Round, type Side } from "../../lib/protocol";
+import { DEFAULT_GAME, parseMatchMessage, type ArenaPlayer, type AsyncRole, type ArenaResult, type ArenaTopic, type MatchChallenge, type MatchMessage, type Round, type Side } from "../../lib/protocol";
 
 // How far each side's model has got in a round: characters so far (never the text), whether it's
 // finished, and a counter that ticks on every update so the chicken can peck.
@@ -15,6 +15,7 @@ export type MatchPhase = "connecting" | "choosing" | "introducing" | "prompting"
 type State = {
   // writing: models are writing `round`; revealed: `round` is typing out, then a short pause until `pauseEnds`.
   phase: MatchPhase;
+  game: string;
   round: Round;
   topic: ArenaTopic | null;
   model_display_name: string | null;
@@ -45,7 +46,7 @@ type State = {
   expiresAt: string | null;
 };
 type Action = MatchMessage | { type: "CONNECTED" | "CHOICE_SENT" | "PAUSE_OVER" } | { type: "SUBMITTED"; prompt: string } | { type: "DISCONNECTED"; message: string };
-const initialState: State = { phase: "connecting", round: "opening", topic: null, model_display_name: null, side: null, spectating: false, custom: false, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], ready: [], judge: null, prompt: null,
+const initialState: State = { phase: "connecting", game: DEFAULT_GAME, round: "opening", topic: null, model_display_name: null, side: null, spectating: false, custom: false, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], ready: [], judge: null, prompt: null,
   progress: { opening: NO_PROGRESS, rebuttal: NO_PROGRESS }, revealed: { opening: null, rebuttal: null }, pauseEnds: null,
   result: null, error: "", connected: false, disconnected: false, asyncRole: null, expiresAt: null };
 
@@ -59,16 +60,16 @@ function reducer(state: State, action: Action): State {
     case "CONNECTED": return { ...state, connected: true };
     case "SIDE_SELECTION_OPEN": {
       if (state.phase !== "connecting") return state;
-      const { model_display_name, topic, deadline, spectating, custom } = action.payload;
-      return { ...state, model_display_name, topic, deadline, spectating, custom, phase: "choosing", error: "" };
+      const { game, model_display_name, topic, deadline, spectating, custom } = action.payload;
+      return { ...state, game, model_display_name, topic, deadline, spectating, custom, phase: "choosing", error: "" };
     }
     case "CHOICE_SENT": return state.phase === "choosing" ? { ...state, pickPending: true, error: "" } : state;
     case "MATCH_INTRO": case "MATCH_STATE": {
       if (state.phase !== "connecting" && state.phase !== "choosing"
         && !(action.type === "MATCH_STATE" && state.phase === "introducing")) return state;
-      const { model_display_name, topic, you, spectating, custom, deadline, challenge, participants, judge } = action.payload;
+      const { game, model_display_name, topic, you, spectating, custom, deadline, challenge, participants, judge } = action.payload;
       const ready = [...new Set([...state.ready, ...action.payload.ready])];
-      return { ...state, model_display_name, topic, side: you, spectating, custom, deadline, challenge, participants, ready, judge, asyncRole: action.payload.async,
+      return { ...state, game, model_display_name, topic, side: you, spectating, custom, deadline, challenge, participants, ready, judge, asyncRole: action.payload.async,
         phase: action.type === "MATCH_INTRO" ? "introducing" : "prompting", pickPending: false, error: "" };
     }
     case "SUBMITTED": return { ...state, prompt: action.prompt, phase: "writing", round: "opening", error: "" };

@@ -261,7 +261,7 @@ class PairingTests(unittest.IsolatedAsyncioTestCase):
         for index, user in enumerate(users):
             matchmaker.register(user, model_a if index % 2 == 0 else model_b, elo=1000 + index)
 
-        def fake_engine(match_id, players, model_id, challenge_day=None, player_models=None):
+        def fake_engine(match_id, players, model_id, challenge_day=None, player_models=None, **kwargs):
             return SimpleNamespace(match_id=match_id, players=players, model_id=model_id, devices={}, run=AsyncMock())
 
         with patch('app.services.matchmaking.GameEngine', side_effect=fake_engine) as engine:

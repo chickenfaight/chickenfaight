@@ -61,14 +61,21 @@ export async function selectModel(page: Page, model = modelId) {
   await expect(selection).toHaveAttribute("data-value", model);
 }
 
-export async function join(page: Page, model = modelId) {
+export async function join(page: Page, model = modelId, game = "Debate") {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Find match", exact: true })).toBeVisible();
+  if (game !== "Debate") {
+    const gameSelect = page.getByLabel("Game", { exact: true });
+    await gameSelect.selectOption(game);
+    await expect(gameSelect).toHaveValue(game);
+  }
   await selectModel(page, model);
   await expect(page.getByRole("button", { name: "Find match", exact: true })).toHaveAttribute("aria-disabled", "false");
   const registration = page.waitForRequest(request => request.url().endsWith("/v1/match/queue") && request.method() === "POST");
   await page.getByRole("button", { name: "Find match", exact: true }).click();
-  expect((await registration).postDataJSON().model_id).toBe(model);
+  const body = (await registration).postDataJSON();
+  expect(body.model_id).toBe(model);
+  expect(body.game).toBe(game);
 }
 
 export async function submit(page: Page, prompt = "Use concrete evidence.") {

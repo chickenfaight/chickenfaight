@@ -4,15 +4,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { eloChange, eloChangeColor, endReasonLabel, formatEloChange, modelLabel, opponentName, otherSide, OUTCOME_COLOR, OUTCOME_LABEL } from "../lib/matches";
-import { displayName, parseMatchDetail, ROUNDS, type MatchDetail as Match, type Side } from "../lib/protocol";
+import { displayName, getGameMeta, parseMatchDetail, ROUNDS, type MatchDetail as Match, type Side } from "../lib/protocol";
 import DebateThread, { TURN_LIMIT, type ThreadPlayer, type ThreadRound } from "./debate-thread";
 import EmptyState from "./empty-state";
 import ErrorState from "./error-state";
 import FaceOff, { type FaceOffPlayer } from "./face-off";
 import JudgeScorecard from "./judge-scorecard";
 import Skeleton from "./skeleton";
-
-const HEADING = { win: "You won.", loss: "You lost.", void: "Debate voided." };
 
 // Both rounds as a thread; history keeps no chickens, so the bubbles stand alone.
 function Debate({ match }: { match: Match }) {
@@ -28,8 +26,8 @@ function Debate({ match }: { match: Match }) {
   });
   const trimmed = match.turns.some(turn => turn.truncated);
   return <section aria-labelledby="debate-title" className="panel mt-stack p-panel">
-    <h2 id="debate-title" className="mb-5 text-sm font-bold">The debate</h2>
-    <DebateThread players={players} rounds={rounds} headingLevel="h3" />
+    <h2 id="debate-title" className="mb-5 text-sm font-bold">The {match.game === "Debate" ? "debate" : "match"}</h2>
+    <DebateThread players={players} rounds={rounds} headingLevel="h3" game={match.game} />
     {trimmed && <p className="mt-4 text-xs text-ink-faint">Some messages were trimmed to the {TURN_LIMIT}-character limit.</p>}
   </section>;
 }
@@ -78,24 +76,27 @@ export default function MatchDetail({ matchId }: { matchId: string }) {
     </div>
   </>;
 
+  const game = getGameMeta(match.game);
+  const heading = { win: "You won.", loss: "You lost.", void: `${game.name} voided.` }[match.outcome];
   const change = eloChange(match);
   return <>
     {back}
     <section aria-labelledby="match-title" className="panel mt-4 min-w-0 p-panel">
       <div className="flex flex-wrap items-center gap-4">
-        <h1 id="match-title" className="headline text-5xl">{HEADING[match.outcome]}</h1>
+        <h1 id="match-title" className="headline text-5xl">{heading}</h1>
         <span className={`stat rounded-control border px-3 py-1 text-base ${OUTCOME_COLOR[match.outcome]}`}>{OUTCOME_LABEL[match.outcome]}</span>
+        <span className="rounded-control border border-line px-3 py-1 text-xs font-semibold text-ink-muted">{match.game}</span>
         {change !== null && <span className={`stat text-2xl ${eloChangeColor(change)}`}>{formatEloChange(change)}</span>}
-        {match.custom && <span className="text-sm text-ink-muted">Custom debate · unranked</span>}
+        {match.custom && <span className="text-sm text-ink-muted">Custom match · unranked</span>}
       </div>
       <p className="mt-3 wrap-anywhere text-lg font-semibold">{match.topic ?? "Topic removed"}</p>
-      <div className="well mt-6 px-5 py-5"><FaceOff you={player(match, match.you)} opponent={player(match, otherSide(match.you))} label="Who debated" /></div>
+      <div className="well mt-6 px-5 py-5"><FaceOff you={player(match, match.you)} opponent={player(match, otherSide(match.you))} label={match.game === "Debate" ? "Who debated" : "Who played"} game={match.game} /></div>
       <dl className="mt-6 grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2 xl:grid-cols-3">
         <div className="min-w-0"><dt className="eyebrow">Your model</dt><dd className="mt-1 wrap-anywhere">{modelLabel(match)}</dd></div>
         <div className="min-w-0"><dt className="eyebrow">Played</dt><dd className="mt-1"><time dateTime={match.ended_at}>{new Date(match.ended_at).toLocaleString()}</time></dd></div>
         <div className="min-w-0"><dt className="eyebrow">Ended</dt><dd className="mt-1">{endReasonLabel(match)}</dd></div>
       </dl>
-      {match.scorecard && <JudgeScorecard scorecard={match.scorecard} you={match.you} />}
+      {match.scorecard && <JudgeScorecard scorecard={match.scorecard} you={match.you} game={match.game} />}
       {match.verdict_reasoning && <div className="mt-6 border-t border-line pt-5">
         <h2 className="text-sm font-bold">{match.end_reason === "judged" ? "The judge’s verdict" : "Why it ended"}</h2>
         <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-muted">{match.verdict_reasoning}</p>

@@ -20,8 +20,8 @@ app/
   repositories/   SQLAlchemy queries only, one class per table/aggregate
   models/         ORM classes, one file per aggregate, all exported in __init__.py
   schemas/        Pydantic: request/response bodies, WS messages, JSONB shapes
-  engine/         PLANNED — game engine, prompt templates, verdict parsing
-  inference/      PLANNED — ModelClient interface + implementations
+  engine/         game engine, game types (`game_types.py`), prompt templates, verdict parsing
+  inference/      ModelClient interface + OpenAI/BILC/BYOK implementations
   db/             base.py, session.py, migrate.py, migrations/ (Alembic), seed.py (topics), seed_models.py (free OpenRouter models), seed_ladders.py, seed_leagues.py (development players)
 ```
 
@@ -45,7 +45,7 @@ State the auth of every endpoint explicitly; PROTOCOL.md lists which are public.
 
 ## Game engine (partially built)
 
-`app/engine/` — one `GameEngine` instance per match, run as its own asyncio task started by the matchmaker. It owns the match's in-memory state and both player sockets, and follows the match flow and failure table in PROTOCOL.md.
+`app/engine/` — one `GameEngine` instance per match, run as its own asyncio task started by the matchmaker. It owns the match's in-memory state, active `BaseGameType` (`app/engine/game_types.py`: `Debate`, `Poem`, `Historical Event Description`, `Short Story`, `Movie Summary`), and both player sockets, and follows the match flow and failure table in PROTOCOL.md.
 
 **BYOM** (implemented): an engine created with `devices` (user → device ID) and `bilc` (`BilcConnections`) skips the model lookup, sends each device `MATCH_ASSIGN` once the browsers' sides are locked, and gives each BYOM player a `BilcModelClient`, which sends `TURN_REQUEST`s through `BilcConnections.turn()` and yields the device's `MATCH_RESPONSE` deltas. Device turns get the same 30 s/90 s timeouts but no retry: any failure (`DeviceTurnError`, a model error, a timeout, empty output) raises `DeviceFailure`, the side forfeits, and its device gets `FORFEIT`. `run()`'s `finally` always sends both devices `MATCH_END` and frees them. `BilcConnections` holds each device's reservation (`assignments`), separate from its socket, so a device that reconnects mid-match keeps playing and is re-sent `MATCH_ASSIGN`.
 
@@ -55,12 +55,12 @@ The engine keeps one receiver and one heartbeat task per browser connection. Acc
 
 | Method | Responsibility |
 |---|---|
-| `wait_for_players()` / `select_sides()` | Wait for both acknowledgments, send the topic with the shared selection deadline, and resolve the first choice or timeout |
+| `wait_for_players()` / `select_sides()` | Wait for both acknowledgments, send the topic with the shared selection deadline (for games with positions; games without positions assign sides immediately), and resolve the first choice or timeout |
 | `receive_messages(player, socket, activity)` | Validate `JOIN`, `CHOOSE_SIDE`, and `SUBMIT_PROMPT`. Store accepted prompts and signal generation while continuing to read heartbeat replies |
 | `play_round(phase)` / `generate_turn(player, phase)` | After sides are assigned, wait for both accepted prompts, generate both sides' turns for the round in parallel, trim each to 160 characters, and `reveal(phase)` sends `ROUND_REVEAL` once the previous round's pause is over. Each reveal sets the next pause: the browser's typing time (`TYPE_CHARS_PER_SECOND`, `SPEAKER_GAP_SECONDS`) plus `PAUSE_SECONDS`. The rebuttal is written during the openings' pause, then judging follows its own |
-| `format_game(player, phase)` | Build the fixed-template `messages` for a turn; the player prompt and, in the rebuttal, the opponent's opening go only inside delimiters, with delimiter strings stripped from them |
+| `format_game(player, phase)` | Build the fixed-template `messages` for a turn using `self.game_type`; the player prompt and, in the rebuttal, the opponent's opening go only inside delimiters, with delimiter strings stripped from them |
 | `stream_turn(player, phase)` | Stream a turn from a `ModelClient`, sending both players `TURN_PROGRESS` character counts (never text) |
-| Judge adapter | Score both finished openings and validate the scores and verdict before recording the match |
+| Judge adapter | Score both finished rounds using the active `game_type` rubric and validate the scores and verdict before recording the match |
 | `unlink_user(socket)` | Send `MATCH_RESULT` and close the socket |
 | `report_game()` | Journals the decided result to disk before sending `MATCH_RESULT`, then commits history, rewards, and Elo via `record_match()`; marks success only after commit. Database failures retain the journal for retry; disk failures prevent acknowledgement (implemented) |
 
@@ -182,8 +182,8 @@ Postgres. Constraint and index names come from the naming convention in `app/db/
 | `friendships` (implemented) | PK(`user_id`, `friend_id`), both FKs to `users` with `ON DELETE CASCADE`, CHECK `user_id <> friend_id` | Two rows per friendship, one each way; see "Friends". Replaced the unused `friends` table |
 | `blocks` (implemented) | PK(`user_id`, `blocked_id`), both FKs to `users` with `ON DELETE CASCADE`, CHECK `user_id <> blocked_id`, index on `blocked_id` | `user_id` blocked `blocked_id`; see "Friends" |
 | `friend_requests` (implemented) | PK(`sender_id`, `receiver_id`), both FKs to `users` with `ON DELETE CASCADE`, CHECK `sender_id <> receiver_id` | Pending only: answering deletes the row. Its migration turned old one-way adds into requests |
-| `topics` (implemented) | `id` UUID, `category`, `topic`, `pro_position`, `con_position`, `is_active`, `is_custom` | Text fields are limited to 255 characters; category defaults to `General`; active by default. `is_custom` marks a topic typed in a custom lobby: saved inactive and never listed, counted or chosen |
-| `matches` (results implemented) | `id` UUID (the engine's match ID), `model_id?` and `topic_id?` (`SET NULL`), `status`, `winner_side?`, `end_reason`, `verdict_reasoning?`, `challenge_day?` (UTC date, for daily-challenge matches), `custom` (unranked lobby match), `ended_at` | Written once per decided match. `judge_metadata` and `started_at` remain PLANNED. Player prompts are never stored here (an asynchronous challenge's lives only in `async_challenges`) |
+| `topics` (implemented) | `id` UUID, `category`, `game` (defaults to `Debate`), `topic`, `pro_position`, `con_position`, `is_active`, `is_custom` | Text fields are limited to 255 characters; category defaults to `General`; `game` defaults to `Debate`; active by default. `is_custom` marks a topic typed in a custom lobby: saved inactive and never listed, counted or chosen |
+| `matches` (results implemented) | `id` UUID (the engine's match ID), `model_id?` and `topic_id?` (`SET NULL`), `game` (defaults to `Debate`), `status`, `winner_side?`, `end_reason`, `verdict_reasoning?`, `challenge_day?` (UTC date, for daily-challenge matches), `custom` (unranked lobby match), `ended_at` | Written once per decided match. `judge_metadata` and `started_at` remain PLANNED. Player prompts are never stored here (an asynchronous challenge's lives only in `async_challenges`) |
 | `match_category_scores` | PK(`match_id`, `category`), `match_id` FK (`CASCADE`), `pro_score`, `con_score` | Four rows per scored verdict, each with both sides’ integer scores from 0 to 5. Written in the result transaction and included in result recovery. Profile averages use the player’s assigned side. |
 | `match_participants` (implemented, without PLANNED columns) | PK(`match_id`, `side`), `user_id?` (unique with `match_id`; `SET NULL` when the account is deleted, so the opponent's history survives without user data) | Also `model_name?` (the model this player used; older rows may have none), `elo_before?`, `elo_after?` (set when the match changed ratings), `league_before?`, `league_after?` (null while placing or unrated). `bilc_model_id?` and `endpoint_id?` (`SET NULL`) record which device model or saved endpoint played, for each model's W/L on profiles (completed and forfeited matches with a winner). `bilc_device_id?` remains PLANNED. Player prompts are deliberately not stored |
 | `challenge_completions` (implemented) | PK(`user_id`, `day`), `match_id?` | Its primary key is what limits the challenge bonus to once per day, even when matches finish at the same moment |
@@ -247,9 +247,9 @@ The temporary topic importer lives in `app/db/seed.py`; its parser and duplicate
 Migrations create the `topics` table; from `backend/`, run
 `uv run python -m app.db.seed topics.example.txt`.
 New topics are active by default; pass `--inactive` to add inactive topics. Each UTF-8 line is
-`category | topic | pro position | con position` (no embedded pipes); blank lines and `#` comments are ignored.
-All fields must contain 1–255 characters. The whole file is validated before writing,
-and imported in one transaction. Identical category/topic/position entries are skipped, including duplicates
+`category | topic | pro position | con position` (Debate), `category | game | topic | pro position | con position`, or `category | game | topic` (non-Debate games; no embedded pipes); blank lines and `#` comments are ignored.
+All supplied fields must contain 1–255 characters, and `game` (when given) must name a valid game type. The whole file is validated before writing,
+and imported in one transaction. Identical category/game/topic/position entries are skipped, including duplicates
 within the file; existing rows are unchanged. Run one importer at a time, since the
 model has no uniqueness constraint on topic content.
 

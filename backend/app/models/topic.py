@@ -13,6 +13,7 @@ class Topic(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
 
     category: Mapped[str] = mapped_column(String(255), nullable=False, default="General", server_default="General")
+    game: Mapped[str] = mapped_column(String(255), nullable=False, default="Debate", server_default="Debate")
     topic: Mapped[str] = mapped_column(String(255), nullable=False)
     pro_position: Mapped[str] = mapped_column(String(255), nullable=False)
     con_position: Mapped[str] = mapped_column(String(255), nullable=False)

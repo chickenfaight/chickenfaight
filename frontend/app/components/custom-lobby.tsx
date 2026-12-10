@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "../lib/api";
 import {
-  displayName, parseArenas, parseBilcDevices, parseEndpoints, parseFriendPage, parseLobby, parseTopicPage,
-  type Arena, type BilcDevice, type Friend, type ListedTopic, type Lobby, type LobbyModel, type ModelEndpoint, type UserPublic,
+  DEFAULT_GAME_OPTIONS, displayName, getGameMeta, parseArenas, parseBilcDevices, parseEndpoints, parseFriendPage, parseGames, parseLobby, parseTopicPage,
+  type Arena, type BilcDevice, type Friend, type GameOption, type ListedTopic, type Lobby, type LobbyModel, type ModelEndpoint, type UserPublic,
 } from "../lib/protocol";
 import Avatar from "./avatar";
 import Button, { buttonClass, linkClass } from "./button";
@@ -118,27 +118,29 @@ function LobbyRoom({ lobby }: { lobby: Lobby }) {
   }
 
   const ready = lobby.seats.every(seat => seat.user_id && seat.model);
+  const gameMeta = getGameMeta(lobby.game);
+  const isDebate = gameMeta.name === "Debate";
   return <>
     <PageHeader id="custom-lobby-title" title="Custom lobby"
-      description={isHost ? "You’re the host: pick the topic, seat two players, and start when both have a model." : "The host picks the topic and who debates. If you’re seated, pick your model."}
+      description={isHost ? "You’re the host: pick the game and topic, seat two players, and start when both have a model." : "The host picks the game, topic, and who plays. If you’re seated, pick your model."}
       actions={<Button aria-disabled={leaving} onClick={() => void leave()}>{leaving ? "Leaving…" : "Leave lobby"}</Button>} />
     {error && <p role="alert" className="mb-stack text-sm text-danger">{error}</p>}
     {playing && <div className="panel mb-stack flex flex-wrap items-center justify-between gap-3 p-panel">
-      <p className="text-sm"><span className="font-semibold">A debate is running.</span> <span className="text-ink-muted">Settings unlock when it ends.</span></p>
-      <Link href={`/match/${encodeURIComponent(lobby.match_id!)}`} className={buttonClass("primary", "md")}>{seated ? "Go to your debate" : "Watch the debate"}</Link>
+      <p className="text-sm"><span className="font-semibold">A {isDebate ? "debate" : "match"} is running.</span> <span className="text-ink-muted">Settings unlock when it ends.</span></p>
+      <Link href={`/match/${encodeURIComponent(lobby.match_id!)}`} className={buttonClass("primary", "md")}>{seated ? `Go to your ${isDebate ? "debate" : "match"}` : `Watch the ${isDebate ? "debate" : "match"}`}</Link>
     </div>}
     <div className="grid items-start gap-stack lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
       <div className="grid min-w-0 gap-stack">
         <TopicPanel lobby={lobby} isHost={isHost && !playing} act={act} />
         <section aria-labelledby="seats-title" className="panel min-w-0 p-panel">
           <h2 id="seats-title" className="text-base font-bold">Players</h2>
-          <p className="mt-1 text-sm text-ink-muted">Sides are picked at the start of the debate, first come first served. Custom debates don’t change Elo.</p>
+          <p className="mt-1 text-sm text-ink-muted">{gameMeta.has_positions ? "Sides are picked at the start of the debate, first come first served. Custom debates don’t change Elo." : "Custom matches don’t change Elo."}</p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {lobby.seats.map((seat, index) => <Seat key={index} lobby={lobby} index={index} isHost={isHost && !playing} locked={playing} act={act} />)}
           </div>
           {isHost && <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
             {!ready && !playing && <p className="text-sm text-ink-muted">Seat two players and wait for both to pick a model.</p>}
-            <Button variant="primary" size="lg" aria-disabled={!ready || playing} onClick={() => { if (ready && !playing) void act("/start", "POST", undefined, "Couldn’t start the debate."); }}>Start debate</Button>
+            <Button variant="primary" size="lg" aria-disabled={!ready || playing} onClick={() => { if (ready && !playing) void act("/start", "POST", undefined, `Couldn’t start the ${isDebate ? "debate" : "match"}.`); }}>{isDebate ? "Start debate" : "Start match"}</Button>
           </div>}
         </section>
         <JudgePanel lobby={lobby} isHost={isHost && !playing} act={act} />
@@ -160,11 +162,21 @@ function TopicPanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
   const [mode, setMode] = useState<"random" | "listed" | "custom">(lobby.topic.kind);
   const [query, setQuery] = useState("");
   const [topics, setTopics] = useState<ListedTopic[] | null>(null);
+  const [games, setGames] = useState<GameOption[]>(DEFAULT_GAME_OPTIONS);
   // Each Shuffle press asks the server for a new random handful.
   const [shuffles, setShuffles] = useState(0);
   const browsing = !query.trim();
   const [custom, setCustom] = useState({ topic: "", pro: "", con: "" });
   const current = lobby.topic.topic;
+  const gameMeta = getGameMeta(lobby.game);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api("/v1/games", controller.signal)
+      .then(data => { const loaded = parseGames(data); if (loaded.length) setGames(loaded); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (!isHost || mode !== "listed") return;
@@ -172,23 +184,35 @@ function TopicPanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
     const timer = setTimeout(() => {
       // With nothing typed, a fresh random mix each time; a search lists its matches in order.
       const params = query.trim() ? `q=${encodeURIComponent(query.trim())}` : "shuffle=true";
-      api(`/v1/topics?limit=20&${params}`, controller.signal)
+      api(`/v1/topics?limit=20&game=${encodeURIComponent(lobby.game)}&${params}`, controller.signal)
         .then(data => setTopics(parseTopicPage(data).items)).catch(() => { if (!controller.signal.aborted) setTopics([]); });
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [isHost, mode, query, shuffles]);
+  }, [isHost, mode, query, shuffles, lobby.game]);
 
   async function saveCustom(event: FormEvent) {
     event.preventDefault();
-    await act("", "PATCH", { topic: { kind: "custom", topic: custom.topic, pro_position: custom.pro || null, con_position: custom.con || null } }, "Couldn’t save that topic.");
+    const payload = gameMeta.has_positions
+      ? { kind: "custom", topic: custom.topic, pro_position: custom.pro || null, con_position: custom.con || null }
+      : { kind: "custom", topic: custom.topic };
+    await act("", "PATCH", { topic: payload }, "Couldn’t save that topic.");
   }
 
   return <section aria-labelledby="topic-title" className="panel min-w-0 p-panel">
-    <h2 id="topic-title" className="text-base font-bold">Topic</h2>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="topic-title" className="text-base font-bold">{gameMeta.topic_label}</h2>
+      {isHost ? <label className="flex items-center gap-2 text-xs font-semibold text-ink-muted">Game
+        <select aria-label="Game" value={lobby.game} autoComplete="off"
+          onChange={event => { setMode("random"); setTopics(null); void act("", "PATCH", { game: event.target.value }, "Couldn’t change the game."); }}
+          className="h-9 rounded-control border border-line-strong bg-inset px-2.5 text-sm font-normal text-ink focus-ring">
+          {games.map(option => <option key={option.id} value={option.name}>{option.name}</option>)}
+        </select>
+      </label> : <span className="rounded-control border border-line px-2.5 py-0.5 text-xs font-semibold text-ink-muted">{lobby.game}</span>}
+    </div>
     {current ? <div className="mt-2">
       <p className="text-lg font-semibold wrap-anywhere">{current.topic}</p>
-      <p className="mt-1 text-sm text-ink-muted wrap-anywhere"><span className="text-side-pro">Pro</span> · {current.pro_position} <span className="mx-1">/</span> <span className="text-side-con">Con</span> · {current.con_position}</p>
-    </div> : <p className="mt-2 text-sm text-ink-muted">A random topic from the list, picked when the debate starts.</p>}
+      {gameMeta.has_positions && <p className="mt-1 text-sm text-ink-muted wrap-anywhere"><span className="text-side-pro">Pro</span> · {current.pro_position} <span className="mx-1">/</span> <span className="text-side-con">Con</span> · {current.con_position}</p>}
+    </div> : <p className="mt-2 text-sm text-ink-muted">A random {gameMeta.topic_label.toLowerCase()} for {lobby.game}, picked when the {gameMeta.name === "Debate" ? "debate" : "match"} starts.</p>}
     {isHost && <>
       <div role="radiogroup" aria-label="Topic source" className="mt-4 flex flex-wrap gap-2">
         {([["random", "Random"], ["listed", "From the list"], ["custom", "Write your own"]] as const).map(([value, label]) =>
@@ -198,7 +222,7 @@ function TopicPanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
       {mode === "listed" && <div className="mt-3">
         <label htmlFor="topic-search" className="sr-only">Search topics</label>
         <div className="flex gap-2">
-          <input id="topic-search" value={query} onChange={event => setQuery(event.target.value)} maxLength={100} autoComplete="off" placeholder="Search topics"
+          <input id="topic-search" value={query} onChange={event => setQuery(event.target.value)} maxLength={100} autoComplete="off" placeholder={`Search ${lobby.game.toLowerCase()} topics`}
             className="h-11 min-w-0 flex-1 rounded-control border border-line-strong bg-inset px-3.5 text-sm text-ink placeholder:text-ink-faint focus-ring" />
           {browsing && <Button className="h-11" onClick={() => setShuffles(count => count + 1)}>Shuffle</Button>}
         </div>
@@ -215,11 +239,11 @@ function TopicPanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
         </ul>
       </div>}
       {mode === "custom" && <form method="post" onSubmit={saveCustom} className="mt-3 grid gap-2">
-        <label className="grid gap-1 text-sm font-semibold">Topic
+        <label className="grid gap-1 text-sm font-semibold">{gameMeta.topic_label}
           <input value={custom.topic} onChange={event => setCustom({ ...custom, topic: event.target.value })} maxLength={200} required autoComplete="off"
             className="h-11 rounded-control border border-line-strong bg-inset px-3.5 font-normal text-ink focus-ring" />
         </label>
-        <div className="grid gap-2 sm:grid-cols-2">
+        {gameMeta.has_positions && <div className="grid gap-2 sm:grid-cols-2">
           <label className="grid gap-1 text-sm font-semibold">Pro position <span className="font-normal text-ink-faint">Optional, “For” if blank</span>
             <input value={custom.pro} onChange={event => setCustom({ ...custom, pro: event.target.value })} maxLength={255} autoComplete="off"
               className="h-11 rounded-control border border-line-strong bg-inset px-3.5 font-normal text-ink focus-ring" />
@@ -228,7 +252,7 @@ function TopicPanel({ lobby, isHost, act }: { lobby: Lobby; isHost: boolean; act
             <input value={custom.con} onChange={event => setCustom({ ...custom, con: event.target.value })} maxLength={255} autoComplete="off"
               className="h-11 rounded-control border border-line-strong bg-inset px-3.5 font-normal text-ink focus-ring" />
           </label>
-        </div>
+        </div>}
         <div className="flex justify-end"><Button type="submit" aria-disabled={!custom.topic.trim()}>Use this topic</Button></div>
       </form>}
     </>}

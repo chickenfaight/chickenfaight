@@ -244,3 +244,26 @@ test("daily challenge persists completion and prevents a second entry", async ({
     await expect(page.getByRole("button", { name: "Find match", exact: true })).toHaveCount(0);
   } finally { await otherContext.close(); }
 });
+
+test("two browsers can play a non-debate game (Poem) and see game-specific UI and history", async ({ browser, page, context }) => {
+  const me = await account(context);
+  const otherContext = await browser.newContext();
+  try {
+    const other = await otherContext.newPage();
+    await account(otherContext);
+    await join(page, undefined, "Poem");
+    await join(other, undefined, "Poem");
+    await expect(page.getByText("A sudden summer thunderstorm", { exact: true })).toBeVisible();
+    await expect(page.getByText("Guide your AI’s poem", { exact: true })).toBeVisible();
+    await Promise.all([submit(page, "Write in haiku"), submit(other, "Write in free verse")]);
+    await expect(page.getByRole("heading", { name: /why the judge/i })).toBeVisible();
+    await expect(other.getByRole("heading", { name: /why the judge/i })).toBeVisible();
+    const history = await (await context.request.get(`${backend}/v1/users/${me.id}/matches`)).json();
+    expect(history.items[0].game).toBe("Poem");
+    await page.goto("/matches");
+    await expect(page.getByText("A sudden summer thunderstorm", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Poem · vs/)).toBeVisible();
+  } finally {
+    await otherContext.close();
+  }
+});

@@ -56,7 +56,8 @@ export default async function AdminTopicsPage() {
                 <table className="w-full table-fixed text-left text-sm">
                   <thead className="eyebrow">
                     <tr>
-                      <th scope="col" className="w-32 pb-3 font-medium">Category</th>
+                      <th scope="col" className="w-28 pb-3 font-medium">Category</th>
+                      <th scope="col" className="w-36 pb-3 font-medium">Game</th>
                       <th scope="col" className="pb-3 font-medium">Topic</th>
                       <th scope="col" className="pb-3 font-medium">Pro</th>
                       <th scope="col" className="pb-3 font-medium">Con</th>
@@ -66,6 +67,7 @@ export default async function AdminTopicsPage() {
                   <tbody>
                     {page.topics.map((topic) => <tr key={topic.id} className="border-t border-line align-top">
                       <td className="break-words py-3 pr-4 text-ink-muted">{topic.category}</td>
+                      <td className="break-words py-3 pr-4 text-ink-muted">{topic.game}</td>
                       <td className="break-words py-3 pr-4 font-semibold">{topic.topic}</td>
                       <td className="break-words py-3 pr-4 text-ink-muted">{topic.pro_position}</td>
                       <td className="break-words py-3 pr-4 text-ink-muted">{topic.con_position}</td>

@@ -8,7 +8,7 @@ import Button, { buttonClass } from "./button";
 
 // Mirrors the server's limit; the server checks it again, along with every line.
 const MAX_CHARS = 200_000;
-const EXAMPLE = "Food | Is a hot dog a sandwich? | A hot dog is a sandwich. | A hot dog is not a sandwich.";
+const EXAMPLE = "Food | Is a hot dog a sandwich? | A hot dog is a sandwich. | A hot dog is not a sandwich.\nNature | Poem | A sudden summer thunderstorm";
 
 // Lines the server will read as topics; blank lines and # comments are skipped.
 function countTopics(text: string): number {
@@ -80,8 +80,10 @@ export default function TopicUpload() {
   return <section aria-labelledby="upload-title" className="panel p-panel">
     <h2 id="upload-title" className="text-sm font-bold">Upload topics</h2>
     <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-muted">
-      One topic per line: <span className="font-mono text-xs text-ink">category | topic | pro position | con position</span>.
-      Each field is 1–255 characters. Blank lines and lines starting with # are skipped, and topics already listed are left alone.
+      One topic per line: <span className="font-mono text-xs text-ink">category | topic | pro position | con position</span> (for Debate),{" "}
+      <span className="font-mono text-xs text-ink">category | game | topic | pro position | con position</span>, or{" "}
+      <span className="font-mono text-xs text-ink">category | game | topic</span> (for Poem, Historical Event Description, Short Story, Movie Summary).
+      Each required field is 1–255 characters. Blank lines and lines starting with # are skipped, and topics already listed are left alone.
     </p>
     <form method="post" onSubmit={upload} className="mt-5 grid gap-4">
       <label htmlFor={textId} className="sr-only">Topic list</label>

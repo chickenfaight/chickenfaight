@@ -1,6 +1,6 @@
 import { SIDE_BORDER, SIDE_LABEL, SIDE_TEXT, eloChangeColor, signed } from "../lib/matches";
 import { TIER_LABEL } from "../lib/leagues";
-import type { Side, Tier } from "../lib/protocol";
+import { DEFAULT_GAME, formatSideLabel, type Side, type Tier } from "../lib/protocol";
 import AvatarFrame from "./avatar-frame";
 import CountUp from "./count-up";
 import LeagueBadge from "./league-badge";
@@ -24,7 +24,7 @@ export type FaceOffPlayer = {
 type Presentation = "compact" | "intro";
 
 // One corner of the face-off. `align` mirrors the right-hand player.
-function Corner({ player, align, presentation }: { player: FaceOffPlayer; align: "left" | "right"; presentation?: Presentation }) {
+function Corner({ player, align, presentation, game }: { player: FaceOffPlayer; align: "left" | "right"; presentation?: Presentation; game: string }) {
   const right = align === "right";
   const compact = presentation === "compact";
   const intro = presentation === "intro";
@@ -47,7 +47,7 @@ function Corner({ player, align, presentation }: { player: FaceOffPlayer; align:
         {!compact && player.league && <span className="sr-only">{TIER_LABEL[player.league]} league</span>}
         {compact ? <p className="mt-0.5 text-xs text-ink-muted">{player.you ? "You" : "Opponent"}{player.elo !== null && <> · {player.elo} Elo</>}</p> :
         <p className={`mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 ${statsAlignment}`}>
-          {player.side && <span className={`stat rounded-control border px-2 py-0.5 text-sm ${SIDE_TEXT[player.side]} ${SIDE_BORDER[player.side]}`}>{SIDE_LABEL[player.side]}</span>}
+          {player.side && <span className={`stat rounded-control border px-2 py-0.5 text-sm ${SIDE_TEXT[player.side]} ${SIDE_BORDER[player.side]}`}>{game === DEFAULT_GAME ? SIDE_LABEL[player.side] : formatSideLabel(player.side, game)}</span>}
           {player.elo !== null && (change === null
             ? <span className="text-sm text-ink-muted"><span className="stat text-xl text-ink">{player.elo}</span> Elo</span>
             : <span className="text-sm text-ink-muted">
@@ -63,14 +63,14 @@ function Corner({ player, align, presentation }: { player: FaceOffPlayer; align:
 }
 
 // Both players, with "you" on the left. The prompt view shows the assigned side beside the deadline.
-export default function FaceOff({ you, opponent, presentation, label = "The matchup" }: {
-  you: FaceOffPlayer; opponent: FaceOffPlayer; presentation?: Presentation; label?: string;
+export default function FaceOff({ you, opponent, presentation, label = "The matchup", game = DEFAULT_GAME }: {
+  you: FaceOffPlayer; opponent: FaceOffPlayer; presentation?: Presentation; label?: string; game?: string;
 }) {
   return (
     <section aria-label={label} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-8">
-      <Corner player={you} align="left" presentation={presentation} />
+      <Corner player={you} align="left" presentation={presentation} game={game} />
       <span aria-hidden="true" className={`headline text-accent ${presentation === "intro" ? "text-4xl sm:text-5xl" : presentation === "compact" ? "text-xl" : "text-3xl"}`}>vs</span>
-      <Corner player={opponent} align="right" presentation={presentation} />
+      <Corner player={opponent} align="right" presentation={presentation} game={game} />
     </section>
   );
 }

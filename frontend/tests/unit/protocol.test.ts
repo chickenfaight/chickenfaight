@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node executes the TypeScript source directly; Next disallows .ts imports.
-import { parseArenaStats, parseMatchDetail, parseMatchMessage, parseNotificationPage, parseOwnAsyncChallenge, parseQueueStatus, parseUnreadCount, parseUserProfile } from "../../app/lib/protocol.ts";
+import { formatSideLabel, getGameMeta, parseArenaStats, parseGames, parseMatchDetail, parseMatchMessage, parseNotificationPage, parseOwnAsyncChallenge, parseQueueStatus, parseUnreadCount, parseUserProfile } from "../../app/lib/protocol.ts";
 
 const state = { type: "MATCH_STATE", payload: { model_display_name: "Test", topic: { category: "T", topic: "Topic", pro_position: "P", con_position: "C" }, you: "pro", deadline: "2026-11-15T12:00:00Z", challenge: null } };
 const selection = { type: "SIDE_SELECTION_OPEN", payload: {
@@ -22,7 +22,7 @@ test("match parser accepts every implemented message", () => {
 test("selection carries a deadline but exposes no players and the reveal starts no prompt timer", () => {
   const withPlayers = { ...selection, payload: { ...selection.payload, participants: [{ user_id: "u1" }] } };
   // A player's selection message: not a spectator, not a custom lobby's match.
-  assert.deepEqual(parseMatchMessage(JSON.stringify(withPlayers)), { ...selection, payload: { ...selection.payload, spectating: false, custom: false } });
+  assert.deepEqual(parseMatchMessage(JSON.stringify(withPlayers)), { ...selection, payload: { ...selection.payload, game: "Debate", spectating: false, custom: false } });
   assert.throws(() => parseMatchMessage(JSON.stringify({ ...selection, payload: { ...selection.payload, deadline: null } })));
   assert.throws(() => parseMatchMessage(JSON.stringify({ ...intro, payload: state.payload })));
 });
@@ -106,6 +106,23 @@ test("stats reject impossible totals and rates", () => {
     assert.throws(() => parseArenaStats({ ...empty, ...bad }));
   }
 });
+test("game parser validates game options and side labels adapt", () => {
+  const games = parseGames([
+    { id: "Debate", name: "Debate", description: "Argue.", side_names: ["pro", "con"], has_positions: true, topic_label: "Topic", output_label: "argument" },
+    { id: "Poem", name: "Poem", description: "Poetry.", side_names: ["Player 1", "Player 2"], has_positions: false, topic_label: "Theme", output_label: "poem" },
+  ]);
+  assert.equal(games.length, 2);
+  assert.throws(() => parseGames([{ id: "Poem" }]));
+  assert.equal(formatSideLabel("pro", "Debate"), "pro");
+  assert.equal(formatSideLabel("pro", "Poem"), "Player 1");
+  assert.equal(formatSideLabel("con", "Poem"), "Player 2");
+  assert.equal(getGameMeta("Short Story").output_label, "story");
+  const poemState = parseMatchMessage(JSON.stringify({ ...state, payload: { ...state.payload, game: "Poem" } }));
+  assert.equal(poemState.type === "MATCH_STATE" && poemState.payload.game, "Poem");
+  const fallbackState = parseMatchMessage(JSON.stringify(state));
+  assert.equal(fallbackState.type === "MATCH_STATE" && fallbackState.payload.game, "Debate");
+});
+
 test("arena participants are optional and carry players and Elo when sent", () => {
   const user = { id: "u1", tag: "rooster", username: "Rooster", avatar_url: null };
   const parsed = parseMatchMessage(JSON.stringify({ ...state, payload: { ...state.payload, participants: [

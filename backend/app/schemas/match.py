@@ -20,6 +20,7 @@ class ParticipantRead(BaseModel):
 
 class MatchSummary(BaseModel):
     id: UUID
+    game: str = "Debate"
     topic: str | None  # null if the topic was removed
     status: MatchStatus
     winner_side: Side | None

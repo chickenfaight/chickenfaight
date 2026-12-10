@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { appLink } from "../lib/bilc-app";
-import { parseArenas, parseBilcDevices, parseEndpoints, parsePairingCode, SIZE_CLASS_LABELS, type Arena, type BilcDevice, type ModelEndpoint } from "../lib/protocol";
+import { DEFAULT_GAME, parseArenas, parseBilcDevices, parseEndpoints, parseGames, parsePairingCode, SIZE_CLASS_LABELS, type Arena, type BilcDevice, type GameOption, type ModelEndpoint } from "../lib/protocol";
 import { preferredArena, savedArena, saveSelectedArena } from "../lib/selected-arena";
+import { preferredGame, saveSelectedGame } from "../lib/selected-game";
 import { AppDownloadLink } from "./app-download";
 import Button, { buttonClass } from "./button";
 import DropdownSelect, { type DropdownGroup } from "./dropdown-select";
@@ -56,6 +57,10 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   const [catalogPhase, setCatalogPhase] = useState<"loading" | "ready" | "error" | "signed-out">("loading");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState("");
+  const [games, setGames] = useState<GameOption[]>([]);
+  const [gamesPhase, setGamesPhase] = useState<"loading" | "ready" | "error" | "signed-out">(daily ? "ready" : "loading");
+  const [gamesAttempt, setGamesAttempt] = useState(0);
+  const [selectedGame, setSelectedGame] = useState(DEFAULT_GAME);
   // The BYOM arena plays with one of the player's own BILC devices or saved API endpoints. The
   // chosen source is "model:<id>" (one model on a device), "device:<id>" (a device that hasn't
   // reported its models), or "endpoint:<id>".
@@ -88,6 +93,25 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
     void load();
     return () => controller.abort();
   }, [catalogAttempt, daily]);
+
+  useEffect(() => {
+    if (daily) return;
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const list = parseGames(await api("/v1/games", controller.signal));
+        if (controller.signal.aborted) return;
+        setGames(list);
+        setSelectedGame(previous => preferredGame(list, previous === DEFAULT_GAME ? "" : previous));
+        setGamesPhase("ready");
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setGamesPhase(err instanceof ApiError && err.status === 401 ? "signed-out" : "error");
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [daily, gamesAttempt]);
 
   const byomSelected = !daily && arenas.some(arena => arena.id === selectedId && arena.kind === "byom");
   useEffect(() => {
@@ -132,10 +156,15 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
     setCatalogAttempt(value => value + 1);
   }
 
+  function refreshGames() {
+    setGamesPhase("loading");
+    setGamesAttempt(value => value + 1);
+  }
+
   async function joinSelectedArena() {
     const arena = arenas.find(candidate => candidate.id === selectedId);
     if (!arena || (arena.kind === "byom" && !deviceReady)) return;
-    const failure = await join(arena, daily, deviceId);
+    const failure = await join(arena, daily, deviceId, daily ? DEFAULT_GAME : selectedGame);
     if (failure === "device") refreshDevices();
     if (failure === "arena") {
       setSelectedId("");
@@ -155,27 +184,42 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
   const deviceReady = (devices?.some(device => deviceSources(device).includes(deviceId) && device.status === "idle") ?? false)
     || (endpoints?.some(endpoint => `endpoint:${endpoint.id}` === deviceId) ?? false);
   const noSources = devices?.length === 0 && endpoints?.length === 0;
-  const canJoin = catalogPhase === "ready" && arenas.some(arena => arena.id === selectedId && (arena.kind === "provided" || (byomSelected && deviceReady)));
+  const gameReady = daily || (gamesPhase === "ready" && games.some(game => game.id === selectedGame));
+  const canJoin = catalogPhase === "ready" && gameReady && arenas.some(arena => arena.id === selectedId && (arena.kind === "provided" || (byomSelected && deviceReady)));
   // The daily challenge is played on the provided models only.
   const listed = daily ? arenas.filter(arena => arena.kind === "provided") : arenas;
-  const selectionLocked = phase !== "idle" || catalogPhase !== "ready";
+  const selectionLocked = phase !== "idle" || catalogPhase !== "ready" || (!daily && gamesPhase !== "ready");
   const showQueue = queue !== null || phase === "matched";
-  const signedOut = phase === "signed-out" || catalogPhase === "signed-out";
+  const signedOut = phase === "signed-out" || catalogPhase === "signed-out" || (!daily && gamesPhase === "signed-out");
   const waiting = queued || phase === "joining" || phase === "checking" || phase === "cancelling";
   const blockedByLobby = customLobby !== null && !showQueue && !signedOut;
   const buttonDisabled = !queued && (waiting || !canJoin || blockedByLobby);
+  const activeGame = games.find(item => item.id === selectedGame);
   const title = {
     checking: "Checking queue…", idle: daily ? "Ready for today’s challenge?" : "Choose your arena", joining: "Joining queue…",
-    cancelling: "Leaving queue…", queued: "Finding an opponent…", matched: "Opponent found!", error: "Queue status unavailable", "signed-out": "Join the debate",
+    cancelling: "Leaving queue…", queued: "Finding an opponent…", matched: "Opponent found!", error: "Queue status unavailable", "signed-out": "Join the match",
   }[phase];
 
   const smallLink = "font-semibold text-accent-ink underline underline-offset-2 focus-ring";
+  const select = "h-12 w-full rounded-control border border-line-strong bg-inset px-3 text-sm text-ink transition-colors duration-(--duration-fast) hover:border-ink-faint disabled:text-ink-muted disabled:hover:border-line-strong focus-ring";
   return <div className={`min-w-0 rounded-panel border p-panel shadow-raised transition-[border-color,background-color] duration-(--duration-slow) ${queued ? "border-accent/40 bg-accent-wash" : "border-line bg-inset/60"}`}>
     <div className="mb-5 flex min-h-8 items-center gap-3">
       {waiting && <QueueSearchRing />}
       <h2 className={`text-base font-bold ${queued ? "text-accent-ink" : "text-ink"}`}>{title}</h2>
     </div>
     <span role="status" className="sr-only">{phase === "idle" ? "" : title}</span>
+    {!daily && !showQueue && <div className="mb-4">
+      <label htmlFor="queue-game" className="eyebrow mb-2 block">Game</label>
+      <select id="queue-game" autoComplete="off" value={selectedGame} onChange={event => { setSelectedGame(event.target.value); saveSelectedGame(event.target.value); }} disabled={selectionLocked} className={select}>
+        {gamesPhase !== "ready" && <option value={DEFAULT_GAME}>{signedOut ? "Sign in to choose a game" : gamesPhase === "loading" ? "Loading games…" : "Games unavailable"}</option>}
+        {games.map(game => <option key={game.id} value={game.id}>{game.name}</option>)}
+      </select>
+      <div aria-live="polite" className="mt-1.5 text-xs text-ink-muted">
+        {gamesPhase === "error" ? <p className="text-danger">Couldn’t load games. <button type="button" onClick={refreshGames} className={smallLink}>Retry games</button></p>
+          : activeGame?.description ? <p>{activeGame.description}</p>
+          : null}
+      </div>
+    </div>}
     {!daily && !showQueue && <div role="group" aria-label="Model source" className="mb-5 flex flex-wrap gap-2">
       <Button size="sm" variant={!byomSelected ? "secondary" : "ghost"} aria-pressed={!byomSelected} aria-disabled={selectionLocked} onClick={() => { if (!selectionLocked && byomSelected) { const id = arenas.find(arena => arena.kind === "provided")?.id ?? ""; setSelectedId(id); saveSelectedArena(id); } }}>Provided models</Button>
       <Button size="sm" variant={byomSelected ? "secondary" : "ghost"} aria-pressed={byomSelected} aria-disabled={selectionLocked || !arenas.some(arena => arena.kind === "byom")} onClick={() => { if (!selectionLocked) { const id = arenas.find(arena => arena.kind === "byom")?.id; if (id) { setSelectedId(id); saveSelectedArena(id); } } }}>Bring your own model</Button>
@@ -192,7 +236,7 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
       {catalogPhase === "error" && <p className="text-danger">Couldn’t load arenas. <button type="button" onClick={refreshArenas} className={smallLink}>Retry arenas</button></p>}
       {catalogPhase === "ready" && !arenas.some(arena => arena.kind === "provided") && <p>No arenas available yet. <button type="button" onClick={refreshArenas} className={smallLink}>Refresh arenas</button></p>}
       {signedOut && <p>Sign in to choose an arena.</p>}
-      {queue?.mode === null && <p>Your queue’s model will be shown when the debate starts.</p>}
+      {queue?.mode === null && <p>Your queue’s model will be shown when the match starts.</p>}
     </div>
     {byomSelected && !showQueue && <>
       <DropdownSelect label="Your model" className="mt-3" value={deviceId} onChange={setDeviceId}
@@ -203,12 +247,12 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
         {devicesError ? <p className="text-danger">Couldn’t load your models. <button type="button" onClick={refreshDevices} className={smallLink}>Retry</button></p>
           : noSources ? <p><Link href="/endpoints" className={smallLink}>Add an API endpoint</Link> or pair a computer running your model: <Link href="/bilc" className={smallLink}>Connect a device</Link>. <AppDownloadLink className={smallLink} suffix=" to do it with a few clicks." /></p>
           : devices && endpoints && !deviceReady ? <p>None of your devices is online. Press Start in the BILC app (or run <span className="font-mono">bilc run</span>) on one, then <button type="button" onClick={refreshDevices} className={smallLink}>refresh</button>, or <Link href="/endpoints" className={smallLink}>add an API endpoint</Link>.</p>
-          : deviceId.startsWith("endpoint:") ? <p>Check your model on <Link href="/endpoints" className={smallLink}>API endpoints</Link>. If only your model fails a turn, you lose the debate and your Elo stays the same.</p>
+          : deviceId.startsWith("endpoint:") ? <p>Check your model on <Link href="/endpoints" className={smallLink}>API endpoints</Link>. If only your model fails a turn, you lose the match and your Elo stays the same.</p>
           : null}
       </div>
     </>}
     <div className="flex min-h-12 items-center justify-between gap-2 text-xs text-ink-faint">
-      <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the debate starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue picks an available provided model for you." : "Your opponent may pick a different model."}</span>
+      <span>{queue ? "Time in queue" : showQueue ? "Your arena will be confirmed when the match starts." : byomSelected ? "Paired with models of a similar size" : selectedId === "quick" ? "Quick Queue picks an available provided model for you." : "Your opponent may pick a different model."}</span>
       {queue && phase !== "matched" && <QueueElapsed since={queue.elapsedSince} className="stat text-2xl text-accent-ink" />}
     </div>
     {asyncOffer && <div className="mb-3 rounded-control border border-accent/35 bg-accent-wash px-3 py-3 sm:px-4">
@@ -234,6 +278,6 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
         : <>The BILC app should open and offer to connect to this account. Nothing happened? <AppDownloadLink className={smallLink} suffix=", then press Open BILC app again." /></>}
     </p>}
     {error && <p role="alert" className="mt-3 text-xs leading-relaxed text-danger">{error}</p>}
-    <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your debate is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? (deviceId.startsWith("endpoint:") ? "Your endpoint is selected." : "Your device is ready.") : "Choose a device or endpoint to find a match." : "You write one prompt, your model argues, and an AI judge picks the winner."}</p>
+    <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your match is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? (deviceId.startsWith("endpoint:") ? "Your endpoint is selected." : "Your device is ready.") : "Choose a device or endpoint to find a match." : "You write one prompt, your model competes, and an AI judge picks the winner."}</p>
   </div>;
 }

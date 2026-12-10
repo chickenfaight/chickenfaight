@@ -167,6 +167,7 @@ class TopicRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     category: str
+    game: str = "Debate"
     topic: str
     pro_position: str
     con_position: str
@@ -200,6 +201,16 @@ class ArenaRead(BaseModel):
     model_slug: str | None = None
 
 
+class GameOption(BaseModel):
+    id: str
+    name: str
+    description: str
+    side_names: tuple[str, str]
+    has_positions: bool
+    topic_label: str
+    output_label: str
+
+
 class TipsMessage(BaseModel):
     role: Literal["user", "assistant"]  # never "system": only the server writes the system prompt
     content: str = Field(min_length=1, max_length=2000)
@@ -216,6 +227,7 @@ class TipsTip(BaseModel):
 
 class QueueRequest(BaseModel):
     model_id: UUID | None
+    game: str = "Debate"
     daily: bool = False  # join today's daily-challenge queue for this model
     # The BYOM arena needs exactly one: a BILC device (its default model), one model on a device, or a
     # saved endpoint (BYOK); other arenas none.
@@ -229,6 +241,7 @@ type QueueMode = Literal["quick", "model", "daily", "byom"]
 
 class QueueInfo(TypedDict):
     mode: QueueMode
+    game: str
     model_id: str | None
     model_display_name: str | None
     joined_at: datetime

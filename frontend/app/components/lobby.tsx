@@ -20,7 +20,7 @@ export default function Lobby() {
   return (
     <>
         <main aria-labelledby="lobby-title" className="mx-auto flex w-full max-w-[1240px] flex-1 flex-col px-gutter py-8">
-          <PageHeader id="lobby-title" title="Find a debate" description="Choose an arena, write one prompt, and let your AI argue your side." />
+          <PageHeader id="lobby-title" title="Find a match" description="Choose a game and arena, write one prompt, and let your AI compete." />
           <div className="grid items-start gap-stack lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <section aria-label="Matchmaking" className="min-w-0">
               <MatchmakingCard key={session} />

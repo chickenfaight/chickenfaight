@@ -3,12 +3,13 @@
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../../lib/api";
-import { parseQueueStatus, type Arena, type QueueInfo, type QueueMode, type QueueStatus } from "../../lib/protocol";
+import { DEFAULT_GAME, parseQueueStatus, type Arena, type QueueInfo, type QueueMode, type QueueStatus } from "../../lib/protocol";
 import { useSession } from "./session-provider";
 
 type QueuePhase = "checking" | "idle" | "joining" | "cancelling" | "queued" | "matched" | "finishing" | "error" | "signed-out";
 export type ActiveQueue = {
   mode: QueueMode | null;
+  game?: string;
   modelName: string | null;
   joinedAt: string | null;
   elapsedSince: number; // performance.now() offset, seeded from the server
@@ -23,11 +24,11 @@ type QueueState = {
   posting: boolean; // posting an asynchronous challenge
 };
 // `deviceId`: for BYOM, the model source, "device:<id>" or "endpoint:<id>".
-type Join = { kind: "join"; arena: Arena; daily: boolean; deviceId: string };
+type Join = { kind: "join"; arena: Arena; daily: boolean; deviceId: string; game: string };
 type Operation = "status" | "cancel" | "post" | Join;
 type JoinFailure = "arena" | "device" | "challenge" | null;
 type Actions = {
-  join: (arena: Arena, daily: boolean, deviceId: string) => Promise<JoinFailure>;
+  join: (arena: Arena, daily: boolean, deviceId: string, game?: string) => Promise<JoinFailure>;
   cancel: () => void;
   retry: () => void;
   postChallenge: () => void;
@@ -39,14 +40,15 @@ const signedOut: QueueState = { ...initial, phase: "signed-out" };
 const QueueContext = createContext<QueueValue | null>(null);
 
 function joinBody(attempt: Join) {
-  if (attempt.arena.id === "quick") return { model_id: null };
   if (attempt.daily) return { model_id: attempt.arena.id, daily: true };
-  if (attempt.arena.kind !== "byom") return { model_id: attempt.arena.id };
+  const game = attempt.game || DEFAULT_GAME;
+  if (attempt.arena.id === "quick") return { model_id: null, game };
+  if (attempt.arena.kind !== "byom") return { model_id: attempt.arena.id, game };
   // A BYOM source is "model:<id>" (one model on a BILC device), "device:<id>" (a device's default
   // model), or "endpoint:<id>" (a saved API endpoint).
   const [kind, id] = attempt.deviceId.split(":");
-  if (kind === "endpoint") return { model_id: attempt.arena.id, endpoint_id: id };
-  return kind === "model" ? { model_id: attempt.arena.id, bilc_model_id: id } : { model_id: attempt.arena.id, bilc_id: id };
+  if (kind === "endpoint") return { model_id: attempt.arena.id, endpoint_id: id, game };
+  return kind === "model" ? { model_id: attempt.arena.id, bilc_model_id: id, game } : { model_id: attempt.arena.id, bilc_id: id, game };
 }
 
 function waitingQueue(info: QueueInfo | null, previous: ActiveQueue | null, joined: Join | null): ActiveQueue {
@@ -56,18 +58,19 @@ function waitingQueue(info: QueueInfo | null, previous: ActiveQueue | null, join
     if (previous?.joinedAt === info.joined_at && elapsedSince >= previous.elapsedSince - 1000) return previous;
     // Relative to joining, so a skewed browser clock doesn't move the offer.
     const asyncAfter = info.async_available_at ? Math.max(0, (Date.parse(info.async_available_at) - Date.parse(info.joined_at)) / 1000) : null;
-    return { mode: info.mode, modelName: info.model_display_name, joinedAt: info.joined_at, elapsedSince, asyncAfter };
+    return { mode: info.mode, game: info.game ?? joined?.game, modelName: info.model_display_name, joinedAt: info.joined_at, elapsedSince, asyncAfter };
   }
   if (previous) return previous;
   const mode = !joined ? null : joined.daily ? "daily" : joined.arena.id === "quick" ? "quick" : joined.arena.kind === "byom" ? "byom" : "model";
-  return { mode, modelName: joined?.arena.display_name ?? null, joinedAt: null, elapsedSince: performance.now(), asyncAfter: null };
+  return { mode, game: joined?.game, modelName: joined?.arena.display_name ?? null, joinedAt: null, elapsedSince: performance.now(), asyncAfter: null };
 }
 
 export function queueName(queue: ActiveQueue): string {
-  if (queue.mode === "quick") return "Quick Queue";
-  if (queue.mode === "byom") return "Bring your own model";
-  if (queue.mode === "daily") return queue.modelName ? `Daily challenge · ${queue.modelName}` : "Daily challenge";
-  return queue.modelName ?? "Existing queue · model unknown";
+  const base = queue.mode === "quick" ? "Quick Queue"
+    : queue.mode === "byom" ? "Bring your own model"
+    : queue.mode === "daily" ? (queue.modelName ? `Daily challenge · ${queue.modelName}` : "Daily challenge")
+    : queue.modelName ?? "Existing queue · model unknown";
+  return queue.game && queue.game !== DEFAULT_GAME ? `${queue.game} · ${base}` : base;
 }
 
 export function showQueueIndicator({ queue, phase, joinUnconfirmed }: QueueState): boolean {
@@ -208,7 +211,7 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
     }
 
     actions.current = { scope, commands: {
-      join: (arena, daily, deviceId) => run({ kind: "join", arena, daily, deviceId }),
+      join: (arena, daily, deviceId, game = DEFAULT_GAME) => run({ kind: "join", arena, daily, deviceId, game }),
       cancel: () => { void run("cancel"); },
       retry: () => { void run("status"); },
       postChallenge: () => { void run("post"); },
@@ -229,7 +232,7 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
   const value = useMemo<QueueValue>(() => ({
     ...(published?.scope === scope ? published.state : status === "out" ? signedOut : status === "error"
       ? { ...initial, phase: "error" as const, error: "Couldn’t check your session. Retry to check your queue status." } : initial),
-    join: (arena, daily, deviceId) => actions.current?.scope === scope ? actions.current.commands.join(arena, daily, deviceId) : Promise.resolve(null),
+    join: (arena, daily, deviceId, game = DEFAULT_GAME) => actions.current?.scope === scope ? actions.current.commands.join(arena, daily, deviceId, game) : Promise.resolve(null),
     cancel: () => { if (actions.current?.scope === scope) actions.current.commands.cancel(); },
     retry: () => {
       if (actions.current?.scope === scope) actions.current.commands.retry();

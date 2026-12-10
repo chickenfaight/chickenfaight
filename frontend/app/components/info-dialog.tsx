@@ -6,9 +6,9 @@ import Modal from "./modal";
 
 const details = {
   "How to play": [
-    "Use Quick Queue or choose a specific model to find a debate.",
-    "Pick Pro or Con. The first pick locks both sides. Write one strategy prompt before the timer ends.",
-    "Watch your AI make its opening argument, then see how the judge scored both sides. Each model has its own rating.",
+    "Choose a game mode and use Quick Queue or a specific model to find a match.",
+    "In Debate, pick Pro or Con (the first pick locks both sides). Then write one strategy prompt before the timer ends.",
+    "Watch your AI compete across opening and response rounds, then see how the judge scored both sides.",
   ],
   "Bring your own model": [
     "Connect a model running on your computer through BILC, the BYOM Interface Layer Client.",
