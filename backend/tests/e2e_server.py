@@ -26,9 +26,9 @@ from app import main
 from app.auth import bilc as bilc_auth, dependencies
 from app.db import session as db
 from app.db.seed_ladders import provision_ladders
-from app.engine import game_engine
+from app.engine import async_engine, game_engine
 from app.models import InferenceAdapter, Model, Provider, Topic
-from app.services import bilc_connections
+from app.services import bilc_connections, matchmaking
 from app.services.bilc_releases import BilcReleases
 from app.services.lobbies import LobbyService
 from app.services.matchmaking import Matchmaker
@@ -70,12 +70,17 @@ async def test_lifespan(app):
     result_outbox.pending_results = result_outbox.ResultOutbox(journal.name)
     engine = create_async_engine(TEST_URL)
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    for module in (db, dependencies, bilc_auth, bilc_connections, game_engine):
+    # Every module that opens its own sessions, so nothing here reaches POSTGRES_URL.
+    for module in (db, dependencies, bilc_auth, bilc_connections, game_engine, async_engine, matchmaking):
         module.SessionFactory = factory
     game_engine.OpenAIModelClient = ScriptedModel
     game_engine.GameEngine.RETRY_DELAY = 0
     game_engine.GameEngine.PAUSE_SECONDS = 1  # the pause after each reveal, kept short for browser tests
     game_engine.GameEngine.TYPE_CHARS_PER_SECOND = 1000  # the browser may still be typing; it catches up
+    # Asynchronous challenges after seconds, not minutes; tests run one at a time, so no other test's
+    # lone player is waiting when one is posted.
+    matchmaking.ASYNC_OFFER_AFTER = 5
+    matchmaking.ASYNC_GUEST_AFTER = 1
     async with factory() as session:
         provider = Provider(slug="test", display_name="Test", base_url="https://example.invalid", adapter=InferenceAdapter.OPENAI_COMPATIBLE)
         session.add(provider)

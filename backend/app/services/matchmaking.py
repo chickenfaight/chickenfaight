@@ -11,14 +11,16 @@ from uuid import UUID, uuid4
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import SessionFactory
+from app.engine.async_engine import AsyncGuestEngine, AsyncHostEngine
 from app.engine.game_engine import GameEngine
 from app.engine.game_types import DEFAULT_GAME, get_game_type
 from app.repositories.arena import ArenaRepository
 from app.schemas.schemas import QueueMode, QueueStatus
 from app.services.arena import BYOM_ARENA, BYOM_ARENA_ID
+from app.services.async_challenges import AsyncChallengeService
 from app.services.bilc_connections import BilcConnections
 from app.services.challenge import today
-from app.services.exceptions import AlreadyMatchedError, AlreadyQueuedError
+from app.services.exceptions import AlreadyMatchedError, AlreadyQueuedError, AsyncNotAvailableError
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +46,13 @@ def queue_game(key: QueueKey) -> str:
 ELO_WINDOW = 50
 WIDEN_AFTER = 15.0
 
+# Asynchronous challenges (PROTOCOL.md): a Cloud or Quick Queue player may post one after waiting
+# ASYNC_OFFER_AFTER seconds, and one left alone in those queues for ASYNC_GUEST_AFTER answers one.
+ASYNC_MODES = ("quick", "model")
+ASYNC_OFFER_AFTER = 120.0
+ASYNC_GUEST_AFTER = 10.0
+ASYNC_SWEEP_EVERY = 30.0
+
 
 @dataclass(frozen=True)
 class ByomEntry:
@@ -64,6 +73,11 @@ class QueueEntry:
     model_display_name: str | None = None
     model_id: UUID | None = None  # the model the player picked; None for Quick Queue
     game: str = DEFAULT_GAME
+
+
+def async_eligible(entry: QueueEntry) -> bool:
+    """Async challenges are Debates only: a stored challenge carries no game."""
+    return entry.mode in ASYNC_MODES and entry.game == DEFAULT_GAME
 
 
 def pair_byom(entries: list[ByomEntry], now: float) -> list[tuple[ByomEntry, ByomEntry]]:
@@ -96,12 +110,17 @@ class Matchmaker:
         self.randomqueue: deque[tuple[UUID, float]] = deque()
         self.engines: dict[UUID, GameEngine] = {}       # dict[match_id, engine]
         self.tasks: dict[UUID, asyncio.Task[None]] = {} # dict[match_id, async task]
+        self.last_sweep = 0.0
         # Told (lobby_id, match_id) when a custom lobby's match ends (`LobbyService.match_ended`).
         self.on_lobby_match_end: Callable[[UUID, UUID], None] | None = None
 
     async def run(self):
         while True:
             await self.match_available_players()
+            await self.match_async_guests()
+            if time.monotonic() - self.last_sweep >= ASYNC_SWEEP_EVERY:
+                self.last_sweep = time.monotonic()
+                await self.sweep_async()
             await asyncio.sleep(1)
 
     def _pop_quick_for_game(self, game: str) -> tuple[UUID, float] | None:
@@ -111,6 +130,69 @@ class Matchmaker:
                 self.randomqueue.remove(entry)
                 return entry
         return None
+
+    def async_model(self, user_id: UUID) -> UUID | None:
+        """The model a queued player would post a challenge with (None from Quick Queue: the caller picks
+        one), or AsyncNotAvailableError if they can't post yet."""
+        if (match_id := self.active_match(user_id)) is not None:
+            raise AlreadyMatchedError(user_id, match_id)
+        entry = self.queued_users.get(user_id)
+        if entry is None or not async_eligible(entry) or time.time() < entry.joined_at + ASYNC_OFFER_AFTER:
+            raise AsyncNotAvailableError()
+        return entry.model_id
+
+    def start_async_host(self, user_id: UUID, model_id: UUID) -> UUID:
+        """Leave the queue and open a one-player match to post a challenge; returns its ID."""
+        self.async_model(user_id)  # checked again: the caller awaited the database since
+        self.cancel(user_id)
+        match_id = uuid4()
+        self.assignments[user_id] = match_id
+        self.start(AsyncHostEngine(match_id, user_id, model_id))
+        return match_id
+
+    def lone_async_guest(self) -> UUID | None:
+        """The one player waiting for a Debate in the Cloud and Quick Queues, if they're alone and have
+        waited ASYNC_GUEST_AFTER: nobody live could pair with them, so they may answer a challenge."""
+        waiting = [(user_id, joined_at) for user_id, joined_at, _ in self.queues.get(CLOUD_KEY, [])]
+        waiting += [item for item in self.randomqueue
+                    if (queued := self.queued_users.get(item[0])) is not None and queued.game == DEFAULT_GAME]
+        if len(waiting) != 1 or time.time() - waiting[0][1] < ASYNC_GUEST_AFTER:
+            return None
+        return waiting[0][0]
+
+    async def match_async_guests(self) -> None:
+        user_id = self.lone_async_guest()
+        if user_id is None:
+            return
+        try:
+            async with SessionFactory() as session:
+                claim = await AsyncChallengeService(session).claim_for(user_id)
+        except SQLAlchemyError:
+            logger.exception("Could not look for an async challenge; the player stays queued")
+            return
+        if claim is None:
+            return
+        # Claiming yielded control: the player may have left, or been paired live, in the meantime.
+        if self.lone_async_guest() != user_id:
+            try:
+                async with SessionFactory() as session:
+                    await AsyncChallengeService(session).release(claim.id)
+            except SQLAlchemyError:
+                logger.exception("Async challenge %s: couldn't release it; the sweep will", claim.id)
+            return
+        entry = self.queued_users[user_id]
+        # A Quick Queue player plays the challenge's model.
+        model_id = entry.model_id or claim.model_id
+        self.cancel(user_id)
+        self.assignments[user_id] = claim.id
+        self.start(AsyncGuestEngine(claim, user_id, model_id))
+
+    async def sweep_async(self) -> None:
+        try:
+            async with SessionFactory() as session:
+                await AsyncChallengeService(session).sweep(running=set(self.engines))
+        except SQLAlchemyError:
+            logger.exception("Could not expire async challenges; retrying later")
 
     async def match_available_players(self):
         day = today()
@@ -259,6 +341,13 @@ class Matchmaker:
             # The engine frees its devices when it ends; this covers a crash before that.
             for device_id in game.devices.values():
                 self.bilc.release(device_id, game.match_id)
+            # A challenge whose match crashed before any result can wait for someone else.
+            if isinstance(game, AsyncGuestEngine) and game.result is None:
+                try:
+                    async with SessionFactory() as session:
+                        await AsyncChallengeService(session).release(game.match_id)
+                except SQLAlchemyError:
+                    logger.exception("Async challenge %s: couldn't release it; the sweep will", game.match_id)
 
             self.engines.pop(game.match_id, None)
             self.tasks.pop(game.match_id, None)
@@ -352,6 +441,8 @@ class Matchmaker:
                     "model_display_name": entry.model_display_name,
                     "joined_at": datetime.fromtimestamp(entry.joined_at, UTC),
                     "elapsed_seconds": max(0, int(time.time() - entry.joined_at)),
+                    "async_available_at": (datetime.fromtimestamp(entry.joined_at + ASYNC_OFFER_AFTER, UTC)
+                                           if async_eligible(entry) else None),
                 },
             }
 

@@ -72,3 +72,9 @@ test("a spectator's match state has no side; a player's must", () => {
   assert.throws(() => parseMatchMessage(JSON.stringify({ type: "MATCH_INTRO", payload: {
     model_display_name: "Model", topic, you: null, deadline: null, challenge: null } })));
 });
+
+test("a lobby's judge is the host's endpoint or null for the site's judge", () => {
+  assert.equal(parseLobby(lobby).judge, null);
+  const judge = { kind: "endpoint", id: "e1", name: "My judge", chicken: { color: "sky", shape: "tall", hat: "cap" } };
+  assert.deepEqual(parseLobby({ ...lobby, judge }).judge, judge);
+});

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator
 
-from app.auth.admins import is_admin_tag
+from app.auth.admins import is_admin_user
 from app.schemas.bilc import Chicken
 from app.schemas.profile import ScoreAverages
 
@@ -21,8 +21,8 @@ class UserRead(BaseModel):
     @computed_field
     @property
     def is_admin(self) -> bool:
-        """Whether this user's tag is in `ADMIN_TAGS`, so clients can show admin pages."""
-        return is_admin_tag(self.tag)
+        """Whether this account has a grant, so clients can show admin pages."""
+        return is_admin_user(self.id)
 
 
 class ArenaStats(BaseModel):
@@ -105,6 +105,9 @@ class ProfileModel(BaseModel):
     model: str
     chicken: Chicken
     device_name: str | None = None  # the device it runs on, for kind "device"
+    # Its record in completed and forfeited matches since matches began recording it; voids count as neither.
+    wins: int = 0
+    losses: int = 0
 
 
 UserProfile.model_rebuild()
@@ -243,6 +246,8 @@ class QueueInfo(TypedDict):
     model_display_name: str | None
     joined_at: datetime
     elapsed_seconds: int
+    # When the player may post an asynchronous challenge instead; None in queues that can't.
+    async_available_at: datetime | None
 
 
 class NotQueued(TypedDict):
@@ -260,6 +265,44 @@ class Matched(TypedDict):
 
 
 type QueueStatus = NotQueued | WaitingInQueue | Matched
+
+
+class AsyncChallengeRead(BaseModel):
+    """The author's own asynchronous challenge; never its prompt."""
+    id: UUID
+    topic: TopicRead | None
+    side: Literal["pro", "con"]
+    model_display_name: str | None
+    status: Literal["waiting", "in_play"]
+    created_at: datetime
+    expires_at: datetime
+
+
+class OwnAsyncChallenge(BaseModel):
+    challenge: AsyncChallengeRead | None
+
+
+class NotificationRead(BaseModel):
+    id: UUID
+    kind: Literal["async_result", "async_expired", "async_interrupted"]
+    match_id: UUID | None
+    outcome: Literal["win", "loss", "void"] | None
+    topic: str | None
+    read: bool
+    created_at: datetime
+
+
+class NotificationsPage(BaseModel):
+    items: list[NotificationRead]
+    next_offset: int | None
+
+
+class UnreadCount(BaseModel):
+    count: int
+
+
+class MarkNotificationsRead(BaseModel):
+    ids: list[UUID] | None = Field(default=None, max_length=50)
 
 
 class ChallengeTwist(BaseModel):

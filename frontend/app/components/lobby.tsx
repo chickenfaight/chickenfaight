@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useDailyChallenge } from "../lib/use-daily-challenge";
+import AsyncChallengeCard from "./async-challenge-card";
 import MatchmakingCard from "./matchmaking-card";
 import ArenaStatsCard from "./arena-stats";
 import { useSession } from "./providers/session-provider";
@@ -23,6 +24,7 @@ export default function Lobby() {
           <div className="grid items-start gap-stack lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <section aria-label="Matchmaking" className="min-w-0">
               <MatchmakingCard key={session} />
+              <AsyncChallengeCard key={`async-${session}`} />
             </section>
             <section aria-labelledby="daily-title" className="panel min-w-0 p-panel">
               <div className="flex flex-wrap items-center justify-between gap-3">

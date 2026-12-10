@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Barlow_Condensed, Geist, Geist_Mono } from "next/font/google";
 import NavigationFocus from "./components/navigation-focus";
 import FriendRequestsProvider from "./components/providers/friend-requests-provider";
+import NotificationsProvider from "./components/providers/notifications-provider";
 import QueueProvider from "./components/providers/queue-provider";
 import SessionProvider from "./components/providers/session-provider";
 import SocialProvider from "./components/providers/social-provider";
@@ -41,13 +42,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col bg-canvas text-ink" suppressHydrationWarning>
         <SessionProvider>
           <FriendRequestsProvider>
-            <QueueProvider>
-              <SocialProvider>
-                <NavigationFocus />
-                {children}
-                <LobbyInvites />
-              </SocialProvider>
-            </QueueProvider>
+            <NotificationsProvider>
+              <QueueProvider>
+                <SocialProvider>
+                  <NavigationFocus />
+                  {children}
+                  <LobbyInvites />
+                </SocialProvider>
+              </QueueProvider>
+            </NotificationsProvider>
           </FriendRequestsProvider>
         </SessionProvider>
       </body>

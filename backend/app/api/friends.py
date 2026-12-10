@@ -18,9 +18,11 @@ write_limit = rate_limit(burst=10, per_minute=20)
 
 
 def friendship_changed(request: Request, first: UUID, second: UUID, *, friends: bool) -> None:
-    """Keep presence's in-memory friend lists current (PROTOCOL.md, "WebSocket — social")."""
+    """Keep in-memory presence and custom lobby invitations in sync with friendships."""
     if (hub := getattr(request.app.state, "social", None)) is not None:
         hub.friendship_changed(first, second, friends=friends)
+    if not friends and (lobbies := getattr(request.app.state, "lobbies", None)) is not None:
+        lobbies.revoke_invites_between(first, second)
 
 
 @router.get("", response_model=FriendList, dependencies=[rate_limit(burst=20, per_minute=60)])

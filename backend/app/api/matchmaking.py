@@ -1,16 +1,20 @@
 import logging
+import random
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.rate_limit import rate_limit
 from app.auth.dependencies import CurrentUserDependency
 from app.db.session import get_session
 from app.engine.game_types import DEFAULT_GAME, get_game_type
 from app.models.user import User
 from app.models.ladder_rating import BYOM_LADDER_SLUG, CLOUD_LADDER_SLUG, DEFAULT_ELO, Ladder
 from sqlalchemy import select
-from app.schemas.schemas import QueueRequest, QueueStatus
+from app.repositories.arena import ArenaRepository
+from app.schemas.schemas import OwnAsyncChallenge, QueueRequest, QueueStatus
+from app.services.async_challenges import AsyncChallengeService
 from app.services.arena import BYOM_ARENA_ID, ArenaService
 from app.services.bilc import BilcService
 from app.services.endpoints import EndpointService
@@ -19,6 +23,8 @@ from app.services.matchmaking import Matchmaker
 from app.services.challenge import today
 from app.services.exceptions import (
     ArenaNotFoundError,
+    AsyncAlreadyPendingError,
+    AsyncNotAvailableError,
     BilcBusyError,
     BilcModelOfflineError,
     BilcOfflineError,
@@ -61,7 +67,7 @@ async def queue_match(
     if body.bilc_id is not None or body.bilc_model_id is not None or body.endpoint_id is not None:
         raise QueueInvalidError("Only the BYOM arena takes a device or endpoint.")
     if body.daily and body.model_id is None:
-        raise QueueInvalidError("Choose a cloud model for the daily challenge.")
+        raise QueueInvalidError("Choose a provided model for the daily challenge.")
     model_name = None
     if body.model_id is not None:
         model_name = (await ArenaService(session).get_active(body.model_id)).display_name
@@ -138,3 +144,35 @@ async def cancel_queue(request: Request, user: CurrentUserDependency) -> Respons
 async def queue_status(request: Request, user: CurrentUserDependency) -> QueueStatus:
     """Gets user queued status."""
     return request.app.state.matchmaker.get_status(user.id)
+
+
+# Asynchronous challenges (PROTOCOL.md, "Asynchronous challenges"). One bucket for posting and withdrawing.
+async_writes = rate_limit(burst=5, per_minute=10)
+
+
+@router.post("/async", status_code=status.HTTP_202_ACCEPTED, dependencies=[async_writes])
+async def post_async_challenge(request: Request, user: CurrentUserDependency, session: SessionDependency) -> QueueStatus:
+    """Leave the queue for a one-player match that posts a challenge."""
+    require_tag(user)
+    matchmaker: Matchmaker = request.app.state.matchmaker
+    model_id = matchmaker.async_model(user.id)
+    if await AsyncChallengeService(session).get_own(user.id) is not None:
+        raise AsyncAlreadyPendingError()
+    if model_id is None:  # Quick Queue: a random playable cloud model, as a Quick Queue pair would get
+        model_ids = await ArenaRepository(session).get_queueable_model_ids()
+        if not model_ids:
+            raise AsyncNotAvailableError()
+        model_id = random.choice(model_ids)
+    matchmaker.start_async_host(user.id, model_id)
+    return matchmaker.get_status(user.id)
+
+
+@router.get("/async")
+async def get_async_challenge(user: CurrentUserDependency, session: SessionDependency) -> OwnAsyncChallenge:
+    return OwnAsyncChallenge(challenge=await AsyncChallengeService(session).read_own(user.id))
+
+
+@router.delete("/async", status_code=status.HTTP_204_NO_CONTENT, dependencies=[async_writes])
+async def withdraw_async_challenge(user: CurrentUserDependency, session: SessionDependency) -> Response:
+    await AsyncChallengeService(session).withdraw(user.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

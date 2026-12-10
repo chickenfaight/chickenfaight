@@ -34,7 +34,7 @@ test("endpoints and profiles carry chickens", () => {
     id: "u1", tag: "ryan", username: "Ryan", avatar_url: null, ratings: [], read_blocked: false, is_blocked: false, is_friend: false,
     friend_request: null, points: 0, streak: 0, rank: null, score_averages: null,
     models: [
-      { id: "m1", kind: "device", name: "Lil Llama", model: "llama3.2:3b", chicken: { color: "mint", shape: "round", hat: "none" }, device_name: "Desk PC" },
+      { id: "m1", kind: "device", name: "Lil Llama", model: "llama3.2:3b", chicken: { color: "mint", shape: "round", hat: "none" }, device_name: "Desk PC", wins: 3, losses: 1 },
       { id: "e1", kind: "endpoint", name: "Groq", model: "llama-3.1-8b", chicken: { color: "sky", shape: "tall", hat: "cap" }, device_name: null },
       { id: "x", kind: "spaceship", name: "?", model: "?" },
       { kind: "device", name: "no id", model: "?" },
@@ -42,6 +42,7 @@ test("endpoints and profiles carry chickens", () => {
   };
   const parsed = parseUserProfile(profile);
   assert.deepEqual(parsed.models.map(model => [model.kind, model.name, model.device_name]), [["device", "Lil Llama", "Desk PC"], ["endpoint", "Groq", null]]);
+  assert.deepEqual(parsed.models.map(model => [model.wins, model.losses]), [[3, 1], [0, 0]], "an older server's models have no record yet");
   assert.deepEqual(parseUserProfile({ ...profile, models: undefined }).models, []);
 });
 

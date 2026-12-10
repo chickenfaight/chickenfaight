@@ -95,6 +95,10 @@ class ModelChoice(BaseModel):
     endpoint_id: UUID | None = None
 
 
+class JudgeChoice(BaseModel):
+    endpoint_id: UUID | None
+
+
 class InviteRequest(BaseModel):
     user_id: UUID
 
@@ -119,8 +123,14 @@ async def list_topics(
     game: Annotated[str | None, Query(max_length=64)] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    shuffle: bool = False,
 ) -> TopicsPage:
-    found = await TopicRepository(session).search_active((q or "").strip() or None, limit + 1, offset, game=(game or "").strip() or None)
+    query = (q or "").strip() or None
+    game_name = (game or "").strip() or None
+    if shuffle:
+        sample = await TopicRepository(session).sample_active(query, limit, game=game_name)
+        return TopicsPage(items=[ListedTopic.model_validate(topic) for topic in sample], next_offset=None)
+    found = await TopicRepository(session).search_active(query, limit + 1, offset, game=game_name)
     return TopicsPage(items=[ListedTopic.model_validate(topic) for topic in found[:limit]],
                       next_offset=offset + limit if len(found) > limit else None)
 
@@ -177,13 +187,26 @@ async def set_seat(lobby_id: UUID, seat: Annotated[int, Path(ge=0, le=1)], body:
     return lobbies(request).set_seat(lobby_id, user.id, seat, body.user_id).public()
 
 
+@router.put("/{lobby_id}/judge", dependencies=[action_limit])
+async def set_judge(lobby_id: UUID, body: JudgeChoice, request: Request, user: CurrentUserDependency,
+                    session: SessionDependency) -> dict:
+    """The host's own saved endpoint judges the lobby's matches; null is the site's judge."""
+    service = lobbies(request)
+    service.hosted_lobby(lobby_id, user.id)
+    pick = None
+    if body.endpoint_id is not None:
+        endpoint = await EndpointService(session).get_owned(user, body.endpoint_id)
+        pick = ModelPick("endpoint", endpoint.id, endpoint.name, Chicken.of(endpoint).model_dump())
+    return service.set_judge(lobby_id, user.id, pick).public()
+
+
 @router.put("/{lobby_id}/model", dependencies=[action_limit])
 async def set_model(lobby_id: UUID, body: ModelChoice, request: Request, user: CurrentUserDependency,
                     session: SessionDependency) -> dict:
     service = lobbies(request)
     service.member_lobby(lobby_id, user.id)
     if [body.model_id, body.bilc_model_id, body.endpoint_id].count(None) != 2:
-        raise QueueInvalidError("Choose one cloud model, device model, or saved endpoint.")
+        raise QueueInvalidError("Choose one provided model, device model, or saved endpoint.")
     if body.model_id is not None:
         if body.model_id == BYOM_ARENA_ID:
             raise QueueInvalidError("Choose one of your own models instead of the BYOM arena.")
@@ -204,7 +227,8 @@ async def invite(lobby_id: UUID, body: InviteRequest, request: Request, user: Cu
                  session: SessionDependency) -> Response:
     service = lobbies(request)
     service.hosted_lobby(lobby_id, user.id)
-    if not await FriendRepository(session).is_friend(user.id, body.user_id):
+    friends = FriendRepository(session)
+    if await friends.lock_pair(user.id, body.user_id) < 2 or not await friends.is_friend(user.id, body.user_id):
         raise UserNotFoundError("You can only invite your friends.")
     invitee = await UserRepository(session).get_by_uuid(body.user_id)
     if invitee is None:
@@ -220,10 +244,16 @@ async def cancel_invite(lobby_id: UUID, user_id: UUID, request: Request, user: C
 
 
 @router.post("/{lobby_id}/join", dependencies=[action_limit])
-async def join(lobby_id: UUID, request: Request, user: CurrentUserDependency) -> dict:
+async def join(lobby_id: UUID, request: Request, user: CurrentUserDependency, session: SessionDependency) -> dict:
     require_tag(user)
+    service = lobbies(request)
+    host_id = service.invited_lobby(lobby_id, user.id).host_id
+    # Share the friendship lock used by block and unfriend through the in-memory admission.
+    friends = FriendRepository(session)
+    if await friends.lock_pair(host_id, user.id) < 2 or not await friends.is_friend(host_id, user.id):
+        raise LobbyNotFoundError("That invite has expired or was withdrawn.")
     request.app.state.matchmaker.check_free(user.id)
-    return lobbies(request).join(lobby_id, public(user)).public()
+    return service.join(lobby_id, public(user), host_id=host_id).public()
 
 
 @router.delete("/{lobby_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[action_limit])
@@ -262,6 +292,11 @@ async def start(lobby_id: UUID, request: Request, user: CurrentUserDependency, s
         elif bilc.status(pick.device_id) != "idle" or bilc.offered_model(pick.device_id, pick.local_name) is None:
             raise LobbyNotReadyError(
                 f"{names[player]}'s device isn't ready: run bilc run, and check it still offers {pick.name}.")
+
+    if plan.judge is not None:
+        judge = await session.get(ModelEndpoint, plan.judge.id)
+        if judge is None or judge.user_id != plan.host_id:
+            raise LobbyNotReadyError("The judge endpoint was deleted. Pick another judge.")
 
     topic_id = await save_topic(session, plan.topic, plan.game)
     if not service.still_planned(plan):
@@ -311,4 +346,5 @@ def build_engine(plan: StartPlan, match_id: UUID, topic_id: UUID | None, service
         devices=devices, bilc=bilc, endpoints=endpoints, device_models=device_models, player_models=cloud,
         custom=True, topic_id=topic_id, may_watch=service.may_watch(plan.lobby_id), lobby_id=plan.lobby_id,
         game_type=get_game_type(plan.game),
+        judge_endpoint=(plan.host_id, plan.judge.id) if plan.judge is not None else None,
     )

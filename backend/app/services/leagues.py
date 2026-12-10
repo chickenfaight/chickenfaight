@@ -113,7 +113,7 @@ STARTER_FRAMES = (
 FRAME_STYLES = (("band", "Band"), ("crest", "Crest"), ("aura", "Aura"))
 
 LADDER_TITLE_SUFFIX: dict[LadderKind, str] = {"cloud": "Debater", "byom": "Builder"}
-LADDER_CHAMPION_TITLE: dict[LadderKind, str] = {"cloud": "Cloud Champion", "byom": "BYOM Champion"}
+LADDER_CHAMPION_TITLE: dict[LadderKind, str] = {"cloud": "Provided Model Champion", "byom": "BYOM Champion"}
 
 
 def _tier_title(ladder: LadderKind, tier: Tier) -> Cosmetic:

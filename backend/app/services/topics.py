@@ -11,7 +11,7 @@ from app.services.exceptions import TopicsInvalidError
 
 ParsedTopic = tuple[str, str, str, str, str]
 
-# One upload's limits (PROTOCOL.md). The example file has about 70 topics.
+# One upload's limits (PROTOCOL.md). The example file has about 460 topics.
 MAX_UPLOAD_TOPICS = 1000
 RECENT_TOPICS_SHOWN = 50
 

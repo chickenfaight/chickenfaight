@@ -156,6 +156,8 @@ export type QueueInfo = {
   model_display_name: string | null;
   joined_at: string;
   elapsed_seconds: number;
+  // When the player may post an asynchronous challenge instead; null where they can't (older servers omit it).
+  async_available_at: string | null;
 };
 
 export type QueueStatus =
@@ -183,6 +185,7 @@ export function parseQueueStatus(data: unknown): QueueStatus {
           ...(typeof queue.game === "string" && queue.game.trim() ? { game: queue.game } : {}),
           model_id: queue.model_id, model_display_name: queue.model_display_name,
           joined_at: queue.joined_at, elapsed_seconds: queue.elapsed_seconds,
+          async_available_at: typeof queue.async_available_at === "string" && Number.isFinite(Date.parse(queue.async_available_at)) ? queue.async_available_at : null,
         } };
       }
     }
@@ -255,12 +258,18 @@ export function parseChicken(data: unknown): Chicken {
 
 // A player's BYOM model on their profile: never a URL or machine detail. `id` is the device model's or
 // endpoint's, for its owner's Customize and Remove.
-export type ProfileModel = { id: string; kind: "device" | "endpoint"; name: string; model: string; chicken: Chicken; device_name: string | null };
+// `wins` and `losses`: its record in decided matches since matches began recording it.
+export type ProfileModel = { id: string; kind: "device" | "endpoint"; name: string; model: string; chicken: Chicken; device_name: string | null; wins: number; losses: number };
+
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+}
 
 function parseProfileModels(data: unknown): ProfileModel[] {
   if (!Array.isArray(data)) return [];
   return data.flatMap((item) => isObject(item) && typeof item.id === "string" && (item.kind === "device" || item.kind === "endpoint") && typeof item.name === "string" && typeof item.model === "string"
-    ? [{ id: item.id, kind: item.kind, name: item.name, model: item.model, chicken: parseChicken(item.chicken), device_name: typeof item.device_name === "string" ? item.device_name : null }]
+    ? [{ id: item.id, kind: item.kind, name: item.name, model: item.model, chicken: parseChicken(item.chicken), device_name: typeof item.device_name === "string" ? item.device_name : null,
+        wins: count(item.wins), losses: count(item.losses) }]
     : []);
 }
 
@@ -397,7 +406,9 @@ function parseScoreAverages(data: unknown): ScoreAverages | null {
 // A player's public profile and Elo on this ladder, before and after sides are assigned.
 export type ArenaParticipant = { user_id: string; user: UserPublic | null; elo: number | null; league: Tier | null; title: string | null; frame: string | null };
 // `chicken`: the playing BYOM model's chicken; null for a cloud model, drawn as a robot chicken.
-export type ArenaPlayer = ArenaParticipant & { side: Side; chicken: Chicken | null };
+// `model`: the model playing for them (never a URL or key); null if the server couldn't load it.
+export type ArenaModel = { kind: "cloud" | "device" | "endpoint"; name: string; model: string };
+export type ArenaPlayer = ArenaParticipant & { side: Side; chicken: Chicken | null; model: ArenaModel | null };
 // A debate has two rounds: opening statements, then responses ("rebuttal" on the wire).
 export type Round = "opening" | "rebuttal";
 export const ROUNDS: readonly Round[] = ["opening", "rebuttal"];
@@ -419,15 +430,20 @@ export type ArenaResult = {
   participants: ArenaRatingChange[];
 };
 // `you` is null for a spectator (a custom lobby member watching); `custom`: an unranked lobby match.
-export type MatchState = { game: string; model_display_name: string; topic: ArenaTopic; you: Side | null; spectating: boolean; custom: boolean; deadline: string | null; challenge: MatchChallenge | null; participants: ArenaPlayer[] };
+// `ready`: sides whose prompt is already in; `judge`: a custom lobby host's own judge model, else null.
+// `async`: "host" while posting an asynchronous challenge, "guest" when answering one (PROTOCOL.md, "Asynchronous challenges").
+export type AsyncRole = "host" | "guest";
+export type MatchState = { game: string; model_display_name: string; topic: ArenaTopic; you: Side | null; spectating: boolean; custom: boolean; deadline: string | null; challenge: MatchChallenge | null; participants: ArenaPlayer[]; ready: Side[]; judge: { name: string; model: string } | null; async: AsyncRole | null };
 export type SideSelectionState = { match_id: string; game: string; model_display_name: string; topic: ArenaTopic; deadline: string; spectating: boolean; custom: boolean };
 export type MatchMessage =
   | { type: "SIDE_SELECTION_OPEN"; payload: SideSelectionState }
   | { type: "MATCH_INTRO" | "MATCH_STATE"; payload: MatchState }
+  | { type: "PLAYER_READY"; payload: { side: Side; deadline?: string } }
   | { type: "TURN_PROGRESS"; payload: { side: Side; phase: Round; chars: number; done: boolean } }
   | { type: "ROUND_REVEAL"; payload: { phase: Round; turns: Record<Side, string>; deadline: string } }
   | { type: "JUDGING"; payload: Record<string, unknown> }
   | { type: "MATCH_RESULT"; payload: ArenaResult }
+  | { type: "ASYNC_SUBMITTED"; payload: { challenge_id: string; expires_at: string } }
   | { type: "HEARTBEAT"; payload: Record<string, unknown> }
   | { type: "ERROR"; payload: { code: string; message: string } };
 
@@ -460,10 +476,16 @@ function parseArenaParticipant(entry: Record<string, unknown> & { user_id: strin
     league: tierOrNull(entry.league), title: typeof entry.title === "string" ? entry.title : null, frame: typeof entry.frame === "string" ? entry.frame : null };
 }
 
+function parseArenaModel(value: unknown): ArenaModel | null {
+  if (!record(value) || !["cloud", "device", "endpoint"].includes(String(value.kind)) || typeof value.name !== "string" || typeof value.model !== "string") return null;
+  return { kind: value.kind as ArenaModel["kind"], name: value.name, model: value.model };
+}
+
 function parseArenaPlayers(value: unknown): ArenaPlayer[] {
   return parseList(value, (entry) => {
     if (!side(entry.side)) throw new Error("Invalid participant");
-    return { ...parseArenaParticipant(entry), side: entry.side, chicken: entry.chicken == null ? null : parseChicken(entry.chicken) };
+    return { ...parseArenaParticipant(entry), side: entry.side, chicken: entry.chicken == null ? null : parseChicken(entry.chicken),
+      model: parseArenaModel(entry.model) };
   });
 }
 
@@ -502,7 +524,15 @@ export function parseMatchMessage(raw: string): MatchMessage {
           ? p.game
           : (typeof p.topic.game === "string" && p.topic.game.trim() ? p.topic.game : DEFAULT_GAME);
         return { type: data.type, payload: { game, model_display_name: p.model_display_name, topic: p.topic, you: p.you, spectating: p.spectating === true,
-          custom: p.custom === true, deadline: p.deadline, challenge: parseChallenge(p.challenge), participants: parseArenaPlayers(p.participants) } };
+          custom: p.custom === true, deadline: p.deadline, challenge: parseChallenge(p.challenge), participants: parseArenaPlayers(p.participants),
+          ready: Array.isArray(p.ready) ? p.ready.filter(side) : [],
+          judge: record(p.judge) && typeof p.judge.name === "string" && typeof p.judge.model === "string" ? { name: p.judge.name, model: p.judge.model } : null,
+          async: p.async === "host" || p.async === "guest" ? p.async : null } };
+      }
+      break;
+    case "PLAYER_READY":
+      if (side(p.side) && (p.deadline === undefined || deadline(p.deadline))) {
+        return { type: data.type, payload: { side: p.side, ...(p.deadline && { deadline: p.deadline }) } };
       }
       break;
     case "TURN_PROGRESS":
@@ -532,10 +562,59 @@ export function parseMatchMessage(raw: string): MatchMessage {
         } };
       }
       break;
+    case "ASYNC_SUBMITTED":
+      if (typeof p.challenge_id === "string" && deadline(p.expires_at)) return { type: data.type, payload: { challenge_id: p.challenge_id, expires_at: p.expires_at } };
+      break;
     case "ERROR":
       if (typeof p.code === "string" && typeof p.message === "string") return { type: data.type, payload: { code: p.code, message: p.message } };
   }
   throw new Error("Invalid match message");
+}
+
+// Asynchronous challenges and notifications (PROTOCOL.md, "Asynchronous challenges").
+export type AsyncChallenge = {
+  id: string; topic: (ArenaTopic & { category: string }) | null; side: Side; model_display_name: string | null;
+  status: "waiting" | "in_play"; created_at: string; expires_at: string;
+};
+
+export function parseOwnAsyncChallenge(data: unknown): AsyncChallenge | null {
+  if (!isObject(data) || !("challenge" in data)) throw new Error("Invalid challenge");
+  const c = data.challenge;
+  if (c === null) return null;
+  if (!isObject(c) || typeof c.id !== "string" || !side(c.side) || !optionalString(c.model_display_name)
+    || (c.status !== "waiting" && c.status !== "in_play") || !deadline(c.created_at) || !deadline(c.expires_at)
+    || !(c.topic === null || (arenaTopic(c.topic) && typeof (c.topic as Record<string, unknown>).category === "string"))) {
+    throw new Error("Invalid challenge");
+  }
+  return { id: c.id, topic: c.topic as AsyncChallenge["topic"], side: c.side, model_display_name: c.model_display_name,
+    status: c.status, created_at: c.created_at, expires_at: c.expires_at };
+}
+
+export type NotificationKind = "async_result" | "async_expired" | "async_interrupted";
+export type AppNotification = {
+  id: string; kind: NotificationKind; match_id: string | null; outcome: "win" | "loss" | "void" | null;
+  topic: string | null; read: boolean; created_at: string;
+};
+export type NotificationPage = { items: AppNotification[]; next_offset: number | null };
+
+export function parseNotificationPage(data: unknown): NotificationPage {
+  if (!isObject(data) || !Array.isArray(data.items) || !(data.next_offset === null || (typeof data.next_offset === "number" && Number.isSafeInteger(data.next_offset)))) {
+    throw new Error("Invalid notifications");
+  }
+  return { next_offset: data.next_offset, items: data.items.map((item: unknown) => {
+    if (!isObject(item) || typeof item.id !== "string" || !["async_result", "async_expired", "async_interrupted"].includes(String(item.kind))
+      || !optionalString(item.match_id) || !(item.outcome === null || item.outcome === "win" || item.outcome === "loss" || item.outcome === "void")
+      || !optionalString(item.topic) || typeof item.read !== "boolean" || !deadline(item.created_at)) {
+      throw new Error("Invalid notification");
+    }
+    return { id: item.id, kind: item.kind as NotificationKind, match_id: item.match_id, outcome: item.outcome,
+      topic: item.topic, read: item.read, created_at: item.created_at };
+  }) };
+}
+
+export function parseUnreadCount(data: unknown): number {
+  if (!isObject(data) || typeof data.count !== "number" || !Number.isSafeInteger(data.count) || data.count < 0) throw new Error("Invalid count");
+  return data.count;
 }
 
 // BILC pairing and devices (PROTOCOL.md, "REST — web client").
@@ -742,6 +821,7 @@ export type LobbyMessage = { id: string; sender: UserPublic; text: string; sent_
 export type Lobby = {
   id: string; host_id: string; game: string; members: { user: UserPublic; joined_at: string }[]; seats: [LobbySeat, LobbySeat];
   topic: LobbyTopic; invited: UserPublic[]; messages: LobbyMessage[]; match_id: string | null; created_at: string;
+  judge: LobbyModel | null; // the host's saved endpoint judging, else the site's judge
 };
 export type LobbyInvite = { lobby_id: string; host: UserPublic; members: number; expires_at: string };
 
@@ -777,7 +857,7 @@ export function parseLobby(data: unknown): Lobby {
     seats: [seats[0], seats[1]],
     topic: { kind: topic.kind as LobbyTopic["kind"], topic_id: topic.topic_id, topic: topic.topic as LobbyTopic["topic"] },
     invited: data.invited.map(parseUserPublic), messages: data.messages.map(parseLobbyMessage),
-    match_id: data.match_id, created_at: data.created_at,
+    match_id: data.match_id, created_at: data.created_at, judge: data.judge === undefined ? null : parseLobbyModel(data.judge),
   };
 }
 

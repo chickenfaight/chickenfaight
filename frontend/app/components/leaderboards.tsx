@@ -218,11 +218,11 @@ export default function Leaderboards() {
   return (
     <>
       <PageHeader id="leaderboards-title" eyebrow="Rankings" title="Leaderboards"
-        description="The top 50 ranked players on each ladder. Cloud models share one ladder; your own models share the other. Players are ranked after 3 placement debates."
+        description="The top 50 ranked players on each ladder. Provided models share one ladder and your own models share the other. Players are ranked after 3 placement debates."
         actions={catalog && catalog.length > 1 && <div role="group" aria-label="Ladder" className="flex gap-1 rounded-control border border-line bg-inset p-1">
           {catalog.map((item) => <button key={item.slug} type="button" aria-pressed={item.slug === ladder?.slug} onClick={() => setSelected(item.slug)}
             className={`h-10 rounded-[calc(var(--radius-control)-4px)] px-4 text-sm font-semibold transition-colors duration-(--duration-fast) focus-ring ${item.slug === ladder?.slug ? "bg-surface-raised text-ink shadow-button" : "text-ink-muted hover:text-ink"}`}>
-            {item.kind === "byom" ? "BYOM / BYOK" : "Cloud"}
+            {item.kind === "byom" ? "BYOM / BYOK" : "Provided models"}
           </button>)}
         </div>} />
       {ladder ? <StandingsTable key={ladder.slug} ladder={ladder} />

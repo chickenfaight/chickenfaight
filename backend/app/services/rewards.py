@@ -9,11 +9,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
-    ChallengeCompletion, Ladder, Match, MatchCategoryScore, MatchParticipant, Model, Rating, Topic, Turn, User, UserCosmetic,
+    BilcDeviceModel, ChallengeCompletion, Ladder, Match, MatchCategoryScore, MatchParticipant, Model, ModelEndpoint, Rating,
+    Topic, Turn, User, UserCosmetic,
 )
 from app.models.ladder_rating import DEFAULT_ELO
 from app.models.match import Phase, ScoreCategory
 from app.schemas import Scorecard
+from app.services.async_challenges import finish_challenge
 from app.services.challenge import CHALLENGE_POINTS
 from app.services.leagues import CATALOGUE, PLACEMENT_MATCHES, Tier, next_league, rank, unlocks_through
 from app.services.rating import RatingService
@@ -40,6 +42,9 @@ class MatchReport:
     game: str = "Debate"
     rated_surrender: bool = False  # explicit surrender, including when restored from the result journal
     custom: bool = False  # from a custom lobby: saved to history, but no Elo, league, points, or streak
+    # Which of each player's own models played: user_id -> device model ID, or -> endpoint ID.
+    bilc_models: dict[UUID, UUID] = field(default_factory=dict)
+    endpoint_ids: dict[UUID, UUID] = field(default_factory=dict)
 
     @property
     def scorecard(self) -> Scorecard | None:
@@ -201,10 +206,17 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
         # A player who deleted their account mid-match is saved as the deleted player they now are,
         # so the opponent keeps their result.
         existing = set(users)
+        # A model deleted during the match is recorded as unknown rather than failing the result.
+        bilc_models = set(await session.scalars(select(BilcDeviceModel.id).where(
+            BilcDeviceModel.id.in_(report.bilc_models.values())))) if report.bilc_models else set()
+        endpoints = set(await session.scalars(select(ModelEndpoint.id).where(
+            ModelEndpoint.id.in_(report.endpoint_ids.values())))) if report.endpoint_ids else set()
         for user_id, side in report.sides.items():
             session.add(MatchParticipant(
                 match_id=report.match_id, side=side, user_id=user_id if user_id in existing else None,
                 model_name=report.model_names.get(user_id),
+                bilc_model_id=model_id if (model_id := report.bilc_models.get(user_id)) in bilc_models else None,
+                endpoint_id=endpoint_id if (endpoint_id := report.endpoint_ids.get(user_id)) in endpoints else None,
             ))
         for index, turn in enumerate(_result_turns(result)):
             content = _storable(turn["content"])
@@ -213,6 +225,10 @@ async def record_match(session: AsyncSession, report: MatchReport) -> RatingChan
                     match_id=report.match_id, index=index, side=turn["side"], phase=Phase(turn["phase"]),
                     content=content, truncated=f"{turn['side']}:{turn['phase']}" in report.truncated,
                 ))
+        await session.flush()
+        # An answered asynchronous challenge ends with its match: its prompt goes, and its author hears.
+        topic = await session.get(Topic, topic_id) if topic_id else None
+        await finish_challenge(session, report.match_id, result, report.sides, topic.topic if topic else None)
         await session.flush()
         if report.custom:
             return changes  # unranked: history only

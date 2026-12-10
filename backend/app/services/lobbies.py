@@ -133,6 +133,7 @@ class Lobby:
     messages: deque = field(default_factory=lambda: deque(maxlen=MAX_MESSAGES))
     match_id: UUID | None = None
     match_players: tuple[UUID, UUID] | None = None
+    judge: ModelPick | None = None  # the host's saved endpoint judging, or None for the site's judge
 
     def public(self) -> dict:
         return {
@@ -148,6 +149,7 @@ class Lobby:
             "invited": [invite.user for invite in self.invites.values()],
             "messages": list(self.messages),
             "match_id": str(self.match_id) if self.match_id else None,
+            "judge": self.judge.public() if self.judge else None,
             "created_at": self.created_at.isoformat(),
         }
 
@@ -160,6 +162,8 @@ class StartPlan:
     picks: tuple[ModelPick, ModelPick]
     topic: TopicPick
     game: str = DEFAULT_GAME
+    host_id: UUID | None = None
+    judge: ModelPick | None = None
 
 
 class LobbyService:
@@ -254,6 +258,15 @@ class LobbyService:
         self._update(lobby)
         return lobby
 
+    def set_judge(self, lobby_id: UUID, user_id: UUID, pick: ModelPick | None) -> Lobby:
+        """The route has checked that `pick` is one of the host's own saved endpoints."""
+        lobby = self.hosted_lobby(lobby_id, user_id)
+        if lobby.match_id is not None:
+            raise LobbyNotReadyError("Wait for the current match to end.")
+        lobby.judge = pick
+        self._update(lobby)
+        return lobby
+
     def set_model(self, lobby_id: UUID, user_id: UUID, pick: ModelPick) -> Lobby:
         lobby = self.member_lobby(lobby_id, user_id)
         if user_id not in lobby.seats:
@@ -297,11 +310,25 @@ class LobbyService:
         if self._drop_invite(lobby, invitee_id):
             self._update(lobby)
 
-    def join(self, lobby_id: UUID, user: dict) -> Lobby:
-        """Accept a pending invite; leaves any other lobby first. The route checked queue and match."""
-        user_id = UUID(user["id"])
+    def invited_lobby(self, lobby_id: UUID, user_id: UUID) -> Lobby:
+        """Require a current pending invite without exposing the lobby to anyone else."""
         lobby = self.lobbies.get(lobby_id)
         if lobby is None or user_id not in lobby.invites or lobby.invites[user_id].expires_at <= _now():
+            raise LobbyNotFoundError("That invite has expired or was withdrawn.")
+        return lobby
+
+    def revoke_invites_between(self, first: UUID, second: UUID) -> None:
+        """A friendship ended. Withdraw any pending invite from either player to the other."""
+        for host_id, invitee_id in ((first, second), (second, first)):
+            lobby = self.lobby_of(host_id)
+            if lobby is not None and lobby.host_id == host_id and self._drop_invite(lobby, invitee_id):
+                self._update(lobby)
+
+    def join(self, lobby_id: UUID, user: dict, *, host_id: UUID) -> Lobby:
+        """Accept a pending invite after the route verifies friendship and matchmaking state."""
+        user_id = UUID(user["id"])
+        lobby = self.invited_lobby(lobby_id, user_id)
+        if lobby.host_id != host_id:  # The host could change during the route's friendship check.
             raise LobbyNotFoundError("That invite has expired or was withdrawn.")
         if user_id in lobby.members:
             return lobby
@@ -350,14 +377,16 @@ class LobbyService:
         if missing:
             name = missing[0].get("username") or missing[0].get("tag") or "A player"
             raise LobbyNotReadyError(f"{name} hasn't picked a model yet.")
-        return StartPlan(lobby.id, (first, second), (lobby.models[first], lobby.models[second]), lobby.topic, lobby.game)
+        return StartPlan(lobby.id, (first, second), (lobby.models[first], lobby.models[second]), lobby.topic,
+                         lobby.game, lobby.host_id, lobby.judge)
 
     def still_planned(self, plan: StartPlan) -> bool:
         """Nothing changed while the route checked models and saved the topic."""
         lobby = self.lobbies.get(plan.lobby_id)
         return (lobby is not None and lobby.match_id is None and tuple(lobby.seats) == plan.players
                 and tuple(lobby.models.get(player) for player in plan.players) == plan.picks
-                and lobby.topic == plan.topic and lobby.game == plan.game)
+                and lobby.topic == plan.topic and lobby.game == plan.game
+                and lobby.host_id == plan.host_id and lobby.judge == plan.judge)
 
     def started(self, plan: StartPlan, match_id: UUID) -> None:
         lobby = self.lobbies[plan.lobby_id]
@@ -413,14 +442,19 @@ class LobbyService:
             self._close(lobby)
             return
         if lobby.host_id == user_id:
+            self._close_invites(lobby)
             lobby.host_id = next(iter(lobby.members))  # earliest joined
+            lobby.judge = None  # the old host's endpoint judged; the new host picks their own
         if update:
             self._update(lobby)
 
     def _close(self, lobby: Lobby) -> None:
+        self._close_invites(lobby)
+        self.lobbies.pop(lobby.id, None)
+
+    def _close_invites(self, lobby: Lobby) -> None:
         for invitee_id in list(lobby.invites):
             self._drop_invite(lobby, invitee_id)
-        self.lobbies.pop(lobby.id, None)
 
     def _drop_invite(self, lobby: Lobby, invitee_id: UUID, *, tell: bool = True) -> bool:
         invite = lobby.invites.pop(invitee_id, None)

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type Ref } from "react";
 import { eloChangeColor, otherSide, SIDE_LABEL, SIDE_TEXT, signed } from "../lib/matches";
 import { nextTier, TIER_FLOOR, TIER_LABEL, TIER_TEXT, tierRank } from "../lib/leagues";
-import { displayName, formatSideLabel, getGameMeta, ROUNDS, TIERS, type ArenaRatingChange, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
+import { displayName, formatSideLabel, getGameMeta, ROUNDS, TIERS, type ArenaModel, type ArenaPlayer, type ArenaRatingChange, type ArenaResult, type ArenaTopic, type Side } from "../lib/protocol";
 import Button, { buttonClass } from "./button";
 import CountUp from "./count-up";
 import DebateThread, { getRoundTitle, type ThreadPlayer, type ThreadRound } from "./debate-thread";
@@ -42,9 +42,14 @@ const PHASE_LABEL = {
   revealed: "Opening statements",
   judging: "The judge is deciding…",
   completed: "Debate complete",
+  submitted: "Challenge posted",
 };
 
-function Countdown({ deadline, action }: { deadline: string | null; action: "choose" | "submit" }) {
+function formatTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+function Countdown({ deadline, action, opponentReady = false }: { deadline: string | null; action: "choose" | "submit"; opponentReady?: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 250);
@@ -55,7 +60,7 @@ function Countdown({ deadline, action }: { deadline: string | null; action: "cho
   const urgent = seconds <= (action === "submit" ? 15 : 5);
   return <div className="shrink-0 text-right">
     <p className="text-xs font-semibold text-ink-muted">Time to {action}</p>
-    <p className={`stat mt-1 text-3xl transition-colors duration-(--duration-slow) sm:text-4xl ${urgent ? "text-accent-ink" : ""}`} role="timer" aria-label={`Time remaining to ${action}`}>
+    <p className={`stat mt-1 text-3xl transition-colors duration-(--duration-slow) sm:text-4xl ${urgent ? "text-accent-ink" : opponentReady ? "text-gold" : ""}`} role="timer" aria-label={`Time remaining to ${action}`}>
       {`${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`}
     </p>
   </div>;
@@ -145,6 +150,28 @@ function LeagueLine({ change }: { change: ArenaRatingChange | undefined }) {
   </p>;
 }
 
+const MODEL_KIND = { cloud: "Cloud", device: "Device", endpoint: "Endpoint" } satisfies Record<ArenaModel["kind"], string>;
+
+// Which model plays each side. One cloud model shared by both sides shows once; a player's own
+// device or endpoint shows its name and model ID, and a custom lobby host's judge shows too.
+function ModelLine({ fallback, participants, judge, game }: { fallback: string | null; participants: ArenaPlayer[]; judge: { name: string; model: string } | null; game: string }) {
+  const models = (["pro", "con"] as const).flatMap(side => {
+    const model = participants.find(participant => participant.side === side)?.model;
+    return model ? [{ side, model }] : [];
+  });
+  const shared = models.length === 2 && models.every(({ model }) => model.kind === "cloud" && model.name === models[0].model.name);
+  const label = (side: Side) => game === "Debate" ? SIDE_LABEL[side] : formatSideLabel(side, game);
+  return <div className="mb-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-sm text-ink-muted sm:justify-center">
+    <p className="wrap-anywhere">Game · <span className="font-semibold text-ink">{getGameMeta(game).name}</span></p>
+    {models.length < 2 || shared ? <p className="wrap-anywhere">Model · <span className="font-semibold text-ink">{models[0]?.model.name ?? fallback}</span></p>
+      : models.map(({ side, model }) => <p key={side} className="wrap-anywhere">
+        <span className={`font-semibold ${SIDE_TEXT[side]}`}>{label(side)}</span> · <span className="font-semibold text-ink">{model.name}</span>
+        {model.kind !== "cloud" && <> <span className="text-ink-faint">({model.model}, {MODEL_KIND[model.kind].toLowerCase()})</span></>}
+      </p>)}
+    {judge && <p className="wrap-anywhere">Judge · <span className="font-semibold text-ink">{judge.name}</span> <span className="text-ink-faint">({judge.model})</span></p>}
+  </div>;
+}
+
 export default function MatchArena() {
   const { state, chooseSide, submitPrompt, resign } = useMatch();
   const { user } = useSession();
@@ -170,12 +197,19 @@ export default function MatchArena() {
   const composing = phase === "prompting";
   const judging = phase === "judging";
   const completed = phase === "completed";
+  const submitted = phase === "submitted";
+  const hosting = state.asyncRole === "host";
   // A spectator sees Pro on the left, where a player sees themself.
   const playerSide = state.side ?? (spectating && state.participants.length ? "pro" : null);
   const opponentSide = playerSide === null ? null : otherSide(playerSide);
   // A no-show or resignation can decide the result before the arena has assigned the sides.
   const ownSide = spectating ? null : playerSide ?? result?.participants.find(participant => participant.user_id === user?.id)?.side ?? null;
   const canEdit = !disconnected && !promptClosed;
+  const opponentReady = opponentSide !== null && state.ready.includes(opponentSide);
+  const promptUrgency = composing && !spectating && canEdit && opponentReady;
+  // Before the models start, a player who has submitted is waiting on the other prompt.
+  const waitingForOpponent = !spectating && phase === "writing" && state.round === "opening" && !opponentReady
+    && !state.progress.opening.pro.chars && !state.progress.opening.con.chars;
   // A daily challenge may cap the prompt below the usual 2,000 characters; the server checks every twist.
   const promptLimit = Math.min(2000, state.challenge?.max_chars ?? 2000);
 
@@ -187,7 +221,7 @@ export default function MatchArena() {
       return;
     }
     if (previous === phase || leaving) return;
-    if (phase === "completed") {
+    if (phase === "completed" || phase === "submitted") {
       // Focus after a pending leave dialog has closed.
       const frame = requestAnimationFrame(() => verdictTitle.current?.focus());
       return () => cancelAnimationFrame(frame);
@@ -215,7 +249,7 @@ export default function MatchArena() {
     const known = entry?.user ?? (you && !spectating && user?.tag ? { id: user.id, tag: user.tag, username: user.username, avatar_url: user.avatar_url } : null);
     const rating = state.result?.participants.find((participant) => participant.side === side);
     return {
-      side, you: you && !spectating, name: known ? displayName(known) : spectating && side ? sideLabel(side) : you ? "You" : "Opponent", tag: known?.tag ?? null, avatarUrl: known?.avatar_url ?? null,
+      side, you: you && !spectating, name: known ? displayName(known) : spectating && side ? sideLabel(side) : you ? "You" : hosting ? "Whoever answers" : "Opponent", tag: known?.tag ?? null, avatarUrl: known?.avatar_url ?? null,
       elo: rating?.elo_before ?? entry?.elo ?? null, eloAfter: rating?.elo_after ?? null, winner: side !== null && state.result?.winner === side,
       league: rating?.elo_after != null ? rating.league_after : entry?.league ?? null, title: entry?.title ?? null, frame: entry?.frame ?? null,
     };
@@ -251,17 +285,20 @@ export default function MatchArena() {
   const won = result?.winner != null && (ownSide ? result.winner === ownSide : result.end_reason === "no_show");
   const VerdictHeading = topic ? "h2" : "h1";
   const ReasonHeading = topic ? "h3" : "h2";
-  const live = !completed && !disconnected;
+  const live = !completed && !submitted && !disconnected;
   const openingTitle = getRoundTitle("opening", state.game);
   const rebuttalTitle = state.game === "Debate" ? "Response time" : getRoundTitle("rebuttal", state.game);
-  const stage = spectating && composing ? { title: "Writing prompts", note: "Each player has two minutes to give their model a strategy. You won’t see the prompts." }
+  const readyNote = (["pro", "con"] as const).filter(side => state.ready.includes(side)).map(side => `${sideLabel(side)} has submitted.`).join(" ");
+  const stage = spectating && composing ? { title: "Writing prompts", note: readyNote || "Each player has two minutes to give their model a strategy. You won’t see the prompts." }
+    : waitingForOpponent ? { title: "Prompt submitted", note: "Waiting for your opponent’s prompt. The models start once both are in." }
     : phase === "revealed" ? { title: state.round === "rebuttal" ? rebuttalTitle : openingTitle, note: "" }
     : phase === "judging" ? { title: "The judge is deciding", note: "The judge reads all four messages. Your prompts stay private." }
     : state.round === "rebuttal" ? { title: rebuttalTitle, note: "Each model is answering the other’s opening. Both appear together when they’re done." }
     : { title: openingTitle, note: "Both models are writing. Nothing shows until both are done." };
-  const leaveTitle = judging ? "Leave before the verdict?" : disconnected ? "Connection lost" : "Leave and forfeit?";
+  const leaveTitle = judging ? "Leave before the verdict?" : disconnected ? "Connection lost" : hosting ? "Leave without posting?" : "Leave and forfeit?";
   const leaveDescription = judging ? "The judge will finish the debate. Your verdict and any rewards will appear in debate history."
     : disconnected ? "Return to the lobby and check debate history for the outcome."
+    : hosting ? "Your challenge won’t be posted. Nothing is recorded and your rating doesn’t change."
     : custom ? "This counts as a loss and your opponent wins. Custom debates don’t change Elo."
     : "This counts as a loss. You’ll lose Elo and your opponent will win.";
   const home = custom ? "/lobby" : "/";
@@ -279,6 +316,7 @@ export default function MatchArena() {
 
   const status = disconnected ? topic ? "Connection lost" : "Debate unavailable"
     : composing && promptClosed ? "Prompt window closed"
+    : promptUrgency ? "Your opponent has submitted their prompt."
     : (phase === "writing" || phase === "revealed") && state.round === "rebuttal" ? "Response time"
     : choosing && state.pickPending ? "Locking in your side…"
     : spectating && (choosing || composing) ? (choosing ? "The players are picking sides" : "The players are writing prompts")
@@ -291,7 +329,7 @@ export default function MatchArena() {
     <header className="sticky top-0 z-30 border-b border-line bg-canvas">
       <div className="mx-auto grid min-h-14 max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-gutter py-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <div className="justify-self-start"><Wordmark /></div>
-        <p role="status" className={`order-3 col-span-2 text-sm font-semibold sm:order-none sm:col-span-1 ${disconnected ? "text-danger" : "text-ink-muted"}`}>{status}</p>
+        <p role="status" className={`order-3 col-span-2 text-sm font-semibold sm:order-none sm:col-span-1 ${disconnected ? "text-danger" : promptUrgency ? "text-gold" : "text-ink-muted"}`}>{status}</p>
         <div className="justify-self-end">
           {live && !spectating ? <Button variant="ghost" aria-haspopup="dialog" aria-disabled={!state.connected}
             onClick={() => { if (state.connected) setConfirmLeave(true); }}>Leave debate…</Button>
@@ -307,13 +345,30 @@ export default function MatchArena() {
       </p>}
       <form method="dialog" onSubmit={event => { if (leaving) event.preventDefault(); }} className="mt-6 flex flex-wrap justify-end gap-2 sm:gap-3">
         <Button type="submit" autoFocus aria-disabled={leaving}>Stay</Button>
-        <Button variant={judging || disconnected ? "primary" : "danger"} aria-disabled={leaving} onClick={() => void leave()}>
-          {leaving ? "Leaving…" : disconnected ? "Back to lobby" : judging ? "Leave debate" : "Forfeit and leave"}
+        <Button variant={judging || disconnected || hosting ? "primary" : "danger"} aria-disabled={leaving} onClick={() => void leave()}>
+          {leaving ? "Leaving…" : disconnected ? "Back to lobby" : judging ? "Leave debate" : hosting ? "Leave" : "Forfeit and leave"}
         </Button>
       </form>
     </Modal>
 
-    {topic && (choosing || introducing) ? <main id="main-content" tabIndex={-1}
+    {submitted ? <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-[720px] scroll-mt-28 px-gutter pb-12 pt-8 text-center sm:pt-12">
+      <h1 ref={verdictTitle} tabIndex={-1} className="headline mx-auto w-fit scroll-mt-28 rounded-control text-5xl text-accent-ink focus-ring sm:text-6xl">Challenge posted</h1>
+      {topic && <p className="mx-auto mt-4 max-w-2xl wrap-anywhere text-lg font-semibold text-balance">{topic.topic}</p>}
+      {playerSide && <p className={`mt-2 text-sm font-semibold ${SIDE_TEXT[playerSide]}`}>Your side · {SIDE_LABEL[playerSide]}</p>}
+      <p className="mx-auto mt-5 max-w-[60ch] text-base leading-relaxed text-ink-muted">
+        The debate plays when another player answers your challenge, and the verdict arrives in your notifications.
+        {state.expiresAt && <> If nobody answers by {formatTime(state.expiresAt)}, it expires and doesn’t count.</>}
+        {" "}You can withdraw it from Play until someone answers.
+      </p>
+      {state.prompt !== null && <details className="mx-auto mt-6 max-w-2xl rounded-control border border-line bg-surface px-4 py-3 text-left">
+        <summary className="cursor-pointer rounded-sm text-sm font-semibold focus-ring">Your prompt</summary>
+        <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-base leading-relaxed">{state.prompt}</p>
+      </details>}
+      <div className="mt-8 flex flex-wrap justify-center gap-3">
+        <Link href="/" className={buttonClass("primary", "lg", "px-9")}>Find a live debate</Link>
+        <Link href="/notifications" className={buttonClass("secondary", "lg")}>Notifications</Link>
+      </div>
+    </main> : topic && (choosing || introducing) ? <main id="main-content" tabIndex={-1}
       className="mx-auto flex min-h-[calc(100svh-6rem)] w-full flex-col items-center justify-center gap-4 scroll-mt-28 px-gutter py-5 sm:gap-6 sm:py-8">
       {choosing ? <SideChooser topic={topic} deadline={state.deadline} disabled={disconnected || state.pickPending} chooseSide={chooseSide} headingRef={chooserTitle} spectating={spectating} /> : <>
         <div className="w-full max-w-2xl text-center motion-safe:animate-fade">
@@ -336,15 +391,17 @@ export default function MatchArena() {
       </div>}
 
       {topic && <section aria-labelledby="topic-title" className="sm:text-center">
-        <p className="mb-1.5 wrap-anywhere text-sm text-ink-muted">Game · <span className="font-semibold text-ink">{game.name}</span> <span className="mx-1.5 text-ink-faint">·</span> Model · <span className="font-semibold text-ink">{state.model_display_name}</span></p>
+        <ModelLine fallback={state.model_display_name} participants={state.participants} judge={state.judge} game={state.game} />
+        {state.asyncRole === "guest" && !completed && <p className="mb-2 text-sm text-ink-muted">You’re answering a posted challenge: your opponent wrote their prompt earlier.</p>}
         <h1 id="topic-title" className={`wrap-anywhere font-bold tracking-tight sm:mx-auto sm:text-balance ${composing ? "max-w-[700px] text-3xl sm:text-4xl" : "text-2xl sm:text-3xl"}`}>{topic.topic}</h1>
         {composing && playerSide && !spectating ? <div className="mt-4 flex items-start justify-between gap-4 border-y border-line py-3 text-left sm:mt-5 sm:items-center">
           <div className="min-w-0">
             <h2 ref={assignedSideTitle} tabIndex={-1} aria-describedby={game.has_positions ? "prompt-position" : undefined} className={`w-fit scroll-mt-28 rounded-control text-sm font-semibold focus-ring ${SIDE_TEXT[playerSide]}`}>Your side · {sideLabel(playerSide)}</h2>
             {game.has_positions && <p id="prompt-position" className="mt-1 wrap-anywhere text-base text-ink-muted">{topic[`${playerSide}_position`]}</p>}
           </div>
-          {canEdit && <Countdown deadline={state.deadline} action="submit" />}
-        </div> : playerSide && opponentSide && !spectating && <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold sm:justify-center">
+          {canEdit && <Countdown key={state.deadline} deadline={state.deadline} action="submit" opponentReady={opponentReady} />}
+        </div> : null}
+        {composing && playerSide && !spectating ? null : playerSide && opponentSide && !spectating && <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold sm:justify-center">
           <span className={SIDE_TEXT[playerSide]}>{completed ? "You" : "Your side"} · {sideLabel(playerSide)}</span>
           {completed && <span className={SIDE_TEXT[opponentSide]}>Opponent · {sideLabel(opponentSide)}</span>}
         </p>}
@@ -363,7 +420,9 @@ export default function MatchArena() {
           <p id="prompt-count" className="text-sm tabular-nums text-ink-muted">{draft.length} / {promptLimit} characters</p>
           <Button type="submit" variant="primary" size="lg" aria-disabled={!draft.trim() || !canEdit}>Submit prompt</Button>
         </div>
-        <p id="prompt-privacy" className="mt-1.5 max-w-[72ch] text-sm text-ink-muted">Your prompt goes to the model on the cloud inference service or your own device. The judge and your opponent see generated responses, which may repeat parts of your prompt.</p>
+        <p id="prompt-privacy" className="mt-1.5 max-w-[72ch] text-sm text-ink-muted">{hosting
+          ? "Your challenge waits up to 12 hours for an opponent. Your prompt is stored encrypted until the debate ends or the challenge expires, and is never shown to anyone. The judge and your opponent see generated arguments, which may repeat parts of your prompt."
+          : "Your prompt goes to the model playing your side, whether it’s a provided model or your own. The judge and your opponent see generated responses, which may repeat parts of your prompt."}</p>
       </form> : completed && result ? <>
         <section aria-labelledby="verdict-title" className="panel mt-6 p-panel text-center sm:py-8">
           <VerdictHeading ref={verdictTitle} tabIndex={-1} id="verdict-title" className={`headline scroll-mt-28 rounded-control text-6xl focus-ring ${result.winner === null ? "text-ink-muted" : won ? "text-gold" : "text-ink"}`}>

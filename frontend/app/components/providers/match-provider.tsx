@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 import { backendUrl } from "../../lib/auth";
-import { DEFAULT_GAME, parseMatchMessage, type ArenaPlayer, type ArenaResult, type ArenaTopic, type MatchChallenge, type MatchMessage, type Round, type Side } from "../../lib/protocol";
+import { DEFAULT_GAME, parseMatchMessage, type ArenaPlayer, type AsyncRole, type ArenaResult, type ArenaTopic, type MatchChallenge, type MatchMessage, type Round, type Side } from "../../lib/protocol";
 
 // How far each side's model has got in a round: characters so far (never the text), whether it's
 // finished, and a counter that ticks on every update so the chicken can peck.
@@ -10,7 +10,8 @@ export type Progress = { chars: number; done: boolean; ticks: number };
 type RoundProgress = Record<Side, Progress>;
 const NO_PROGRESS: RoundProgress = { pro: { chars: 0, done: false, ticks: 0 }, con: { chars: 0, done: false, ticks: 0 } };
 
-export type MatchPhase = "connecting" | "choosing" | "introducing" | "prompting" | "writing" | "revealed" | "judging" | "completed";
+// submitted: an asynchronous challenge was posted; nothing is played now (PROTOCOL.md, "Asynchronous challenges").
+export type MatchPhase = "connecting" | "choosing" | "introducing" | "prompting" | "writing" | "revealed" | "judging" | "completed" | "submitted";
 type State = {
   // writing: models are writing `round`; revealed: `round` is typing out, then a short pause until `pauseEnds`.
   phase: MatchPhase;
@@ -28,6 +29,9 @@ type State = {
   challenge: MatchChallenge | null;
   // Both players for the face-off; empty if the server didn't say.
   participants: ArenaPlayer[];
+  // Sides whose prompt is in (PLAYER_READY), and the custom lobby host's judge model if they picked one.
+  ready: Side[];
+  judge: { name: string; model: string } | null;
   prompt: string | null;
   progress: Record<Round, RoundProgress>;
   revealed: Record<Round, Record<Side, string> | null>;
@@ -36,18 +40,22 @@ type State = {
   error: string;
   connected: boolean;
   disconnected: boolean;
+  // "host" while posting an asynchronous challenge, "guest" when answering one.
+  asyncRole: AsyncRole | null;
+  // When a posted challenge expires unanswered.
+  expiresAt: string | null;
 };
 type Action = MatchMessage | { type: "CONNECTED" | "CHOICE_SENT" | "PAUSE_OVER" } | { type: "SUBMITTED"; prompt: string } | { type: "DISCONNECTED"; message: string };
-const initialState: State = { phase: "connecting", game: DEFAULT_GAME, round: "opening", topic: null, model_display_name: null, side: null, spectating: false, custom: false, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], prompt: null,
+const initialState: State = { phase: "connecting", game: DEFAULT_GAME, round: "opening", topic: null, model_display_name: null, side: null, spectating: false, custom: false, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], ready: [], judge: null, prompt: null,
   progress: { opening: NO_PROGRESS, rebuttal: NO_PROGRESS }, revealed: { opening: null, rebuttal: null }, pauseEnds: null,
-  result: null, error: "", connected: false, disconnected: false };
+  result: null, error: "", connected: false, disconnected: false, asyncRole: null, expiresAt: null };
 
 // Errors meaning the prompt wasn't accepted, so the player can edit and resubmit.
 const REJECTED_PROMPT = ["PROMPT_TOO_LONG", "BAD_MESSAGE", "PROMPT_BREAKS_CHALLENGE", "PROMPT_WINDOW_NOT_OPEN"];
 const REJECTED_CHOICE = ["BAD_MESSAGE", "SIDE_SELECTION_NOT_OPEN"];
 
 function reducer(state: State, action: Action): State {
-  if (state.phase === "completed") return state;
+  if (state.phase === "completed" || state.phase === "submitted") return state;
   switch (action.type) {
     case "CONNECTED": return { ...state, connected: true };
     case "SIDE_SELECTION_OPEN": {
@@ -59,11 +67,23 @@ function reducer(state: State, action: Action): State {
     case "MATCH_INTRO": case "MATCH_STATE": {
       if (state.phase !== "connecting" && state.phase !== "choosing"
         && !(action.type === "MATCH_STATE" && state.phase === "introducing")) return state;
-      const { game, model_display_name, topic, you, spectating, custom, deadline, challenge, participants } = action.payload;
-      return { ...state, game, model_display_name, topic, side: you, spectating, custom, deadline, challenge, participants,
+      const { game, model_display_name, topic, you, spectating, custom, deadline, challenge, participants, judge } = action.payload;
+      const ready = [...new Set([...state.ready, ...action.payload.ready])];
+      return { ...state, game, model_display_name, topic, side: you, spectating, custom, deadline, challenge, participants, ready, judge, asyncRole: action.payload.async,
         phase: action.type === "MATCH_INTRO" ? "introducing" : "prompting", pickPending: false, error: "" };
     }
     case "SUBMITTED": return { ...state, prompt: action.prompt, phase: "writing", round: "opening", error: "" };
+    case "PLAYER_READY": {
+      const { side, deadline } = action.payload;
+      const ready = state.ready.includes(side) ? state.ready : [...state.ready, side];
+      // Keep the new deadline even if our own submission is in flight and may be rejected.
+      if (state.side && side !== state.side && deadline && state.deadline
+        && (state.phase === "prompting" || state.phase === "writing")
+        && Date.parse(deadline) < Date.parse(state.deadline)) {
+        return { ...state, ready, deadline };
+      }
+      return ready === state.ready ? state : { ...state, ready };
+    }
     case "TURN_PROGRESS": {
       const { side, phase, chars, done } = action.payload;
       const previous = state.progress[phase][side];
@@ -79,6 +99,7 @@ function reducer(state: State, action: Action): State {
     case "PAUSE_OVER": return state.phase === "revealed" && state.round === "opening" ? { ...state, phase: "writing", round: "rebuttal", pauseEnds: null } : state;
     case "JUDGING": return { ...state, phase: "judging", pauseEnds: null };
     case "MATCH_RESULT": return { ...state, result: action.payload, phase: "completed", error: "" };
+    case "ASYNC_SUBMITTED": return { ...state, phase: "submitted", expiresAt: action.payload.expires_at, error: "" };
     case "DISCONNECTED": return { ...state, error: action.message, connected: false, disconnected: true };
     case "ERROR": {
       if (state.phase === "choosing" && REJECTED_CHOICE.includes(action.payload.code)) {
@@ -133,7 +154,7 @@ export function MatchProvider({ matchId, children }: { matchId: string; children
         try {
           const message = parseMatchMessage(event.data);
           if (message.type === "HEARTBEAT") { ws.send(JSON.stringify(message)); return; }
-          if (message.type === "MATCH_RESULT") {
+          if (message.type === "MATCH_RESULT" || message.type === "ASYNC_SUBMITTED") {
             completed = true;
             settleResign.current?.("result");
           }

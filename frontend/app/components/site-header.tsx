@@ -14,7 +14,7 @@ import QueueStatusIndicator from "./queue-status-indicator";
 import { MobileNavigation } from "./sidebar";
 import UserSearch from "./user-search";
 
-const menuItem = "block w-full rounded-control px-4 py-3 text-left transition-colors duration-(--duration-fast) hover:bg-white/[0.06] focus-ring";
+const menuItem = "block w-full rounded-control px-3 py-3 text-left transition-colors duration-(--duration-fast) hover:bg-surface-raised focus-ring";
 
 export function Wordmark({ compact = false }: { compact?: boolean }) {
   return <span translate="no" className={`whitespace-nowrap font-extrabold tracking-[-0.04em] ${compact ? "text-lg max-[359px]:text-base sm:text-xl" : "text-xl"}`}>chicken<span className="text-accent">fAIght.</span></span>;

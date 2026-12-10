@@ -59,7 +59,7 @@ export default function PopoverMenu({ button, buttonClassName = "", label, child
         onBeforeToggle={(event) => { if (event.newState === "open") place(); }}
         onToggle={(event) => { setOpen(event.newState === "open"); if (event.newState === "closed") hovered.current = false; }}
         onClick={(event) => { if ((event.target as Element).closest(closeOnAction ? "a, button" : "a")) menu.current?.hidePopover(); }}
-        className="fixed inset-auto m-0 w-(--popover-width) overflow-y-auto overscroll-contain rounded-panel border border-line-strong bg-surface p-2 text-sm text-ink shadow-overlay [--popover-width:14rem] [&:popover-open]:animate-pop">
+        className="dropdown-surface fixed inset-auto w-(--popover-width) text-sm [--popover-width:14rem] [&:popover-open]:animate-pop">
         {children}
       </div>
     </div>

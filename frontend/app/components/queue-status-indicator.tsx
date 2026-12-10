@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { queueName, type useQueue } from "./providers/queue-provider";
+import { queueName, type ActiveQueue, type useQueue } from "./providers/queue-provider";
 
 export function QueueSearchRing() {
   return <span aria-hidden="true" className="size-7 shrink-0 rounded-full border-[3px] border-accent/20 border-t-accent motion-safe:animate-spin" />;
@@ -22,8 +22,21 @@ export function QueueElapsed({ since, className }: { since: number; className?: 
   </span>;
 }
 
+// Whether the player has waited long enough to post an asynchronous challenge instead.
+export function useAsyncOffer(queue: ActiveQueue | null): boolean {
+  const [now, setNow] = useState(() => performance.now());
+  const after = queue?.asyncAfter ?? null;
+  useEffect(() => {
+    if (after === null) return;
+    const timer = setInterval(() => setNow(performance.now()), 1000);
+    return () => clearInterval(timer);
+  }, [after]);
+  return after !== null && queue !== null && (now - queue.elapsedSince) / 1000 >= after;
+}
+
 export default function QueueStatusIndicator({ status }: { status: ReturnType<typeof useQueue> }) {
-  const { queue, phase, error, retry, cancel } = status;
+  const { queue, phase, error, retry, cancel, posting, postChallenge } = status;
+  const offer = useAsyncOffer(queue) && phase === "queued";
   const label = phase === "matched" ? "Opponent found. Entering the arena…"
     : phase === "finishing" ? "Waiting for your previous debate to end…"
     : phase === "joining" ? "Joining queue…"
@@ -50,6 +63,10 @@ export default function QueueStatusIndicator({ status }: { status: ReturnType<ty
         {waiting && <QueueElapsed since={queue.elapsedSince} className={`stat col-start-2 row-start-1 whitespace-nowrap text-base leading-none text-accent-ink @min-[17rem]:row-span-2 @min-[17rem]:text-2xl ${compactDetails ? "@max-[17rem]:col-start-1" : ""}`} />}
         {phase === "error"
           ? <button type="button" aria-label="Retry queue status" onClick={retry} className="col-start-1 row-start-2 w-fit rounded-control text-accent-ink underline underline-offset-2 focus-ring">Retry</button>
+          : offer ? <button type="button" aria-disabled={posting} onClick={() => { if (!posting) postChallenge(); }}
+            className="col-span-full row-start-2 w-fit truncate rounded-control text-accent-ink underline underline-offset-2 focus-ring aria-disabled:text-ink-muted @min-[17rem]:col-span-1">
+            {posting ? "Posting…" : "Post a challenge instead"}
+          </button>
           : arena && <span className="col-span-full row-start-2 truncate font-medium text-ink-muted @min-[17rem]:col-span-1">{arena}</span>}
       </div>
     </div>

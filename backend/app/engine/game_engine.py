@@ -7,7 +7,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from json import JSONDecodeError
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Literal
 from uuid import UUID
 
@@ -50,8 +50,27 @@ class PromptDeadlineExpired(Exception):
     pass
 
 
+class UnavailableJudge:
+    """A lobby host's judge endpoint that was deleted or can't be decrypted: judging fails, and the
+    match is void like any other judge failure."""
+
+    class _Client:
+        async def close(self) -> None:
+            pass
+
+    def __init__(self):
+        self.client = self._Client()
+
+    async def judge(self, *_args, **_kwargs):
+        raise ValueError("The judge endpoint is no longer available")
+
+
 class ModelFailure(Exception):
     """A cloud model turn failed after its retry; the match is void (PROTOCOL.md, "Failure outcomes")."""
+
+
+class EndpointExecutionError(Exception):
+    """An unexpected internal error while consuming a saved endpoint turn."""
 
 
 class DeviceFailure(Exception):
@@ -74,6 +93,7 @@ class GameEngine:
     SIDE_SELECTION_SECONDS = 15
     MATCH_INTRO_SECONDS = 3
     PROMPT_WINDOW_SECONDS = 120
+    OPPONENT_READY_WINDOW_SECONDS = 60
     SETUP_SEND_TIMEOUT = 3
     NOTIFICATION_SEND_TIMEOUT = 3
     # Each turn is at most MAX_TURN_CHARS characters: the model is told so, generation stops once a
@@ -91,6 +111,8 @@ class GameEngine:
     FIRST_TOKEN_TIMEOUT = 30
     TURN_TIMEOUT = 90
     JUDGE_TIMEOUT = 120
+    # "host" or "guest" in an asynchronous challenge's engines (`app/engine/async_engine.py`).
+    async_role: str | None = None
     MAX_SPECTATORS = 6
     SPECTATOR_MODEL_NAME = "Watching this match"
 
@@ -111,6 +133,7 @@ class GameEngine:
         topic_id: UUID | None = None,
         may_watch: Callable[[UUID], bool] | None = None,
         lobby_id: UUID | None = None,
+        judge_endpoint: tuple[UUID, UUID] | None = None,
     ):
         self.players = players
         self.match_id = match_id
@@ -132,6 +155,9 @@ class GameEngine:
         self.custom = custom
         self.topic_id = topic_id
         self.lobby_id = lobby_id
+        # A custom lobby's host may judge with one of their saved endpoints: (host user ID, endpoint ID).
+        self.judge_endpoint = judge_endpoint
+        self.judge_info: dict | None = None  # { name, model } of that endpoint, for the arena
         self.may_watch: Callable[[UUID], bool] = may_watch or (lambda _user_id: False)
         self.watchers: dict[UUID, WebSocket] = {}
         self.watching: set[UUID] = set()  # watchers whose current socket sent JOIN
@@ -148,6 +174,10 @@ class GameEngine:
         self.truncated: set[str] = set()  # "side:phase" of turns trimmed to MAX_TURN_CHARS
         # Each playing model's chicken (BYOM), for the arena; None draws a robot chicken.
         self.chickens: dict[UUID, dict | None] = {}
+        # The model playing for each player, for the arena ({ kind, name, model }), and which device
+        # model played (for per-model records; endpoints are already in `self.endpoints`).
+        self.model_info: dict[UUID, dict | None] = {}
+        self.bilc_models: dict[UUID, UUID] = {}
         self.api_model_id: str | None = None
         # A daily-challenge match pairs players who picked different cloud models; each plays their
         # own (user_id -> model UUID). Otherwise both play `model_id`.
@@ -174,13 +204,12 @@ class GameEngine:
         # Keep setup broadcasts and reconnect replays in phase order.
         self.setup_lock = asyncio.Lock()
         self.model_clients: dict[UUID, ModelClient] = {}
-        self.judge_clients: OpenAIModelClient = OpenAIModelClient(model=settings.inference_judge_model)
-        if hasattr(self.judge_clients, "game_type"):
-            self.judge_clients.game_type = self.game_type
-            self.judge_clients.judge_prompt = self.game_type.judge_prompt
+        self.judge_clients: OpenAIModelClient | UnavailableJudge = OpenAIModelClient(model=settings.inference_judge_model)
+        self.use_game_judge(self.judge_clients)
 
         self.prompts: dict[UUID, str] = {}
         self.prompt_received = {player: asyncio.Event() for player in players}
+        self.prompt_timeouts: dict[UUID, asyncio.Timeout] = {}
 
         # Each round's text per side; a round is revealed to both players once both sides finish it.
         self.turns: dict[Round, dict[Side, str]] = {phase: {"pro": "", "con": ""} for phase in ROUNDS}
@@ -215,12 +244,7 @@ class GameEngine:
                         model_id = self.player_models.get(player, self.model_id)
                         chosen = model if model_id == self.model_id else await arenas.get_active(model_id)
                         self.cloud_models[player] = (chosen.api_model_id, chosen.display_name)
-                if self.challenge_day is not None:
-                    self.topic = await topic_for(session, self.challenge_day)
-                elif self.topic_id is not None:
-                    self.topic = await TopicRepository(session).get_by_id(self.topic_id)
-                else:
-                    self.topic = await TopicRepository(session).get_random_active(self.game_type.name)
+                self.topic = await self.load_topic(session)
                 if self.topic is None:
                     raise RuntimeError("No active topic found")
                 await self.load_players(session)
@@ -228,6 +252,8 @@ class GameEngine:
                     self.endpoint_configs[player] = await load_config(session, player, endpoint_id)
                 self.model_names = {player: self.model_name(player) for player in self.players}
                 await self.load_chickens(session)
+                if self.judge_endpoint is not None:
+                    await self.load_judge(session)
 
             # An accepted resignation ends the match early, so race it against play.
             play = asyncio.create_task(self.play())
@@ -271,6 +297,13 @@ class GameEngine:
                             await client.client.close()
             finally:
                 await self.judge_clients.client.close()
+
+    async def load_topic(self, session) -> Topic | None:
+        if self.challenge_day is not None:
+            return await topic_for(session, self.challenge_day)
+        if self.topic_id is not None:
+            return await TopicRepository(session).get_by_id(self.topic_id)
+        return await TopicRepository(session).get_random_active(self.game_type.name)
 
     async def wait_for_players(self) -> bool:
         try:
@@ -378,24 +411,28 @@ class GameEngine:
                         {"opening": self.turns["opening"]["pro"], "response": self.turns["rebuttal"]["pro"]},
                         {"opening": self.turns["opening"]["con"], "response": self.turns["rebuttal"]["con"]},
                     )
-                break
             except MODEL_ERRORS as exc:
                 logger.warning("Match %s: judge attempt %d failed: %s", self.match_id, attempt, type(exc).__name__)
-        else:
-            await self.broadcast_result({
-                "winner": None,
-                "reason": "The judge failed to return a verdict, so this match doesn't count.",
-                "status": "voided",
-                "end_reason": "judge_failure",
-            })
-            return
-
-        await self.broadcast_verdict()
+            except Exception as exc:
+                if self.judge_endpoint is None:
+                    raise
+                logger.error("Match %s: unexpected endpoint judge error: %s", self.match_id, type(exc).__name__)
+                break
+            else:
+                await self.broadcast_verdict()
+                return
+        await self.broadcast_result({
+            "winner": None,
+            "reason": ("The host's judge model didn't return a verdict, so this match doesn't count."
+                       if self.judge_endpoint else "The judge failed to return a verdict, so this match doesn't count."),
+            "status": "voided",
+            "end_reason": "judge_failure",
+        })
 
 
     async def play_round(self, phase: Round) -> bool:
         """Both sides write this round's turn at once; False if that ended the match."""
-        prompt_expired = model_failed = False
+        prompt_expired = model_failed = endpoint_error = False
         device_failures: list[DeviceFailure] = []
         try:
             async with asyncio.TaskGroup() as group:
@@ -403,10 +440,20 @@ class GameEngine:
                     group.create_task(self.generate_turn(player, phase))
         except* ModelFailure:
             model_failed = True
+        except* EndpointExecutionError:
+            endpoint_error = True
         except* DeviceFailure as failures:
             device_failures = list(failures.exceptions)
         except* PromptDeadlineExpired:
             prompt_expired = True
+        if endpoint_error:
+            await self.broadcast_result({
+                "winner": None,
+                "reason": "The server couldn't finish the debate, so it doesn't count.",
+                "status": "voided",
+                "end_reason": "model_failure",
+            })
+            return False
         if device_failures:
             await self.forfeit_devices(device_failures)
             return False
@@ -522,7 +569,16 @@ class GameEngine:
         self.starting_elo = {player: elo.get(player, DEFAULT_ELO) for player in self.players if player in info}
 
     async def load_chickens(self, session) -> None:
-        """Each BYOM model's chicken, for the arena. Display only: a failure draws robot chickens."""
+        """Each player's model for the arena: `{ kind, name, model }`, then its chicken (BYOM) and
+        device model row. Display only: a failure draws robot chickens, and the match plays on."""
+        for player in self.players:
+            name = self.model_names.get(player)
+            if player in self.endpoints and (config := self.endpoint_configs.get(player)) is not None:
+                self.model_info[player] = {"kind": "endpoint", "name": config.name, "model": config.model}
+            elif player in self.devices and name:
+                self.model_info[player] = {"kind": "device", "name": name, "model": name}
+            elif not self.plays_own_model(player) and name:
+                self.model_info[player] = {"kind": "cloud", "name": name, "model": name}
         try:
             for player in self.players:
                 row = None
@@ -531,9 +587,32 @@ class GameEngine:
                 elif player in self.devices and (name := self.model_names.get(player)):
                     row = await session.scalar(select(BilcDeviceModel).where(
                         BilcDeviceModel.device_id == self.devices[player], BilcDeviceModel.local_name == name))
+                    if row is not None:
+                        self.bilc_models[player] = row.id
+                        if row.display_name:  # the name its owner gave it, as on their profile
+                            self.model_info[player]["name"] = row.display_name
                 self.chickens[player] = Chicken.of(row).model_dump() if row is not None else None
         except Exception:
             logger.exception("Match %s: couldn't load the players' chickens", self.match_id)
+
+    def use_game_judge(self, client) -> None:
+        """Judge with this match's game's prompt and JSON shape, whichever client judges."""
+        if hasattr(client, "game_type"):
+            client.game_type = self.game_type
+            client.judge_prompt = self.game_type.judge_prompt
+
+    async def load_judge(self, session) -> None:
+        """Judge with the host's saved endpoint. If it's gone, the default client stays unused and
+        judging fails into a void, as any judge failure does."""
+        owner, endpoint_id = self.judge_endpoint
+        config = await load_config(session, owner, endpoint_id)
+        if config is None:
+            self.judge_clients = UnavailableJudge()
+            return
+        default, self.judge_clients = self.judge_clients, endpoint_client(config)
+        self.use_game_judge(self.judge_clients)
+        await default.client.close()
+        self.judge_info = {"name": config.name, "model": config.model}
 
     def model_name(self, player: UUID) -> str | None:
         if player in self.endpoints:
@@ -584,11 +663,14 @@ class GameEngine:
             payload["participants"] = [
                 {"user_id": str(user_id), "user": self.player_info.get(user_id),
                  "elo": self.starting_elo.get(user_id), "side": self.sides[user_id],
-                 "chicken": self.chickens.get(user_id),
+                 "chicken": self.chickens.get(user_id), "model": self.model_info.get(user_id),
                  **self.player_looks.get(user_id, {"league": None, "title": None, "frame": None})}
                 for user_id in self.players
             ]
             payload["you"] = None if watcher else self.sides[player]
+            payload["ready"] = [self.sides[user_id] for user_id in self.players if user_id in self.prompts]
+            payload["judge"] = self.judge_info
+            payload["async"] = self.async_role
             payload["challenge"] = {
                 "title": self.twist.title,
                 "description": self.twist.description,
@@ -602,8 +684,10 @@ class GameEngine:
                 await socket.send_json({"type": kind, "payload": payload})
 
     async def broadcast_initial_game_state(self, kind: str = "MATCH_STATE") -> None:
+        # An asynchronous challenge's author counts as joined without a socket.
         await asyncio.gather(
-            *(self.send_setup_state(player, self.connections[player], kind) for player in self.joined),
+            *(self.send_setup_state(player, self.connections[player], kind)
+              for player in self.joined if player in self.connections),
             *(self.send_setup_state(user_id, self.watchers[user_id], kind, watcher=True)
               for user_id in self.watching if user_id in self.watchers),
         )
@@ -629,6 +713,7 @@ class GameEngine:
                     rating_ladder_slug=None if self.custom else self.ladder_slug,
                     game=self.game_type.name,
                     rated_surrender=self.rated_surrender, custom=self.custom,
+                    bilc_models=dict(self.bilc_models), endpoint_ids=dict(self.endpoints),
                 )
             async def write(report):
                 # The outbox also flushes other matches' pending results through this writer.
@@ -745,7 +830,7 @@ class GameEngine:
         opponent_opening = ""
         if phase == "rebuttal":
             opponent = "con" if side == "pro" else "pro"
-            opponent_opening = self.strip_tags(self.turns["opening"][opponent], "opponent")
+            opponent_opening = self.turns["opening"][opponent]
         return self.game_type.format_turn(
             topic=self.topic.topic,
             side=self.game_type.convert_side(side),
@@ -770,10 +855,13 @@ class GameEngine:
             remaining = ((self.prompt_deadline - datetime.now(timezone.utc)).total_seconds()
                          if self.prompt_deadline else None)
             try:
-                async with asyncio.timeout(max(0, remaining) if remaining is not None else None):
+                async with asyncio.timeout(remaining) as timeout:
+                    self.prompt_timeouts[player] = timeout
                     await self.prompt_received[player].wait()
             except TimeoutError as exc:
                 raise PromptDeadlineExpired from exc
+            finally:
+                self.prompt_timeouts.pop(player, None)
 
         side = self.sides[player]
         if player in self.devices or player in self.endpoints:
@@ -820,6 +908,8 @@ class GameEngine:
         side = self.sides[player]
         stream = self.model_clients[player].stream(
             self.format_game(player, phase), max_tokens=self.MAX_TOKENS, phase=phase)
+        if player in self.endpoints:
+            stream = self._endpoint_deltas(stream)
         loop = asyncio.get_running_loop()
         raw, last_progress = "", 0.0
         async with asyncio.timeout(self.TURN_TIMEOUT), aclosing(stream):
@@ -838,6 +928,20 @@ class GameEngine:
         self.turns[phase][side] = self.trim_turn(raw, self.MAX_TURN_CHARS)
         if not self.turns[phase][side].strip():
             raise ValueError("Model returned an empty turn")
+
+    async def _endpoint_deltas(self, stream: AsyncIterator[str]) -> AsyncIterator[str]:
+        """Translate unexpected inference errors without catching match or notification failures."""
+        try:
+            async with aclosing(stream):
+                async for delta in stream:
+                    if not isinstance(delta, str):
+                        raise ValueError("Saved endpoint returned a non-text turn delta")
+                    yield delta
+        except (*MODEL_ERRORS, DeviceTurnError):
+            raise
+        except Exception as exc:
+            logger.error("Match %s: unexpected endpoint turn error: %s", self.match_id, type(exc).__name__)
+            raise EndpointExecutionError from None
 
     async def acknowledge_join(self, player: UUID, socket: WebSocket) -> None:
         async with self.setup_lock:
@@ -934,7 +1038,8 @@ class GameEngine:
                 await self.send_message_error(socket, "PROMPT_ALREADY_SUBMITTED", "Prompt already accepted")
                 continue
 
-            if datetime.now(timezone.utc) >= self.prompt_deadline:
+            now = datetime.now(timezone.utc)
+            if now >= self.prompt_deadline:
                 await self.send_message_error(socket, "PROMPT_DEADLINE_PASSED", "The prompt window has closed.")
                 continue
 
@@ -969,6 +1074,23 @@ class GameEngine:
 
             self.prompts[player] = submission.prompt
             self.prompt_received[player].set()
+            # An asynchronous challenge's host plays alone, so has no opponent to hurry.
+            if len(self.prompts) == 1 and len(self.players) == 2:
+                shortened_deadline = now + timedelta(seconds=self.OPPONENT_READY_WINDOW_SECONDS)
+                if shortened_deadline < self.prompt_deadline:
+                    self.prompt_deadline = shortened_deadline
+                    opponent = next(other for other in self.players if other != player)
+                    if (timeout := self.prompt_timeouts.get(opponent)) is not None:
+                        remaining = (shortened_deadline - datetime.now(timezone.utc)).total_seconds()
+                        timeout.reschedule(asyncio.get_running_loop().time() + remaining)
+
+            if (side := self.sides.get(player)) is not None:
+                # Setup messages precede readiness updates, including when the opponent rejoins.
+                async with self.setup_lock:
+                    await self.broadcast_notification({
+                        "type": "PLAYER_READY",
+                        "payload": {"side": side, "deadline": self.prompt_deadline.isoformat()},
+                    })
             # Keep reading heartbeat replies after accepting the prompt.
 
     async def heartbeat(self, socket: WebSocket, activity: ConnectionActivity) -> None:

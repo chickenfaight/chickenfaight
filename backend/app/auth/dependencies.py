@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException, WebSocket, WebSocketException, statu
 from fastapi.requests import HTTPConnection
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.admins import is_admin_tag
+from app.auth.admins import is_admin_user
 from app.config import settings
 from app.db.session import SessionFactory, get_session
 from app.models.user import User
@@ -47,8 +47,8 @@ CurrentUserDependency = Annotated[User, Depends(get_current_user)]
 
 
 async def get_admin_user(user: CurrentUserDependency) -> User:
-    """The signed-in user, if their tag is in `ADMIN_TAGS`; 403 `FORBIDDEN` otherwise."""
-    if not is_admin_tag(user.tag):
+    """Require an operator-configured grant for the signed-in account."""
+    if not is_admin_user(user.id):
         raise AdminRequiredError()
     return user
 

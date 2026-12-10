@@ -2,9 +2,12 @@
 invites, lobby updates, and chat. Clients only send HELLO and heartbeat echoes."""
 
 import asyncio
+import json
 import time
 from contextlib import suppress
+from datetime import datetime, timezone
 from json import JSONDecodeError
+from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
@@ -12,6 +15,8 @@ from sqlalchemy import select
 from app.auth.dependencies import WebSocketUserIdDependency
 from app.db import session as db
 from app.models.friend import Friendship
+from app.repositories.session import SessionRepository
+from app.services.auth_session import hash_token
 from app.services.lobbies import LobbyService
 from app.services.social import SOCIAL_PROTOCOL_VERSION, SocialHub, SocialSocket, close_quietly
 
@@ -22,10 +27,14 @@ HEARTBEAT_INTERVAL = 15
 HEARTBEAT_TIMEOUT = 45
 
 
-async def friend_ids(user_id) -> list:
+async def connection_state(user_id: UUID, token_hash: str) -> tuple[datetime, list[UUID]] | None:
     # Looked up per call, so a swapped factory (the browser-test server's) applies here too.
     async with db.SessionFactory() as session:
-        return list(await session.scalars(select(Friendship.friend_id).where(Friendship.user_id == user_id)))
+        user_session = await SessionRepository(session).get(token_hash)
+        if user_session is None or user_session.user_id != user_id:
+            return None
+        friends = await session.scalars(select(Friendship.friend_id).where(Friendship.user_id == user_id))
+        return user_session.expires_at, list(friends)
 
 
 async def send_error(websocket: WebSocket, code: str, message: str) -> None:
@@ -92,25 +101,43 @@ async def social_socket(websocket: WebSocket, user_id: WebSocketUserIdDependency
         return
 
     socket = SocialSocket(user_id, websocket)
-    # One indexed read per tab; the hub keeps it only if the user just came online.
-    ids = await friend_ids(user_id)
-    hub.connect(socket, ids)
-    lobby = lobbies.lobby_of(user_id)
-    await websocket.send_json({"type": "SOCIAL_READY", "payload": {
-        "online_friends": [str(friend) for friend in hub.online_friends(user_id)],
-        "lobby": lobby.public() if lobby else None,
-        "invites": lobbies.pending_invites(user_id),
-    }})
-
-    activity = [time.monotonic()]
-    tasks = [asyncio.create_task(task) for task in (
-        receive(websocket, activity), heartbeat(socket, activity), socket.send_loop(), socket.closed.wait())]
+    token_hash = hash_token(websocket.session["session_token"])
+    # Track before checking the database again, so logout during setup can close this tab.
+    hub.track_session(token_hash, socket)
+    expiry: asyncio.TimerHandle | None = None
+    tasks: list[asyncio.Task] = []
     try:
+        state = await connection_state(user_id, token_hash)
+        if socket.closed.is_set():
+            return
+        now = datetime.now(timezone.utc)
+        if state is None or state[0] <= now:
+            socket.close(4401, "Session ended")
+            return
+        expires_at, ids = state
+        loop = asyncio.get_running_loop()
+        session_deadline = loop.time() + (expires_at - now).total_seconds()
+        expiry = loop.call_at(session_deadline, socket.close, 4401, "Session ended")
+        hub.connect(socket, ids)
+        lobby = lobbies.lobby_of(user_id)
+        socket.push(json.dumps({"type": "SOCIAL_READY", "payload": {
+            "online_friends": [str(friend) for friend in hub.online_friends(user_id)],
+            "lobby": lobby.public() if lobby else None,
+            "invites": lobbies.pending_invites(user_id),
+        }}))
+
+        activity = [time.monotonic()]
+        tasks = [asyncio.create_task(task) for task in (
+            receive(websocket, activity), heartbeat(socket, activity), socket.send_loop(session_deadline),
+            socket.closed.wait())]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             with suppress(WebSocketDisconnect, OSError, TimeoutError, RuntimeError):
                 task.result()
     finally:
+        if expiry is not None:
+            expiry.cancel()
+        hub.untrack_session(token_hash, socket)
         hub.disconnect(socket)
         for task in tasks:
             task.cancel()

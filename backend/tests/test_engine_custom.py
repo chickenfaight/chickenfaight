@@ -104,6 +104,17 @@ async def test_a_device_meets_a_cloud_model_and_a_lobby_member_watches(custom):
     # Prompts never reach a spectator.
     assert "Strategy" not in str(spectator.history)
 
+    # Everyone learns when each side's prompt is in, never what it says.
+    for watcher in (spectator, *browsers.values()):
+        ready = sorted(m["payload"]["side"] for m in watcher.history if m["type"] == "PLAYER_READY")
+        assert ready == ["con", "pro"]
+    # Each player's model is shown to both players, without anything private.
+    state = next(m["payload"] for m in browsers[custom.cloud_player].history if m["type"] == "MATCH_STATE")
+    models = {p["user_id"]: p["model"] for p in state["participants"]}
+    assert models == {str(custom.device_player): {"kind": "device", "name": "llama3.2:3b", "model": "llama3.2:3b"},
+                      str(custom.cloud_player): {"kind": "cloud", "name": "Cloud model", "model": "Cloud model"}}
+    assert state["ready"] == [] and state["judge"] is None
+
     # Unranked (saving it is covered in tests/integration/test_custom_lobbies.py): no Elo or leagues.
     assert engine.custom
     result = next(m["payload"] for m in spectator.history if m["type"] == "MATCH_RESULT")
@@ -130,3 +141,40 @@ async def test_a_spectator_who_leaves_the_lobby_is_closed(custom):
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert custom.watcher not in custom.engine.watchers
+
+
+@pytest.mark.parametrize("error, attempts", [(ValueError, GameEngine.MODEL_ATTEMPTS), (RuntimeError, 1)])
+async def test_the_hosts_endpoint_judges_and_a_failure_voids(custom, caplog, error, attempts):
+    """A host's saved endpoint replaces the site's judge; if it gives no verdict, the match is void."""
+    engine = custom.engine
+    host, endpoint_id = custom.device_player, uuid4()
+    engine.judge_endpoint = (host, endpoint_id)
+    config = SimpleNamespace(name="My judge", model="judge-model")
+    private_details = "Private judge details"
+    judge = SimpleNamespace(judge=AsyncMock(side_effect=error(private_details)), client=SimpleNamespace(close=AsyncMock()))
+    default = engine.judge_clients
+    spectator = Player()
+    with (patch("app.engine.game_engine.load_config", AsyncMock(return_value=config)) as load,
+          patch("app.engine.game_engine.endpoint_client", return_value=judge)):
+        await play(custom, spectator)
+    load.assert_awaited_once_with(None, host, endpoint_id)
+    default.client.close.assert_awaited_once()  # the unused site judge is closed
+    assert engine.judge_clients is judge and engine.judge_info == {"name": "My judge", "model": "judge-model"}
+    assert judge.judge.await_count == attempts
+    judge.client.close.assert_awaited_once()
+    assert (engine.result["status"], engine.result["end_reason"]) == ("voided", "judge_failure")
+    assert "host's judge" in engine.result["reason"]
+    assert private_details not in engine.result["reason"]
+    assert private_details not in caplog.text
+    state = next(m["payload"] for m in spectator.history if m["type"] == "MATCH_STATE")
+    assert state["judge"] == {"name": "My judge", "model": "judge-model"}
+
+
+async def test_a_deleted_judge_endpoint_voids_instead_of_using_the_sites_judge(custom):
+    engine = custom.engine
+    engine.judge_endpoint = (custom.device_player, uuid4())
+    with patch("app.engine.game_engine.load_config", AsyncMock(return_value=None)):
+        await engine.load_judge(session=None)
+    with pytest.raises(ValueError):
+        await engine.judge_clients.judge(None, {}, {})
+    assert engine.judge_info is None
