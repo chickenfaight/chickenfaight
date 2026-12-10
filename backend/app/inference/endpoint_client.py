@@ -79,17 +79,23 @@ class PublicOnlyBackend(httpcore2.AsyncNetworkBackend):
 
 
 class LimitedStream(httpx2.AsyncByteStream):
-    def __init__(self, stream: httpx2.AsyncByteStream, limit: int):
+    def __init__(self, stream: httpx2.AsyncByteStream, limit: int, request: httpx2.Request):
         self.stream = stream
         self.limit = limit
+        self.request = request
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         received = 0
-        async for chunk in self.stream:
-            received += len(chunk)
-            if received > self.limit:
-                raise EndpointResponseError("The endpoint sent too much data")
-            yield chunk
+        try:
+            async for chunk in self.stream:
+                received += len(chunk)
+                if received > self.limit:
+                    raise EndpointResponseError("The endpoint sent too much data")
+                yield chunk
+        except httpx2.TimeoutException as exc:
+            raise openai.APITimeoutError(request=self.request) from exc
+        except httpx2.RequestError as exc:
+            raise openai.APIConnectionError(message="The endpoint response was interrupted", request=self.request) from exc
 
     async def aclose(self) -> None:
         await self.stream.aclose()
@@ -116,7 +122,7 @@ class SafeTransport(httpx2.AsyncBaseTransport):
         if any(encoding.strip().lower() != "identity" for encoding in encodings):
             await response.aclose()
             raise EndpointResponseError("The endpoint did not send an uncompressed response")
-        response.stream = LimitedStream(response.stream, self.max_response_bytes)
+        response.stream = LimitedStream(response.stream, self.max_response_bytes, request)
         return response
 
     async def aclose(self) -> None:
@@ -206,4 +212,4 @@ async def check_endpoint(config: EndpointConfig) -> CheckResult:
     latency = round((time.monotonic() - started) * 1000)
     if not text.strip():
         return CheckResult(False, "ENDPOINT_BAD_RESPONSE", "The model answered with no text.", latency)
-    return CheckResult(True, None, "Connected. The model answered.", latency)
+    return CheckResult(True, None, "Check passed. The model answered.", latency)

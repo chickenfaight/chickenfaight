@@ -14,8 +14,9 @@ CONFIG = EndpointConfig("My Llama", "https://api.example.com/v1", "llama-3.1-70b
 
 
 class FakeEndpoint:
-    def __init__(self, deltas):
+    def __init__(self, deltas, failure=None):
         self.deltas = deltas
+        self.failure = failure
         self.requests = []
         self.client = SimpleNamespace(close=AsyncMock())
 
@@ -23,16 +24,18 @@ class FakeEndpoint:
         self.requests.append(messages)
         for delta in self.deltas:
             yield delta
+        if self.failure is not None:
+            raise self.failure
 
 
 class MixedMatch(Match):
     """users[0] (pro) keeps their BILC device; users[1] (con) plays with a saved endpoint."""
 
-    def __init__(self, config, deltas):
+    def __init__(self, config, deltas, failure=None):
         super().__init__()
         del self.devices[self.users[1]]  # con has no device
         self.config = config
-        self.endpoint = FakeEndpoint(deltas)
+        self.endpoint = FakeEndpoint(deltas, failure)
         self.endpoint_id = uuid4()
 
     async def start(self, scripts):
@@ -56,8 +59,8 @@ class MixedMatch(Match):
             loaded.assert_awaited_once_with(None, self.users[1], self.endpoint_id)
 
 
-async def play(config, deltas):
-    match = MixedMatch(config, deltas)
+async def play(config, deltas, failure=None):
+    match = MixedMatch(config, deltas, failure)
     try:
         await match.start({"pro": [["Free ", "transit!"], ["Fares exclude."]]})
         await match.run()
@@ -82,11 +85,28 @@ async def test_a_saved_endpoint_plays_against_a_device():
     assert match.devices[match.users[0]].device_id not in match.connections.assignments  # freed
 
 
-@pytest.mark.parametrize("config, deltas", [(None, ["unused"]), (CONFIG, ["   "])])
-async def test_a_missing_or_silent_endpoint_forfeits_its_side(config, deltas):
+@pytest.mark.parametrize("config, deltas", [(None, ["unused"]), (CONFIG, ["   "]), (CONFIG, [object()])])
+async def test_a_missing_or_invalid_endpoint_turn_forfeits_its_side(config, deltas):
     match = await play(config, deltas)
     result = match.engine.result
     assert (result["status"], result["winner"], result["end_reason"]) == ("forfeited", "pro", "model_failure")
     match.judge.assert_not_awaited()
     # Only the device player is told about the match ending; the endpoint has nothing to forfeit.
     assert match.received_types("pro") == ["MATCH_ASSIGN", "MATCH_END"]
+
+
+async def test_unexpected_endpoint_error_voids_match_once(caplog):
+    message = "Private exception details"
+    match = await play(CONFIG, ["Partial opening."], RuntimeError(message))
+
+    result = match.engine.result
+    assert (result["status"], result["winner"], result["end_reason"]) == ("voided", None, "model_failure")
+    assert all(turn["side"] != "con" for turn in result["turns"])
+    for browser in match.browsers.values():
+        results = [event["payload"] for event in browser.history if event["type"] == "MATCH_RESULT"]
+        assert len(results) == 1 and results[0]["status"] == "voided"
+        assert message not in results[0]["reason"]
+    match.judge.assert_not_awaited()
+    match.endpoint.client.close.assert_awaited_once()
+    assert match.devices[match.users[0]].device_id not in match.connections.assignments
+    assert message not in caplog.text

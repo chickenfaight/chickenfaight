@@ -202,7 +202,7 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
         {devicesError ? <p className="text-danger">Couldn’t load your models. <button type="button" onClick={refreshDevices} className={smallLink}>Retry</button></p>
           : noSources ? <p><Link href="/endpoints" className={smallLink}>Add an API endpoint</Link> or pair a computer running your model: <Link href="/bilc" className={smallLink}>Connect a device</Link>. <AppDownloadLink className={smallLink} suffix=" to do it with a few clicks." /></p>
           : devices && endpoints && !deviceReady ? <p>None of your devices is online. Press Start in the BILC app (or run <span className="font-mono">bilc run</span>) on one, then <button type="button" onClick={refreshDevices} className={smallLink}>refresh</button>, or <Link href="/endpoints" className={smallLink}>add an API endpoint</Link>.</p>
-          : deviceId.startsWith("endpoint:") ? <p>Test it on <Link href="/endpoints" className={smallLink}>API endpoints</Link> first: a failed turn forfeits the debate.</p>
+          : deviceId.startsWith("endpoint:") ? <p>Check your model on <Link href="/endpoints" className={smallLink}>API endpoints</Link>. If only your model fails a turn, you lose the debate and your Elo stays the same.</p>
           : null}
       </div>
     </>}
@@ -228,6 +228,6 @@ export default function MatchmakingCard({ daily = false, onChallengeDone }: { da
         : <>The BILC app should open and offer to connect to this account. Nothing happened? <AppDownloadLink className={smallLink} suffix=", then press Open BILC app again." /></>}
     </p>}
     {error && <p role="alert" className="mt-3 text-xs leading-relaxed text-danger">{error}</p>}
-    <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your debate is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? (deviceId.startsWith("endpoint:") ? "Your endpoint is ready." : "Your device is ready.") : "Choose a device or endpoint to find a match." : "You write one prompt, your model argues, and an AI judge picks the winner."}</p>
+    <p className="mt-3 text-center text-xs leading-relaxed text-ink-faint">{phase === "matched" ? "Your debate is ready." : queued ? "You can leave the queue anytime before an opponent is found." : byomSelected ? deviceReady ? (deviceId.startsWith("endpoint:") ? "Your endpoint is selected." : "Your device is ready.") : "Choose a device or endpoint to find a match." : "You write one prompt, your model argues, and an AI judge picks the winner."}</p>
   </div>;
 }

@@ -99,13 +99,16 @@ def mock_endpoint_response(monkeypatch):
         async def __aiter__(self):
             self.read = True
             yield SSE[:20]
+            if self.error is not None:
+                raise self.error
             yield SSE[20:]
 
         async def aclose(self):
             self.closed = True
 
-    def set_response(status=200, encoding=None):
+    def set_response(status=200, encoding=None, error=None):
         body = Body()
+        body.error = error
         headers = {"Content-Type": "text/event-stream"}
         if encoding is not None:
             headers["Content-Encoding"] = encoding
@@ -144,6 +147,15 @@ async def test_unsupported_encoding_closes_response_without_reading_body(mock_en
     result = await check_endpoint(EndpointConfig("Test", "https://example.com/v1", "m", None))
     assert (result.ok, result.code) == (False, "ENDPOINT_BAD_RESPONSE")
     assert body.closed and not body.read
+
+
+@pytest.mark.parametrize("error, code", [(httpx2.ReadError, "ENDPOINT_UNREACHABLE"), (httpx2.ReadTimeout, "ENDPOINT_TIMEOUT")])
+async def test_response_read_errors_get_safe_status_and_close(mock_endpoint_response, error, code):
+    body = mock_endpoint_response(error=error("Private network details"))
+    result = await check_endpoint(EndpointConfig("Test", "https://example.com/v1", "m", None))
+    assert (result.ok, result.code) == (False, code)
+    assert "Private network details" not in result.detail
+    assert body.read and body.closed
 
 
 def test_keys_are_sealed_to_their_row(monkeypatch):
