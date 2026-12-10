@@ -13,6 +13,9 @@
 # Rechecked 2026-12-07, two rounds of paired turns: Cohere North Mini Code and dots.3 Note Preview
 # removed (HTTP 404 "no endpoints" on every call). Particle 1 removed: 429s in three of four calls.
 # Nemotron 3.5 Lightning is the default: 6/6 ok, first token in 0.1-0.4 s.
+# Rechecked 2026-12-09: Nemotron 3 Ultra passed all four paired opening and response turns,
+# with first tokens in 1.0-1.3 s.
 nvidia/nemotron-3.5-lightning:free
 nvidia/nemotron-3.5-super-vl:free
 nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+nvidia/nemotron-3-ultra-550b-a55b:free
