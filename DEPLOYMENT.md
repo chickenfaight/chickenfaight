@@ -61,6 +61,7 @@ hosting environment/secret store, never committed files or frontend variables.
 | `APP_ENV` | Explicitly `production`; never `development`, which permits destructive local DB resets |
 | `POSTGRES_URL` | Production PostgreSQL connection URL; protect credentials and configure host-required TLS |
 | `SESSION_SECRET` | Strong, stable random secret; generate with `openssl rand -hex 32` |
+| `ADMIN_USER_IDS` | Optional comma-separated UUIDs of verified accounts granted topic administration. An empty list grants nobody. |
 | `BILC_JWT_SECRET` | Independent strong random secret generated the same way |
 | `BYOK_ENCRYPTION_KEYS` | One or more base64 32-byte keys, comma-separated, encrypting players' saved API keys; generate with `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`. Keep it stable and backed up separately from the database: losing it makes every saved key unreadable (players must enter them again). To rotate, put a new key first, keep the old one after it until every endpoint has been re-saved, then remove it |
 | `BYOK_ALLOW_PRIVATE_NETWORKS` | Unset or `false`. `true` lets players' endpoints reach private networks and plain HTTP, for local development only |
@@ -83,7 +84,10 @@ configure consent/publishing and authorized users/domains as appropriate. The
 callback URL is derived from the incoming request, so proxy Host/scheme must be
 correct. `GOOGLE_REDIRECT_URI` in the example file is **not read by the app**;
 setting it alone does not configure the callback. Test the actual Google flow.
-Review the source-controlled admin allowlist in `backend/app/auth/admins.py`.
+Before upgrading from tag-based grants, verify each administrator's account identity
+and set `ADMIN_USER_IDS` to the corresponding `users.id` values. The account's
+authenticated `GET /auth/me` response also includes its ID. Restart the backend
+after changing grants and verify `is_admin` for the intended accounts.
 
 ## Database initialization and inference
 

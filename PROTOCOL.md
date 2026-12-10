@@ -106,7 +106,7 @@ Server-side constants; clients read deadlines from messages rather than hard-cod
 | Saved endpoint rate limits (implemented) | Creating and editing share a burst of 10 and 20/min per user; testing a burst of 5 and 10/min per user. Each test waits at most 20 s |
 | Match history rate limit (implemented) | A burst of 20 and 60/min per user, on each of the two routes |
 | Profile picture rate limits (implemented) | Upload: a burst of 5 and 10/min per user. Viewing pictures: a burst of 100 and 300/min per user, since one page can show 20 |
-| Sign-in and signup rate limits (implemented) | `POST /auth/login`: a burst of 10 and 10/min per client IP, then a burst of 4 and 1 per 2 min per IP and tag pair, then a shared burst of 5 and 1/min per tag. Both tag checks ignore case. `POST /auth/signup`: a burst of 5 and 1/min per client IP |
+| Sign-in and signup rate limits (implemented) | `POST /auth/login`: a burst of 10 and 10/min per client IP, then a burst of 4 and 1 per 2 min per IP and tag pair, then a shared burst of 5 and 1/min per tag for browsers without a valid hint for that account. Both tag checks ignore case. `POST /auth/signup`: a burst of 5 and 1/min per client IP |
 | Social socket | At most 5 per user (a sixth closes the oldest with 4409). Heartbeat every 15 s, closed after 45 s silent. A user goes offline 10 s after their last social socket closes. Each socket's outgoing queue holds 256 messages; a client that falls further behind is closed with 4408 |
 | Custom lobbies | 8 members; one lobby per user; invites expire after 2 min; chat messages ≤ 300 characters, the last 100 kept for the lobby's life; custom topic ≤ 200 characters, each position ≤ 255; 6 spectators per match |
 | Lobby rate limits | Chat: a burst of 5, then 30/min per user. Invites: a burst of 10 and 20/min per user. Creating a lobby: a burst of 5 and 10/min per user. Every other lobby action: a burst of 20 and 60/min per user. `GET /v1/topics`: a burst of 20 and 60/min per user |
@@ -117,7 +117,7 @@ Rate limits apply per signed-in user on routes that read other users' data or ch
 ## Shared types
 
 ```
-UserRead         { id: uuid, email: str|null, tag: str|null, username: str|null, avatar_url: str|null, is_admin: bool }   (implemented; `is_admin`: the tag is in the backend's fixed admin list, see "REST — admin")
+UserRead         { id: uuid, email: str|null, tag: str|null, username: str|null, avatar_url: str|null, is_admin: bool }   (implemented; `is_admin`: the account ID is in the configured administrator list, see "REST — admin")
 UserPublic       { id: uuid, tag: str|null, username: str|null, avatar_url: str|null }   (implemented)
                  `tag` is the permanent unique identifier, null until set and never changed. `username` is the changeable display name: not unique, null until set; clients show it, falling back to the tag.
 UserProfile      UserPublic + { ratings: [Rating], read_blocked: bool, is_friend: bool, friend_request: "sent"|"received"|null, is_blocked: bool, points: int, streak: int, rank: int|null, score_averages: ScoreAverages|null, title: str|null, frame: str|null, models: [ProfileModel] }   (implemented; `models` are the player's BYOM models, see "Chickens"; `title` is the name of the player's equipped title and `frame` the ID of their equipped avatar frame, both null when none (see "Leagues"); `read_blocked` is whether this player has blocked the caller; when true, only `id`, `tag`, and `is_blocked` are real and the rest are blanks (`username` and `avatar_url` null, no ratings, zero points); `is_blocked` is whether the caller has blocked this player; `ratings` contains the player's per-ladder ratings; `is_friend` is whether this player and the caller are friends; `friend_request` is any pending request between them, "sent" by the caller or "received" from this player; `streak` is already 0 if 48 h passed without a finished match; `rank` is the 1-based position by points among tagged players, ties sharing a rank)
@@ -183,7 +183,7 @@ Player prompts are never returned by any endpoint or message except to their aut
 | GET | `/auth/me` | session | — | `UserRead`. This is how clients validate a stored session: 401 if the cookie is missing, forged, expired, or logged out (implemented) |
 | POST | `/auth/signup` | public | `{ tag: str, username: str, email?: str (≤ 320), password: str (8–128) }`. `tag` and `username` follow their rules above | 204 and sets the session cookie; `TAG_*` and `USERNAME_*` errors; 422 for a malformed body (implemented) |
 | POST | `/auth/login` | public | `{ tag: str (≤ 64, ignoring case), password: str (1–128) }`. Sign-in uses the tag, never the username, since usernames change and repeat | 204 and sets the session cookie; 401 `INVALID_CREDENTIALS` (implemented) |
-| POST | `/auth/logout` | public | — | 204; deletes the session server-side, so a copy of the old cookie stops working, and clears the cookie (implemented) |
+| POST | `/auth/logout` | public | — | 204. Deletes the session, closes its social WebSockets, and clears its cookie. Other sessions stay signed in (implemented) |
 | PUT | `/v1/users/me/tag` | session | `{ tag: str }` (3–24 chars, `[a-zA-Z0-9_]`, unique ignoring case) | `UserRead`; sets the tag once, then `TAG_ALREADY_SET` (implemented) |
 | PUT | `/v1/users/me/avatar` | session | Raw image body (PNG, JPEG, or WebP, ≤ 2 MB, received within 20 s) | `UserRead`; re-encoded to a 256×256 WebP with metadata removed; `avatar_url` becomes `/v1/users/{id}/avatar?v=…`, relative to the backend, with a new `v` on every upload; 422 `AVATAR_INVALID` or 408 `AVATAR_UPLOAD_TIMEOUT` (implemented) |
 | DELETE | `/v1/users/me/avatar` | session | — | `UserRead` with `avatar_url: null`; the Google picture returns at the next Google sign-in (implemented) |
@@ -229,6 +229,8 @@ Player prompts are never returned by any endpoint or message except to their aut
 | DELETE | `/v1/bilc/devices/{id}` | session | `{id}: uuid` | 204; revokes tokens, closes its socket 4403; 404 `NOT_FOUND` for another user's, revoked, or unknown device (implemented) |
 | PATCH | `/v1/bilc/models/{id}` | session | `{ name?: str (1–64)\|null, chicken?: Chicken }`; `name: null` goes back to the local name | `BilcModel`; 404 `NOT_FOUND` for anyone else's or a revoked device's; 30 burst, 60/min per user (implemented) |
 | DELETE | `/v1/bilc/models/{id}` | session | — | 204; the device stops offering it (see "Chickens"); 404 `NOT_FOUND` for anyone else's or a revoked device's; shares the PATCH limit (implemented) |
+
+Successful password signup and sign-in also set an HTTP-only, signed browser hint for 30 days, scoped to `/auth/login`. The hint survives logout and skips only the shared tag limit for the same account ID and tag. The browser still needs the correct password and remains subject to both IP-based limits. A browser without a matching hint uses all three limits.
 
 `/health` and `/auth/*` stay unversioned: the OAuth redirect URI is registered with Google.
 
@@ -299,12 +301,12 @@ A player hosts a lobby, invites friends who are online, and starts an unranked m
 | PUT | `/v1/lobbies/{id}/model` | exactly one of `{ model_id }` (an active cloud model from `GET /v1/arenas`), `{ bilc_model_id }`, `{ endpoint_id }` (the caller's own, as in "BYOM arena") | `Lobby`. Seated players only, for their own seat (403 `FORBIDDEN`). Neither or several is 422 `VALIDATION_ERROR`; an unknown, inactive, or someone else's model is 404 `NOT_FOUND`. Availability is checked again at start |
 | POST | `/v1/lobbies/{id}/invites` | `{ user_id: uuid }` | 204. Host only. The invitee must be the host's friend (404 `NOT_FOUND`) and online (409 `FRIEND_OFFLINE`), and the lobby not full (409 `LOBBY_FULL`). Inviting again renews the invite. They get `LOBBY_INVITE` |
 | DELETE | `/v1/lobbies/{id}/invites/{user_id}` | — | 204, also if there's none. The host withdraws an invite, or the invitee declines with their own ID. Either way both sides get `LOBBY_INVITE_CLOSED` or `LOBBY_UPDATE` |
-| POST | `/v1/lobbies/{id}/join` | — | `Lobby`. Needs a pending, unexpired invite (else 404 `NOT_FOUND`); uses it up. A caller in another lobby leaves it first; 409 `ALREADY_QUEUED`, `IN_MATCH`, or `LOBBY_FULL` |
+| POST | `/v1/lobbies/{id}/join` | — | `Lobby`. Requires a pending, unexpired invite and a current friendship with the host (otherwise 404 `NOT_FOUND`). Joining uses up the invite and leaves any previous lobby. 409 `ALREADY_QUEUED`, `IN_MATCH`, or `LOBBY_FULL` |
 | DELETE | `/v1/lobbies/{id}/members/{user_id}` | — | 204. With the caller's own ID, leaves. With another member's ID, kicks them: host only (403 `FORBIDDEN`), never a player in a running match from this lobby (409 `LOBBY_NOT_READY`). A kicked player gets `LOBBY_REMOVED { reason: "kicked" }`, loses any invite, and can rejoin only with a new one |
 | POST | `/v1/lobbies/{id}/messages` | `{ text: str }` | 204. Any member, also during a match. 422 `MESSAGE_INVALID`; 429 `RATE_LIMITED` with `Retry-After`. Everyone in the lobby gets `LOBBY_CHAT` |
 | POST | `/v1/lobbies/{id}/start` | — | 202 `{ match_id: uuid }`. Host only. 409 `LOBBY_NOT_READY` |
 
-- **Host:** the creator. When the host leaves or is removed, the member who joined earliest becomes host. An empty lobby closes.
+- **Host:** the creator. When the host leaves or is removed, their pending invites close and the member who joined earliest becomes host. An empty lobby closes. Blocking or unfriending revokes pending lobby invites between the two players.
 - **Leaving:** a member goes when they leave, are kicked, delete their account, or go offline (see "WebSocket — social"). A player in the lobby's running match stays until it ends, then goes if they are still offline. Leaving empties their seat and model. Everyone left gets `LOBBY_UPDATE`.
 - **Starting:** both seats are filled, each with a model; each device is online and idle and offers that model, each endpoint still exists; neither player is queued or in another match; no match from this lobby is running. The engine plays it like any match, with the lobby's topic (a random active one for `random`), each player's own model (a cloud model, a device, and an endpoint can meet), and the usual side selection. All members get `LOBBY_MATCH`; the two players open `/match/{id}` and everyone else watches (see "Spectators"). Queueing while in a lobby is 409 `IN_LOBBY`.
 - **Judge:** by default the site's judge. With a host's endpoint as judge, the engine sends that endpoint the same judge request (the same rubric and structured scorecard, never the players' prompts) through the endpoint rules in "Saved endpoints (BYOK)". One attempt and one retry; if it still returns no valid verdict, the match is void (`judge_failure`).
@@ -333,7 +335,7 @@ Cloud matchmaking keeps one queue for regular matches and one per challenge day 
 
 ## REST — admin (implemented)
 
-Only users whose tag is in `ADMIN_TAGS` (`backend/app/auth/admins.py`, compared ignoring case) may call these. The list is fixed in code, so granting admin takes a reviewed commit. Requests that reach the authorization check receive 401 without a session or 403 `FORBIDDEN` if the signed-in user lacks admin access.
+Only users whose immutable account IDs are in the operator-configured `ADMIN_USER_IDS` list may call these. Requests that reach the authorization check receive 401 without a session or 403 `FORBIDDEN` if the signed-in user lacks admin access.
 
 | Method | Path | Auth | Request | Response |
 |---|---|---|---|---|
@@ -403,13 +405,15 @@ Disconnecting after submitting a prompt leaves the match running. Once judging s
 
 `GET /v1/social/ws`, session cookie. The signed-in app opens one per tab and keeps it while the tab is open. Unauthenticated is 4401. The client's first message is `HELLO { protocol_version: 1 }`; anything else first gets `BAD_MESSAGE`, another version closes 4426, and 15 s without `HELLO` closes 4408. After `HELLO` the client only echoes `HEARTBEAT`; everything else is server → client, and actions go through REST ("Custom lobbies").
 
+Logging out or reaching the session expiry closes that session's social sockets with 4401. Other valid sessions for the same account keep their sockets.
+
 | Type | Direction | Payload |
 |---|---|---|
 | `HELLO` | client → server | `{ protocol_version: int }` |
 | `SOCIAL_READY` | server → client | `{ online_friends: [uuid], lobby: Lobby\|null, invites: [LobbyInvite] }`, the starting state, after `HELLO` |
 | `FRIEND_PRESENCE` | server → client | `{ user_id: uuid, online: bool }`, when a friend comes online or goes offline |
 | `LOBBY_INVITE` | server → client | `LobbyInvite` |
-| `LOBBY_INVITE_CLOSED` | server → client | `{ lobby_id: uuid }`: the invite expired, was withdrawn or used, or the lobby closed |
+| `LOBBY_INVITE_CLOSED` | server → client | `{ lobby_id: uuid }`: the invite expired, was withdrawn or used, the friendship ended, the host changed, or the lobby closed |
 | `LOBBY_UPDATE` | server → client | `Lobby`, after any change but chat |
 | `LOBBY_CHAT` | server → client | `{ lobby_id: uuid, message: LobbyMessage }` |
 | `LOBBY_MATCH` | server → client | `{ lobby_id: uuid, match_id: uuid, players: [uuid, uuid] }` |

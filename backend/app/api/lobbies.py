@@ -203,7 +203,8 @@ async def invite(lobby_id: UUID, body: InviteRequest, request: Request, user: Cu
                  session: SessionDependency) -> Response:
     service = lobbies(request)
     service.hosted_lobby(lobby_id, user.id)
-    if not await FriendRepository(session).is_friend(user.id, body.user_id):
+    friends = FriendRepository(session)
+    if await friends.lock_pair(user.id, body.user_id) < 2 or not await friends.is_friend(user.id, body.user_id):
         raise UserNotFoundError("You can only invite your friends.")
     invitee = await UserRepository(session).get_by_uuid(body.user_id)
     if invitee is None:
@@ -219,10 +220,16 @@ async def cancel_invite(lobby_id: UUID, user_id: UUID, request: Request, user: C
 
 
 @router.post("/{lobby_id}/join", dependencies=[action_limit])
-async def join(lobby_id: UUID, request: Request, user: CurrentUserDependency) -> dict:
+async def join(lobby_id: UUID, request: Request, user: CurrentUserDependency, session: SessionDependency) -> dict:
     require_tag(user)
+    service = lobbies(request)
+    host_id = service.invited_lobby(lobby_id, user.id).host_id
+    # Share the friendship lock used by block and unfriend through the in-memory admission.
+    friends = FriendRepository(session)
+    if await friends.lock_pair(host_id, user.id) < 2 or not await friends.is_friend(host_id, user.id):
+        raise LobbyNotFoundError("That invite has expired or was withdrawn.")
     request.app.state.matchmaker.check_free(user.id)
-    return lobbies(request).join(lobby_id, public(user)).public()
+    return service.join(lobby_id, public(user), host_id=host_id).public()
 
 
 @router.delete("/{lobby_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[action_limit])

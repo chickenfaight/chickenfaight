@@ -48,9 +48,14 @@ class SocialSocket:
             self.close_code, self.close_reason = code, reason
             self.closed.set()
 
-    async def send_loop(self) -> None:
+    async def send_loop(self, session_deadline: float) -> None:
+        loop = asyncio.get_running_loop()
         while True:
             text = await self.queue.get()
+            if loop.time() >= session_deadline:
+                self.close(4401, "Session ended")
+            if self.closed.is_set():
+                return
             async with asyncio.timeout(self.SEND_TIMEOUT):
                 await self.websocket.send_text(text)
 
@@ -61,11 +66,26 @@ class SocialHub:
 
     def __init__(self) -> None:
         self.sockets: dict[UUID, list[SocialSocket]] = {}  # oldest first
+        # Track sessions before the route checks them again, including while the tab is not yet online.
+        self.session_sockets: dict[str, set[SocialSocket]] = {}
         # Friend IDs of everyone online (or within the offline grace), kept current by `friendship_changed`.
         self.friends: dict[UUID, set[UUID]] = {}
         self.going_offline: dict[UUID, asyncio.TimerHandle] = {}
         # Called with a user ID once they are really offline (after the grace); lobbies use it.
         self.offline_listeners: list[Callable[[UUID], None]] = []
+
+    def track_session(self, token_hash: str, socket: SocialSocket) -> None:
+        self.session_sockets.setdefault(token_hash, set()).add(socket)
+
+    def untrack_session(self, token_hash: str, socket: SocialSocket) -> None:
+        sockets = self.session_sockets[token_hash]
+        sockets.remove(socket)
+        if not sockets:
+            del self.session_sockets[token_hash]
+
+    def end_session(self, token_hash: str) -> None:
+        for socket in self.session_sockets.get(token_hash, ()):
+            socket.close(4401, "Session ended")
 
     # Presence
 
@@ -156,7 +176,7 @@ class SocialHub:
                 socket.push(text)
 
     def close_all(self) -> None:
-        for sockets in self.sockets.values():
+        for sockets in (*self.sockets.values(), *self.session_sockets.values()):
             for socket in sockets:
                 socket.close(1001, "Server shutting down")
         for timer in self.going_offline.values():

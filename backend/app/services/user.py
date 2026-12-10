@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, or_, select, update
 
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -89,9 +90,13 @@ class UserService:
             raise TagTakenError() from None
         return user
 
-    async def sign_in_with_password(self, data: LoginData) -> User:
+    async def sign_in_with_password(
+        self, data: LoginData, *, before_verify: Callable[[UUID | None], None] | None = None,
+    ) -> User:
         async with self.session.begin():
             user = await self.users.get_by_tag(data.tag)
+        if before_verify is not None:
+            before_verify(user.id if user is not None else None)
         if user is None:
             verify_password(data.password, None, None)  # same work as a real check
             raise InvalidCredentialsError()

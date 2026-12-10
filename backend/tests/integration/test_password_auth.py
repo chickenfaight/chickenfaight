@@ -1,7 +1,12 @@
+from uuid import UUID, uuid4
+
 import pytest
+from fastapi import Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from app.api.auth import login_tag_limit
+from app.auth.login_browser import COOKIE_NAME, remember_password_browser
 from app.auth.passwords import hash_password, verify_password
 from app.main import app
 from app.models import User
@@ -100,6 +105,7 @@ async def test_failed_logins_look_identical(client, make_user, tag, password):
 async def test_login_tag_limit_leaves_capacity_for_another_ip(client):
     await sign_up(client)
     await client.post("/auth/logout")
+    client.cookies.delete(COOKIE_NAME, path=LOGIN)
     statuses = [
         (await client.post(LOGIN, json={"tag": tag, "password": "guess"})).status_code
         for tag in ["Rooster_42", "rooster_42"] * 3
@@ -110,6 +116,50 @@ async def test_login_tag_limit_leaves_capacity_for_another_ip(client):
         assert response.status_code == 204
         assert (await other.get(ME)).json()["tag"] == "Rooster_42"
     assert statuses == [401] * 4 + [429] * 2
+
+
+async def test_remembered_browser_still_requires_password_when_shared_tag_budget_is_unavailable(client):
+    response = await sign_up(client)
+    assert response.status_code == 204
+    browser_cookie = next(cookie for cookie in response.headers.get_list("set-cookie") if cookie.startswith(COOKIE_NAME))
+    assert all(attribute in browser_cookie for attribute in ("HttpOnly", "Path=/auth/login", "SameSite=lax"))
+    await client.post("/auth/logout")
+    tag = "rooster_42"
+    login_tag_limit.buckets[tag] = (0, login_tag_limit.clock())
+
+    bad = await client.post(LOGIN, json={"tag": tag, "password": "wrong password"})
+    assert bad.status_code == 401
+    assert (await client.get(ME)).status_code == 401
+
+    good = await client.post(LOGIN, json={"tag": tag.upper(), "password": "correct horse"})
+    assert good.status_code == 204
+    assert (await client.get(ME)).json()["tag"] == "Rooster_42"
+    assert any(cookie.startswith(COOKIE_NAME) for cookie in good.headers.get_list("set-cookie"))
+
+
+@pytest.mark.parametrize("hint_type", ["missing", "invalid", "different-tag", "previous-account"])
+async def test_unrecognized_browser_keeps_the_shared_tag_budget(client, hint_type):
+    await sign_up(client)
+    user_id = (await client.get(ME)).json()["id"]
+    await client.post("/auth/logout")
+    client.cookies.delete(COOKIE_NAME, path=LOGIN)
+    tag = "rooster_42"
+    login_tag_limit.buckets[tag] = (0, login_tag_limit.clock())
+
+    if hint_type != "missing":
+        hint = "invalid"
+        if hint_type != "invalid":
+            response = Response()
+            remember_password_browser(
+                response, UUID(user_id) if hint_type == "different-tag" else uuid4(),
+                "another_tag" if hint_type == "different-tag" else tag,
+            )
+            hint = response.headers["set-cookie"].split(";", 1)[0].split("=", 1)[1]
+        client.cookies.set(COOKIE_NAME, hint, path=LOGIN)
+
+    response = await client.post(LOGIN, json={"tag": tag, "password": "correct horse"})
+    assert response.status_code == 429
+    assert (await client.get(ME)).status_code == 401
 
 
 async def test_login_is_rate_limited_per_tag_across_ips(client):
