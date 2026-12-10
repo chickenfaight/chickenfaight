@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.main import app
 from app.models import Friendship, Match, ModelEndpoint, Topic
+from app.repositories.friend import FriendRepository
 from app.services.rewards import MatchReport, record_match
 from app.models.ladder_rating import CLOUD_LADDER_SLUG
 
@@ -74,6 +75,48 @@ async def test_only_online_friends_can_be_invited(client, log_in, make_user, db_
     assert (await client.post(f"{LOBBIES}/{lobby['id']}/join")).status_code == 404
 
 
+async def test_a_block_withdraws_pending_invites_in_both_directions(
+        client, log_in, make_user, db_session, online):
+    host, friend = await make_user("host_hen"), await make_user("friend_hen")
+    await befriend(db_session, host, friend)
+    online(host, friend)
+    lobby_ids = {}
+    for inviter, invitee in ((host, friend), (friend, host)):
+        log_in(inviter)
+        lobby_id = (await client.post(LOBBIES)).json()["id"]
+        lobby_ids[inviter.id] = lobby_id
+        invited = await client.post(f"{LOBBIES}/{lobby_id}/invites", json={"user_id": str(invitee.id)})
+        assert invited.status_code == 204
+
+    log_in(host)
+    assert (await client.put(f"/v1/block/{friend.id}")).status_code == 204
+    for inviter, invitee in ((host, friend), (friend, host)):
+        log_in(invitee)
+        assert (await client.post(f"{LOBBIES}/{lobby_ids[inviter.id]}/join")).status_code == 404
+        state = (await client.get(f"{LOBBIES}/current")).json()
+        assert state["invites"] == []
+        assert state["lobby"]["invited"] == []
+        assert state["lobby"]["id"] == lobby_ids[invitee.id]
+
+
+async def test_join_checks_friendship_even_if_an_invite_is_still_cached(
+        client, log_in, make_user, db_session, online):
+    host, friend = await make_user("host_hen"), await make_user("friend_hen")
+    await befriend(db_session, host, friend)
+    online(host, friend)
+    log_in(host)
+    lobby_id = (await client.post(LOBBIES)).json()["id"]
+    assert (await client.post(f"{LOBBIES}/{lobby_id}/invites", json={"user_id": str(friend.id)})).status_code == 204
+
+    # Simulate a committed friendship change before in-memory notification catches up.
+    await FriendRepository(db_session).remove_pair(host.id, friend.id)
+    await db_session.commit()
+    log_in(friend)
+    response = await client.post(f"{LOBBIES}/{lobby_id}/join")
+    assert (response.status_code, response.json()["code"]) == (404, "NOT_FOUND")
+    assert (await client.get(f"{LOBBIES}/current")).json()["lobby"] is None
+
+
 async def test_only_the_host_kicks_and_a_kicked_player_needs_a_new_invite(client, log_in, make_user, db_session, online):
     host, guest, lobby = await lobby_with_guest(client, log_in, make_user, db_session, online)
     assert [m["user"]["id"] for m in lobby["members"]] == [str(host.id), str(guest.id)]
@@ -89,10 +132,17 @@ async def test_only_the_host_kicks_and_a_kicked_player_needs_a_new_invite(client
 
 async def test_host_passes_to_the_earliest_member_when_the_host_leaves(client, log_in, make_user, db_session, online):
     host, guest, lobby = await lobby_with_guest(client, log_in, make_user, db_session, online)
+    invitee = await make_user("other_hen")
+    await befriend(db_session, host, invitee)
+    online(invitee)
     log_in(host)
+    assert (await client.post(f"{LOBBIES}/{lobby['id']}/invites", json={"user_id": str(invitee.id)})).status_code == 204
     assert (await client.delete(f"{LOBBIES}/{lobby['id']}/members/{host.id}")).status_code == 204
     log_in(guest)
-    assert (await client.get(f"{LOBBIES}/current")).json()["lobby"]["host_id"] == str(guest.id)
+    current = (await client.get(f"{LOBBIES}/current")).json()["lobby"]
+    assert current["host_id"] == str(guest.id) and current["invited"] == []
+    log_in(invitee)
+    assert (await client.get(f"{LOBBIES}/current")).json()["invites"] == []
 
 
 async def test_chat_is_capped_and_kept_for_newcomers(client, log_in, make_user, db_session, online):

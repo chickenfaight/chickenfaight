@@ -285,11 +285,25 @@ class LobbyService:
         if self._drop_invite(lobby, invitee_id):
             self._update(lobby)
 
-    def join(self, lobby_id: UUID, user: dict) -> Lobby:
-        """Accept a pending invite; leaves any other lobby first. The route checked queue and match."""
-        user_id = UUID(user["id"])
+    def invited_lobby(self, lobby_id: UUID, user_id: UUID) -> Lobby:
+        """Require a current pending invite without exposing the lobby to anyone else."""
         lobby = self.lobbies.get(lobby_id)
         if lobby is None or user_id not in lobby.invites or lobby.invites[user_id].expires_at <= _now():
+            raise LobbyNotFoundError("That invite has expired or was withdrawn.")
+        return lobby
+
+    def revoke_invites_between(self, first: UUID, second: UUID) -> None:
+        """A friendship ended. Withdraw any pending invite from either player to the other."""
+        for host_id, invitee_id in ((first, second), (second, first)):
+            lobby = self.lobby_of(host_id)
+            if lobby is not None and lobby.host_id == host_id and self._drop_invite(lobby, invitee_id):
+                self._update(lobby)
+
+    def join(self, lobby_id: UUID, user: dict, *, host_id: UUID) -> Lobby:
+        """Accept a pending invite after the route verifies friendship and matchmaking state."""
+        user_id = UUID(user["id"])
+        lobby = self.invited_lobby(lobby_id, user_id)
+        if lobby.host_id != host_id:  # The host could change during the route's friendship check.
             raise LobbyNotFoundError("That invite has expired or was withdrawn.")
         if user_id in lobby.members:
             return lobby
@@ -402,15 +416,19 @@ class LobbyService:
             self._close(lobby)
             return
         if lobby.host_id == user_id:
+            self._close_invites(lobby)
             lobby.host_id = next(iter(lobby.members))  # earliest joined
             lobby.judge = None  # the old host's endpoint judged; the new host picks their own
         if update:
             self._update(lobby)
 
     def _close(self, lobby: Lobby) -> None:
+        self._close_invites(lobby)
+        self.lobbies.pop(lobby.id, None)
+
+    def _close_invites(self, lobby: Lobby) -> None:
         for invitee_id in list(lobby.invites):
             self._drop_invite(lobby, invitee_id)
-        self.lobbies.pop(lobby.id, None)
 
     def _drop_invite(self, lobby: Lobby, invitee_id: UUID, *, tell: bool = True) -> bool:
         invite = lobby.invites.pop(invitee_id, None)

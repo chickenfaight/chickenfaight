@@ -121,7 +121,7 @@ def lobby_of_two(service, hub):
     tabs = {name: connect(hub, uid(u)) for name, u in (("host", host), ("guest", guest))}
     lobby = service.create(host)
     service.invite(lobby.id, uid(host), guest)
-    service.join(lobby.id, guest)
+    service.join(lobby.id, guest, host_id=uid(host))
     return lobby, host, guest, tabs
 
 
@@ -135,7 +135,7 @@ async def test_invites_need_the_friend_online_and_room(service, hub):
         guest = user(f"g{i}")
         connect(hub, uid(guest))
         service.invite(lobby.id, uid(host), guest)
-        service.join(lobby.id, guest)
+        service.join(lobby.id, guest, host_id=uid(host))
     late = user("late")
     connect(hub, uid(late))
     with pytest.raises(LobbyFullError):
@@ -154,7 +154,7 @@ async def test_an_invite_expires(service, hub, monkeypatch):
     assert guest_tab.kinds() == ["LOBBY_INVITE_CLOSED"]
     assert lobby.invites == {} and service.pending_invites(uid(guest)) == []
     with pytest.raises(LobbyNotFoundError):
-        service.join(lobby.id, guest)
+        service.join(lobby.id, guest, host_id=uid(host))
 
 
 async def test_everyone_sees_changes_and_chat(service, hub):

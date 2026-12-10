@@ -299,7 +299,7 @@ A player hosts a lobby, invites friends who are online, and starts an unranked m
 | PUT | `/v1/lobbies/{id}/model` | exactly one of `{ model_id }` (an active cloud model from `GET /v1/arenas`), `{ bilc_model_id }`, `{ endpoint_id }` (the caller's own, as in "BYOM arena") | `Lobby`. Seated players only, for their own seat (403 `FORBIDDEN`). Neither or several is 422 `VALIDATION_ERROR`; an unknown, inactive, or someone else's model is 404 `NOT_FOUND`. Availability is checked again at start |
 | POST | `/v1/lobbies/{id}/invites` | `{ user_id: uuid }` | 204. Host only. The invitee must be the host's friend (404 `NOT_FOUND`) and online (409 `FRIEND_OFFLINE`), and the lobby not full (409 `LOBBY_FULL`). Inviting again renews the invite. They get `LOBBY_INVITE` |
 | DELETE | `/v1/lobbies/{id}/invites/{user_id}` | — | 204, also if there's none. The host withdraws an invite, or the invitee declines with their own ID. Either way both sides get `LOBBY_INVITE_CLOSED` or `LOBBY_UPDATE` |
-| POST | `/v1/lobbies/{id}/join` | — | `Lobby`. Needs a pending, unexpired invite (else 404 `NOT_FOUND`); uses it up. A caller in another lobby leaves it first; 409 `ALREADY_QUEUED`, `IN_MATCH`, or `LOBBY_FULL` |
+| POST | `/v1/lobbies/{id}/join` | — | `Lobby`. Requires a pending, unexpired invite and a current friendship with the host (otherwise 404 `NOT_FOUND`). Joining uses up the invite and leaves any previous lobby. 409 `ALREADY_QUEUED`, `IN_MATCH`, or `LOBBY_FULL` |
 | DELETE | `/v1/lobbies/{id}/members/{user_id}` | — | 204. With the caller's own ID, leaves. With another member's ID, kicks them: host only (403 `FORBIDDEN`), never a player in a running match from this lobby (409 `LOBBY_NOT_READY`). A kicked player gets `LOBBY_REMOVED { reason: "kicked" }`, loses any invite, and can rejoin only with a new one |
 | POST | `/v1/lobbies/{id}/messages` | `{ text: str }` | 204. Any member, also during a match. 422 `MESSAGE_INVALID`; 429 `RATE_LIMITED` with `Retry-After`. Everyone in the lobby gets `LOBBY_CHAT` |
 | POST | `/v1/lobbies/{id}/start` | — | 202 `{ match_id: uuid }`. Host only. 409 `LOBBY_NOT_READY` |
@@ -409,7 +409,7 @@ Disconnecting after submitting a prompt leaves the match running. Once judging s
 | `SOCIAL_READY` | server → client | `{ online_friends: [uuid], lobby: Lobby\|null, invites: [LobbyInvite] }`, the starting state, after `HELLO` |
 | `FRIEND_PRESENCE` | server → client | `{ user_id: uuid, online: bool }`, when a friend comes online or goes offline |
 | `LOBBY_INVITE` | server → client | `LobbyInvite` |
-| `LOBBY_INVITE_CLOSED` | server → client | `{ lobby_id: uuid }`: the invite expired, was withdrawn or used, or the lobby closed |
+| `LOBBY_INVITE_CLOSED` | server → client | `{ lobby_id: uuid }`: the invite expired, was withdrawn or used, the friendship ended, the host changed, or the lobby closed |
 | `LOBBY_UPDATE` | server → client | `Lobby`, after any change but chat |
 | `LOBBY_CHAT` | server → client | `{ lobby_id: uuid, message: LobbyMessage }` |
 | `LOBBY_MATCH` | server → client | `{ lobby_id: uuid, match_id: uuid, players: [uuid, uuid] }` |
