@@ -1,4 +1,6 @@
-"""Admin topic upload: only tags in ADMIN_TAGS may list or add topics (PROTOCOL.md, "REST — admin")."""
+"""Admin topic upload requires an operator-configured grant for the account."""
+from dataclasses import replace
+
 import pytest
 from sqlalchemy import func, select
 
@@ -6,21 +8,24 @@ from app.auth import admins
 from app.models import Topic
 from app.services.topics import MAX_UPLOAD_TOPICS
 
-ADMIN = "Topic_Admin"
-
-
 @pytest.fixture(autouse=True)
-def admin_tags(monkeypatch):
-    # Tests don't depend on who the real admins are.
-    monkeypatch.setattr(admins, "_ADMIN_TAGS_LOWER", frozenset({ADMIN.lower()}))
+def no_admin_grants(monkeypatch):
+    monkeypatch.setattr(admins, "settings", replace(admins.settings, admin_user_ids=frozenset()))
+
+
+@pytest.fixture
+async def admin_user(make_user, monkeypatch):
+    user = await make_user()
+    monkeypatch.setattr(admins, "settings", replace(admins.settings, admin_user_ids=frozenset({user.id})))
+    return user
 
 
 async def topic_count(db_session) -> int:
     return await db_session.scalar(select(func.count()).select_from(Topic))
 
 
-async def test_admin_uploads_topics_and_duplicates_are_skipped(client, log_in, make_user, db_session):
-    log_in(await make_user(ADMIN))
+async def test_admin_uploads_topics_and_duplicates_are_skipped(client, log_in, admin_user, db_session):
+    log_in(admin_user)
     before = await topic_count(db_session)
     text = (
         f"# {'a' * 9000}\n"
@@ -39,8 +44,8 @@ async def test_admin_uploads_topics_and_duplicates_are_skipped(client, log_in, m
     assert await topic_count(db_session) == before + 2
 
 
-async def test_upload_can_add_inactive_topics_and_list_shows_newest(client, log_in, make_user):
-    log_in(await make_user(ADMIN))
+async def test_upload_can_add_inactive_topics_and_list_shows_newest(client, log_in, admin_user):
+    log_in(admin_user)
     response = await client.post(
         "/v1/admin/topics",
         json={"text": "Life | Naps? | Naps are good. | Naps are bad.", "is_active": False},
@@ -53,15 +58,11 @@ async def test_upload_can_add_inactive_topics_and_list_shows_newest(client, log_
     assert set(newest) == {"id", "category", "topic", "pro_position", "con_position", "is_active", "created_at"}
 
 
-async def test_admin_check_ignores_tag_case(client, log_in, make_user):
-    log_in(await make_user(ADMIN.upper()))
-    assert (await client.get("/v1/admin/topics")).status_code == 200
-
-
-@pytest.mark.parametrize("tag", [None, "Rooster_42"])
-async def test_non_admins_are_forbidden(client, log_in, make_user, db_session, tag):
+@pytest.mark.parametrize("tag", [None, "Rooster_42", "gamin_john", "GAMIN_JOHN"])
+async def test_non_admins_are_forbidden(client, log_in, make_user, db_session, admin_user, tag):
     user = await make_user(tag)
     log_in(user)
+    assert (await client.get("/auth/me")).json()["is_admin"] is False
     before = await topic_count(db_session)
     for response in (
         await client.get("/v1/admin/topics"),
@@ -74,11 +75,10 @@ async def test_non_admins_are_forbidden(client, log_in, make_user, db_session, t
     assert await topic_count(db_session) == before
 
 
-async def test_auth_me_reports_admin(client, log_in, make_user):
-    log_in(await make_user(ADMIN))
+async def test_auth_me_reports_admin(client, log_in, admin_user):
+    assert admin_user.tag is None
+    log_in(admin_user)
     assert (await client.get("/auth/me")).json()["is_admin"] is True
-    log_in(await make_user("Rooster_42"))
-    assert (await client.get("/auth/me")).json()["is_admin"] is False
 
 
 @pytest.mark.parametrize(("text", "detail"), [
@@ -87,8 +87,8 @@ async def test_auth_me_reports_admin(client, log_in, make_user):
     ("Food | " + "x" * 256 + " | Pro | Con", "Line 1:"),
     ("# only a comment\n\n", "No topics"),
 ])
-async def test_invalid_lists_add_nothing(client, log_in, make_user, db_session, text, detail):
-    log_in(await make_user(ADMIN))
+async def test_invalid_lists_add_nothing(client, log_in, admin_user, db_session, text, detail):
+    log_in(admin_user)
     before = await topic_count(db_session)
     response = await client.post("/v1/admin/topics", json={"text": text})
     assert response.status_code == 422
@@ -97,8 +97,8 @@ async def test_invalid_lists_add_nothing(client, log_in, make_user, db_session, 
     assert await topic_count(db_session) == before
 
 
-async def test_too_many_topics_are_rejected(client, log_in, make_user):
-    log_in(await make_user(ADMIN))
+async def test_too_many_topics_are_rejected(client, log_in, admin_user):
+    log_in(admin_user)
     text = "\n".join(f"C | Topic {n} | Pro | Con" for n in range(MAX_UPLOAD_TOPICS + 1))
     response = await client.post("/v1/admin/topics", json={"text": text})
     assert response.status_code == 422
@@ -106,6 +106,6 @@ async def test_too_many_topics_are_rejected(client, log_in, make_user):
 
 
 @pytest.mark.parametrize("body", [{}, {"text": ""}, {"text": "x" * 200_001}, {"text": "A|B|C|D", "is_active": "maybe"}])
-async def test_malformed_bodies_are_422(client, log_in, make_user, body):
-    log_in(await make_user(ADMIN))
+async def test_malformed_bodies_are_422(client, log_in, admin_user, body):
+    log_in(admin_user)
     assert (await client.post("/v1/admin/topics", json=body)).status_code == 422

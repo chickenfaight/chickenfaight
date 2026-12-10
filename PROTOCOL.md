@@ -117,7 +117,7 @@ Rate limits apply per signed-in user on routes that read other users' data or ch
 ## Shared types
 
 ```
-UserRead         { id: uuid, email: str|null, tag: str|null, username: str|null, avatar_url: str|null, is_admin: bool }   (implemented; `is_admin`: the tag is in the backend's fixed admin list, see "REST — admin")
+UserRead         { id: uuid, email: str|null, tag: str|null, username: str|null, avatar_url: str|null, is_admin: bool }   (implemented; `is_admin`: the account ID is in the configured administrator list, see "REST — admin")
 UserPublic       { id: uuid, tag: str|null, username: str|null, avatar_url: str|null }   (implemented)
                  `tag` is the permanent unique identifier, null until set and never changed. `username` is the changeable display name: not unique, null until set; clients show it, falling back to the tag.
 UserProfile      UserPublic + { ratings: [Rating], read_blocked: bool, is_friend: bool, friend_request: "sent"|"received"|null, is_blocked: bool, points: int, streak: int, rank: int|null, score_averages: ScoreAverages|null, title: str|null, frame: str|null, models: [ProfileModel] }   (implemented; `models` are the player's BYOM models, see "Chickens"; `title` is the name of the player's equipped title and `frame` the ID of their equipped avatar frame, both null when none (see "Leagues"); `read_blocked` is whether this player has blocked the caller; when true, only `id`, `tag`, and `is_blocked` are real and the rest are blanks (`username` and `avatar_url` null, no ratings, zero points); `is_blocked` is whether the caller has blocked this player; `ratings` contains the player's per-ladder ratings; `is_friend` is whether this player and the caller are friends; `friend_request` is any pending request between them, "sent" by the caller or "received" from this player; `streak` is already 0 if 48 h passed without a finished match; `rank` is the 1-based position by points among tagged players, ties sharing a rank)
@@ -333,7 +333,7 @@ Cloud matchmaking keeps one queue for regular matches and one per challenge day 
 
 ## REST — admin (implemented)
 
-Only users whose tag is in `ADMIN_TAGS` (`backend/app/auth/admins.py`, compared ignoring case) may call these. The list is fixed in code, so granting admin takes a reviewed commit. Requests that reach the authorization check receive 401 without a session or 403 `FORBIDDEN` if the signed-in user lacks admin access.
+Only users whose immutable account IDs are in the operator-configured `ADMIN_USER_IDS` list may call these. Requests that reach the authorization check receive 401 without a session or 403 `FORBIDDEN` if the signed-in user lacks admin access.
 
 | Method | Path | Auth | Request | Response |
 |---|---|---|---|---|

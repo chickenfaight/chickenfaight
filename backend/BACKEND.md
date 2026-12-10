@@ -108,7 +108,7 @@ The signed-in player can change or clear their private email via `PATCH /v1/user
 
 ## Admins
 
-`ADMIN_TAGS` in `app/auth/admins.py` is the fixed list of admin tags (compared ignoring case; tags never change, so each names one account for good). Routes that need an admin take `AdminUserDependency` (`app/auth/dependencies.py`), which raises 403 `FORBIDDEN` for anyone else. `UserRead.is_admin` exposes the check so the frontend can show admin pages; the routes check again. Admin routes live in `app/api/admin.py`: uploading topics (`TopicService` in `app/services/topics.py`) and listing the newest. Uploads use the same parser as the importer below.
+Operators grant topic administration by including the verified account's immutable user ID in `ADMIN_USER_IDS` (see [DEPLOYMENT.md](../DEPLOYMENT.md#runtime-configuration-and-secrets)). An empty list grants nobody. Routes that need an admin take `AdminUserDependency` (`app/auth/dependencies.py`), which raises 403 `FORBIDDEN` for anyone else. `UserRead.is_admin` uses the same check so the frontend can show admin pages. Admin routes live in `app/api/admin.py` for uploading topics (`TopicService` in `app/services/topics.py`) and listing the newest. Uploads use the same parser as the importer below.
 
 ## Account deletion
 

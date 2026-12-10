@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator
 
-from app.auth.admins import is_admin_tag
+from app.auth.admins import is_admin_user
 from app.schemas.bilc import Chicken
 from app.schemas.profile import ScoreAverages
 
@@ -21,8 +21,8 @@ class UserRead(BaseModel):
     @computed_field
     @property
     def is_admin(self) -> bool:
-        """Whether this user's tag is in `ADMIN_TAGS`, so clients can show admin pages."""
-        return is_admin_tag(self.tag)
+        """Whether this account has a grant, so clients can show admin pages."""
+        return is_admin_user(self.id)
 
 
 class ArenaStats(BaseModel):
