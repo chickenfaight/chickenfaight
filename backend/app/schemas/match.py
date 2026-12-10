@@ -25,6 +25,7 @@ class MatchSummary(BaseModel):
     winner_side: Side | None
     end_reason: str
     challenge_day: date | None
+    custom: bool = False  # from a custom lobby: unranked
     you: Side
     outcome: Literal["win", "loss", "void"]
     model: str | None  # the model the caller used; null if it wasn't recorded

@@ -19,12 +19,18 @@ type State = {
   topic: ArenaTopic | null;
   model_display_name: string | null;
   side: Side | null;
+  // A custom lobby member watching (PROTOCOL.md, "Spectators"), and whether the match is an unranked custom one.
+  spectating: boolean;
+  custom: boolean;
   deadline: string | null;
   pickPending: boolean;
   promptClosed: boolean;
   challenge: MatchChallenge | null;
   // Both players for the face-off; empty if the server didn't say.
   participants: ArenaPlayer[];
+  // Sides whose prompt is in (PLAYER_READY), and the custom lobby host's judge model if they picked one.
+  ready: Side[];
+  judge: { name: string; model: string } | null;
   prompt: string | null;
   progress: Record<Round, RoundProgress>;
   revealed: Record<Round, Record<Side, string> | null>;
@@ -39,7 +45,7 @@ type State = {
   expiresAt: string | null;
 };
 type Action = MatchMessage | { type: "CONNECTED" | "CHOICE_SENT" | "PAUSE_OVER" } | { type: "SUBMITTED"; prompt: string } | { type: "DISCONNECTED"; message: string };
-const initialState: State = { phase: "connecting", round: "opening", topic: null, model_display_name: null, side: null, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], prompt: null,
+const initialState: State = { phase: "connecting", round: "opening", topic: null, model_display_name: null, side: null, spectating: false, custom: false, deadline: null, pickPending: false, promptClosed: false, challenge: null, participants: [], ready: [], judge: null, prompt: null,
   progress: { opening: NO_PROGRESS, rebuttal: NO_PROGRESS }, revealed: { opening: null, rebuttal: null }, pauseEnds: null,
   result: null, error: "", connected: false, disconnected: false, asyncRole: null, expiresAt: null };
 
@@ -53,18 +59,30 @@ function reducer(state: State, action: Action): State {
     case "CONNECTED": return { ...state, connected: true };
     case "SIDE_SELECTION_OPEN": {
       if (state.phase !== "connecting") return state;
-      const { model_display_name, topic, deadline } = action.payload;
-      return { ...state, model_display_name, topic, deadline, phase: "choosing", error: "" };
+      const { model_display_name, topic, deadline, spectating, custom } = action.payload;
+      return { ...state, model_display_name, topic, deadline, spectating, custom, phase: "choosing", error: "" };
     }
     case "CHOICE_SENT": return state.phase === "choosing" ? { ...state, pickPending: true, error: "" } : state;
     case "MATCH_INTRO": case "MATCH_STATE": {
       if (state.phase !== "connecting" && state.phase !== "choosing"
         && !(action.type === "MATCH_STATE" && state.phase === "introducing")) return state;
-      const { model_display_name, topic, you, deadline, challenge, participants } = action.payload;
-      return { ...state, model_display_name, topic, side: you, deadline, challenge, participants, asyncRole: action.payload.async,
+      const { model_display_name, topic, you, spectating, custom, deadline, challenge, participants, judge } = action.payload;
+      const ready = [...new Set([...state.ready, ...action.payload.ready])];
+      return { ...state, model_display_name, topic, side: you, spectating, custom, deadline, challenge, participants, ready, judge, asyncRole: action.payload.async,
         phase: action.type === "MATCH_INTRO" ? "introducing" : "prompting", pickPending: false, error: "" };
     }
     case "SUBMITTED": return { ...state, prompt: action.prompt, phase: "writing", round: "opening", error: "" };
+    case "PLAYER_READY": {
+      const { side, deadline } = action.payload;
+      const ready = state.ready.includes(side) ? state.ready : [...state.ready, side];
+      // Keep the new deadline even if our own submission is in flight and may be rejected.
+      if (state.side && side !== state.side && deadline && state.deadline
+        && (state.phase === "prompting" || state.phase === "writing")
+        && Date.parse(deadline) < Date.parse(state.deadline)) {
+        return { ...state, ready, deadline };
+      }
+      return ready === state.ready ? state : { ...state, ready };
+    }
     case "TURN_PROGRESS": {
       const { side, phase, chars, done } = action.payload;
       const previous = state.progress[phase][side];

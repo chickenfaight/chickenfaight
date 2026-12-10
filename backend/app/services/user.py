@@ -3,11 +3,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, or_, select, update
 
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
 from app.models.avatar import Avatar
 from app.models.endpoint import ModelEndpoint
+from app.models.match import Match, MatchParticipant, MatchStatus
 from app.repositories.bilc import BilcRepository
 from app.schemas.bilc import Chicken
 from app.schemas.schemas import ProfileModel
@@ -88,9 +90,13 @@ class UserService:
             raise TagTakenError() from None
         return user
 
-    async def sign_in_with_password(self, data: LoginData) -> User:
+    async def sign_in_with_password(
+        self, data: LoginData, *, before_verify: Callable[[UUID | None], None] | None = None,
+    ) -> User:
         async with self.session.begin():
             user = await self.users.get_by_tag(data.tag)
+        if before_verify is not None:
+            before_verify(user.id if user is not None else None)
         if user is None:
             verify_password(data.password, None, None)  # same work as a real check
             raise InvalidCredentialsError()
@@ -160,23 +166,42 @@ class UserService:
 
     async def public_models(self, user_id: UUID) -> list[ProfileModel]:
         """A player's BYOM models for their profile: each offered model on their unrevoked devices, then
-        their saved endpoints. Names, model IDs, and chickens only; never a URL, key, or platform."""
+        their saved endpoints, with each one's win/loss record. Names, model IDs, and chickens only;
+        never a URL, key, or platform."""
         repository = BilcRepository(self.session)
         devices = {device.id: device for device in await repository.list_active(user_id)}
+        device_models = await repository.list_models(list(devices))
+        endpoints = list(await self.session.scalars(
+            select(ModelEndpoint).where(ModelEndpoint.user_id == user_id).order_by(ModelEndpoint.created_at)
+        ))
+        records = await self.model_records(MatchParticipant.bilc_model_id, [model.id for model in device_models])
+        records |= await self.model_records(MatchParticipant.endpoint_id, [endpoint.id for endpoint in endpoints])
         models = [
             ProfileModel(
                 id=model.id, kind="device", name=model.display_name or model.local_name, model=model.local_name,
-                chicken=Chicken.of(model), device_name=devices[model.device_id].name,
+                chicken=Chicken.of(model), device_name=devices[model.device_id].name, **records.get(model.id, {}),
             )
-            for model in await repository.list_models(list(devices))
+            for model in device_models
         ]
-        endpoints = await self.session.scalars(
-            select(ModelEndpoint).where(ModelEndpoint.user_id == user_id).order_by(ModelEndpoint.created_at)
-        )
         return models + [
-            ProfileModel(id=endpoint.id, kind="endpoint", name=endpoint.name, model=endpoint.model, chicken=Chicken.of(endpoint))
+            ProfileModel(id=endpoint.id, kind="endpoint", name=endpoint.name, model=endpoint.model,
+                         chicken=Chicken.of(endpoint), **records.get(endpoint.id, {}))
             for endpoint in endpoints
         ]
+
+    async def model_records(self, column, ids: list[UUID]) -> dict[UUID, dict[str, int]]:
+        """Wins and losses by model ID, from decided matches (completed or forfeited) only."""
+        if not ids:
+            return {}
+        won = Match.winner_side == MatchParticipant.side
+        rows = await self.session.execute(
+            select(column, func.count().filter(won), func.count().filter(~won))
+            .join(Match, Match.id == MatchParticipant.match_id)
+            .where(column.in_(ids), Match.status.in_((MatchStatus.COMPLETED, MatchStatus.FORFEITED)),
+                   Match.winner_side.is_not(None))
+            .group_by(column)
+        )
+        return {model_id: {"wins": wins, "losses": losses} for model_id, wins, losses in rows}
 
     async def search(self, query: str, limit: int, offset: int) -> UserSearchPage:
         query = query.strip()

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { account, cleanupAccounts } from "./helpers";
+import { account, cleanupAccounts, failedModelId, modelId } from "./helpers";
 
 test.afterEach(cleanupAccounts);
 
@@ -26,8 +26,20 @@ test("coaching load errors retry and streamed replies stay outside live regions"
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   const input = page.getByRole("textbox", { name: "Your question", exact: true });
   await expect(input).toBeEditable();
+  const model = page.getByRole("combobox", { name: "Model", exact: true });
+  await expect(model).toBeEnabled();
+  const chooseFailingModel = await model.getAttribute("data-value") === modelId;
+  const nextModelId = chooseFailingModel ? failedModelId : modelId;
+  await model.press(chooseFailingModel ? "f" : "t");
+  const highlighted = page.getByRole("option").and(page.locator(`[data-value="${nextModelId}"]`));
+  await expect(model).toHaveAttribute("aria-activedescendant", (await highlighted.getAttribute("id"))!);
+  await model.press("Enter");
+  await expect(model).toHaveAttribute("data-value", nextModelId);
+  await expect(model).toBeFocused();
+  const request = page.waitForRequest(request => request.url().endsWith("/v1/tips/chat"));
   await input.fill("How do I make a claim convincing?");
   await input.press("Enter");
+  expect((await request).postDataJSON().model_id).toBe(nextModelId);
   const transcript = page.getByRole("region", { name: "Coaching conversation", exact: true });
   await expect(transcript.getByText("<b>Use a concrete example.</b>", { exact: true })).toBeVisible();
   expect(await transcript.evaluate(element => element.closest('[aria-live]:not([aria-live="off"]), [role="status"], [role="log"]') !== null)).toBe(false);

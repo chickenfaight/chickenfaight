@@ -8,7 +8,8 @@ Choose and validate those before launch. Local setup is in
 ## Topology and capacity
 
 - Run **one backend process and one active backend instance**. Matchmaking,
-  assignments, live engines, BILC connections, and rate limits are process-local.
+  assignments, live engines, BILC connections, social sockets and presence, custom
+  lobbies, and rate limits are process-local.
   Sticky sessions alone do not make multiple instances safe. Disable overlapping
   rolling deployments and autoscaling until shared-state coordination exists.
 - Run PostgreSQL on private networking with persistent storage, restricted access,
@@ -60,6 +61,7 @@ hosting environment/secret store, never committed files or frontend variables.
 | `APP_ENV` | Explicitly `production`; never `development`, which permits destructive local DB resets |
 | `POSTGRES_URL` | Production PostgreSQL connection URL; protect credentials and configure host-required TLS |
 | `SESSION_SECRET` | Strong, stable random secret; generate with `openssl rand -hex 32`. It also derives the key for posted asynchronous challenges' prompts, so changing it gives up every challenge still waiting (their authors are notified) |
+| `ADMIN_USER_IDS` | Optional comma-separated UUIDs of verified accounts granted topic administration. An empty list grants nobody. |
 | `BILC_JWT_SECRET` | Independent strong random secret generated the same way |
 | `BYOK_ENCRYPTION_KEYS` | One or more base64 32-byte keys, comma-separated, encrypting players' saved API keys; generate with `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`. Keep it stable and backed up separately from the database: losing it makes every saved key unreadable (players must enter them again). To rotate, put a new key first, keep the old one after it until every endpoint has been re-saved, then remove it |
 | `BYOK_ALLOW_PRIVATE_NETWORKS` | Unset or `false`. `true` lets players' endpoints reach private networks and plain HTTP, for local development only |
@@ -82,7 +84,10 @@ configure consent/publishing and authorized users/domains as appropriate. The
 callback URL is derived from the incoming request, so proxy Host/scheme must be
 correct. `GOOGLE_REDIRECT_URI` in the example file is **not read by the app**;
 setting it alone does not configure the callback. Test the actual Google flow.
-Review the source-controlled admin allowlist in `backend/app/auth/admins.py`.
+Before upgrading from tag-based grants, verify each administrator's account identity
+and set `ADMIN_USER_IDS` to the corresponding `users.id` values. The account's
+authenticated `GET /auth/me` response also includes its ID. Restart the backend
+after changing grants and verify `is_admin` for the intended accounts.
 
 ## Database initialization and inference
 
@@ -154,7 +159,7 @@ Review the source-controlled admin allowlist in `backend/app/auth/admins.py`.
 Frontend and backend share one stable `X.Y.Z` version and one `app/vX.Y.Z` tag,
 even when only one component changed. BILC versions are independent. CI checks
 that `frontend/package.json`, `backend/pyproject.toml`, and the backend entry in
-`backend/uv.lock` agree; release CI also requires an exact match with the tag.
+`backend/uv.lock` agree. App release also requires an exact match with the tag.
 Separate `frontend/v*` and `backend/v*` tags do not trigger an app release.
 
 The release script uses Git, Python 3.11+, and, for app bumps, `uv` and `npm`.
@@ -167,7 +172,8 @@ Run it from a clean local `main` that matches GitHub's `origin/main`.
    ```
 
    The script bumps the shared version, verifies the three version files,
-   creates an annotated `app/vX.Y.Z` tag on the bump commit, and pushes
+   commits them with the message `[app release] X.Y.Z`, creates an annotated
+   `app/vX.Y.Z` tag on that commit, and pushes
    `main` and the tag in one atomic operation. The account running the script
    must be allowed to push under the `protect-main` ruleset. If GitHub rejects
    the push, both refs stay local. After resolving the rejection, retry with
@@ -177,9 +183,12 @@ Run it from a clean local `main` that matches GitHub's `origin/main`.
    Use `python3 .github/scripts/release.py app publish` to tag a version already
    on `origin/main` whose CI has passed.
 
-2. The **App release** workflow (`.github/workflows/build.yml`) runs all CI
-   suites, including Chromium, Firefox, and WebKit. Only after they pass does it
-   publish the versioned `ghcr.io/chickenfaight/backend` image for **linux/amd64**
+2. The **App release** workflow (`.github/workflows/build.yml`) waits up to 20
+   minutes for the CI run triggered by a push to `main` for the exact tagged
+   commit. If CI fails or is cancelled, rerun the failed CI checks and then rerun
+   App release. If the wait times out, rerun App release once CI passes.
+   After CI passes and the tag version is verified, the workflow publishes
+   the versioned `ghcr.io/chickenfaight/backend` image for **linux/amd64**
    and **linux/arm64** and create the shared GitHub Release with source archives
    and the multi-platform image digest. Check the manifest before deploying an
    older release or deploying to a new architecture.
@@ -334,8 +343,22 @@ The BILC release workflow tests and publishes OS/architecture archives and
 `checksums.txt` through GitHub Releases. Confirm the installer and backend
 `/v1/bilc/releases/latest` resolve the intended compatible release. Coordinate the
 minimum supported version with distribution so existing players can upgrade.
-Checksums are implemented; signed releases/self-update remain planned. See
-[BILC.md](bilc/BILC.md#updates) for the installer and update contract.
+Raise `BILC_MIN_SUPPORTED_VERSION` only after the release it names is published:
+`bilc update` refuses any release below it, as a stale or tampered "latest".
+Every release is signed, and the workflow fails without the key. Once, before the
+first signed release, make the key from `bilc/` and store it as the
+`BILC_SIGNING_KEY` repository secret:
+
+```bash
+go run ./cmd/bilc-sign keygen -out key.txt   # prints the public key
+gh secret set BILC_SIGNING_KEY < key.txt
+```
+
+Add the printed public key to `TrustedKeys` in `bilc/internal/update/manifest.go`
+and merge that before tagging. Keep an offline backup of `key.txt` and delete the
+working copy: a lost key means devices can't take updates past the release that
+trusts its replacement, and a leaked one lets anyone sign BILC releases. Rotation
+is in [BILC.md](bilc/BILC.md#updates), as is the installer and update contract.
 
 ## Rollout, shutdown, and operations
 

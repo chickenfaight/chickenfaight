@@ -373,7 +373,7 @@ func TestRunChecksForUpdates(t *testing.T) {
 		notice  string
 		err     error
 	}{
-		"newer version": {"0.1.0", releaseInfo(`"0.2.0"`), "BILC 0.2.0 is available (you have 0.1.0). To update: curl", nil},
+		"newer version": {"0.1.0", releaseInfo(`"0.2.0"`), "BILC 0.2.0 is available (you have 0.1.0). To update: bilc update", nil},
 		"up to date":    {"0.2.0", releaseInfo(`"0.2.0"`), "", nil},
 		"too old":       {"0.0.9", releaseInfo(`"0.2.0"`), "", conn.ErrOutdated},
 		"dev build":     {"dev", releaseInfo(`"0.2.0"`), "", nil},

@@ -13,11 +13,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  checks:
-    uses: ./.github/workflows/ci.yml
+  verify-ci:
+    name: Verify main CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+
+    steps:
+      - name: Wait for CI on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Waiting for main CI on $GITHUB_SHA"
+          deadline=$((SECONDS + 1200))
+          while (( SECONDS < deadline )); do
+            result=$(gh api --method GET \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -F per_page=1 \
+              --jq '.workflow_runs[0] | select(.status == "completed") | [.conclusion, .html_url] | @tsv')
+            if [[ -n "$result" ]]; then
+              read -r conclusion run_url <<< "$result"
+              echo "Main CI concluded with $conclusion: $run_url"
+              if [[ "$conclusion" == success ]]; then
+                exit 0
+              fi
+              echo "::error::Main CI must pass before publishing this commit."
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "::error::Timed out waiting for main CI on $GITHUB_SHA. Rerun App release after CI passes."
+          exit 1
 
   publish:
-    needs: checks
+    needs: verify-ci
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

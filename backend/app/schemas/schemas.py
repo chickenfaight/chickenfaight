@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator
 
-from app.auth.admins import is_admin_tag
+from app.auth.admins import is_admin_user
 from app.schemas.bilc import Chicken
 from app.schemas.profile import ScoreAverages
 
@@ -21,8 +21,8 @@ class UserRead(BaseModel):
     @computed_field
     @property
     def is_admin(self) -> bool:
-        """Whether this user's tag is in `ADMIN_TAGS`, so clients can show admin pages."""
-        return is_admin_tag(self.tag)
+        """Whether this account has a grant, so clients can show admin pages."""
+        return is_admin_user(self.id)
 
 
 class ArenaStats(BaseModel):
@@ -105,6 +105,9 @@ class ProfileModel(BaseModel):
     model: str
     chicken: Chicken
     device_name: str | None = None  # the device it runs on, for kind "device"
+    # Its record in completed and forfeited matches since matches began recording it; voids count as neither.
+    wins: int = 0
+    losses: int = 0
 
 
 UserProfile.model_rebuild()
@@ -175,6 +178,15 @@ class PromptSubmission(BaseModel):
 
 class FriendsPage(BaseModel):
     items: list[UserPublic]
+    next_offset: int | None
+
+
+class Friend(UserPublic):
+    online: bool = False  # PROTOCOL.md, "WebSocket — social"
+
+
+class FriendList(BaseModel):
+    items: list[Friend]
     next_offset: int | None
 
 

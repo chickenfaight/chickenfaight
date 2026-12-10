@@ -40,6 +40,7 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 - **Game engine** (`backend/app/engine/`, partially built): runs one match — connects both players, collects prompts, alternates model turns, streams output, calls the judge, extracts the verdict, reports the result. Built so far: asynchronous challenges (`app/engine/async_engine.py`: a one-player engine that posts one and an engine that plays one against its stored prompt); two rounds, an opening then a response to the opponent's opening, each capped at 160 characters, revealed together, typed out, and followed by a five-second pause (cloud, or each player's own BILC device or saved endpoint in the BYOM arena), judging, retries and void on cloud model failure, forfeit on device failure or resign, saving results and Elo. The `closing` phase is unused. Lives in the server process but is kept separate from general platform code.
 - **BILC** (`bilc/`, partially built): Go CLI on the user's machine. Holds a persistent WebSocket to the server and forwards turn requests to the user's local OpenAI-compatible model. Built so far: pairing, token rotation, the connection, and playing opening turns from local Ollama, with several models offered per device. The **BILC app** (`bilc/app/`) is a small Fyne window whose buttons run those same commands and show their output.
 - **Database**: PostgreSQL, accessed only through the backend.
+- **Social socket and lobbies** (`backend/app/services/social.py`, `lobbies.py`): one WebSocket per signed-in tab for friends' presence, lobby invites, chat and changes; lobbies are held in server memory and start unranked custom matches that other members can watch.
 - **External services**: Google OAuth; an OpenAI-compatible inference provider chosen by env: OpenRouter (the default) or Purdue GenAI Studio for development; players' own saved endpoints (BYOK).
 
 ## Design decisions
@@ -76,7 +77,7 @@ bilc/              BYOM Interface Layer Client (Go CLI; partially built)
 | Chickens | Each device model and saved endpoint has a name and a chicken (color, shape, hat), shown on profiles; devices have none | Players recognize their models at a glance; nothing but names and model IDs is public |
 | BILC auth | One-time pairing code → device with a rotating refresh token (hash stored; reuse revokes) → 15-min HS256 access JWT for the socket | Revocable per device; a leaked token is caught when either copy is reused |
 | App releases | Frontend and backend share a version and `app/v*` tag; CI gates the backend image and shared GitHub Release; build the frontend from the same tag | Keeps deployed components paired; see DEPLOYMENT.md |
-| BILC releases | `bilc/v*` tag → GoReleaser builds + SHA-256 `checksums.txt` → GitHub Release; `install.sh` verifies and installs | No infrastructure of our own; signing PLANNED |
+| BILC releases | `bilc/v*` tag → GoReleaser builds + SHA-256 `checksums.txt` and an ed25519-signed manifest → GitHub Release; `install.sh` checks the SHA-256 and installs; `bilc update` installs only releases signed by a key compiled into BILC | No infrastructure of our own; a compromised server or release page can't push a binary to devices |
 
 ## Glossary
 
@@ -96,6 +97,8 @@ Use these terms exactly, in code and docs.
 - **engine** — the game engine for one match.
 - **async challenge** — a posted side and prompt waiting for an opponent (`async_challenges`); its author is the **host**, the player who answers it the **guest**. Use "challenge" alone only for the daily challenge.
 - **notification** — a message for one player about something that happened while they weren't watching (`notifications`).
+- **lobby** — a custom lobby: up to 8 friends, two of them seated for an unranked **custom match** with any models. Not "room" or "party". FRONTEND.md also calls the home page (`/`) the lobby, so say "custom lobby" where it could be confused.
+- **spectator** — a lobby member who watches a custom match without playing.
 
 ## Guardrails (do not)
 

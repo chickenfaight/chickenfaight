@@ -5,6 +5,7 @@ import AddFriendButton from "../../components/add-friend";
 import BlockButton from "../../components/block-button";
 import BlockedPlayers from "../../components/blocked-players";
 import FriendRequests from "../../components/friend-requests";
+import FriendPresence from "../../components/friend-presence";
 import Avatar from "../../components/avatar";
 import AvatarFrame from "../../components/avatar-frame";
 import ProfileModels from "../../components/profile-models";
@@ -18,7 +19,7 @@ import SiteHeader from "../../components/site-header";
 import { backendUrl } from "../../lib/auth";
 import { JUDGE_RUBRIC } from "../../lib/judge-rubric";
 import { LADDER_LABEL, LADDER_SLUGS, leagueNote, tierRank, TIER_LABEL, TIER_TEXT } from "../../lib/leagues";
-import { displayName, JUDGE_CATEGORIES, MAX_CATEGORY_SCORE, MAX_TOTAL_SCORE, parseUser, parseUserPage, parseUserProfile, tagFormatError, TIERS, type Rating, type ScoreAverages, type Tier, type User, type UserPage, type UserProfile } from "../../lib/protocol";
+import { displayName, JUDGE_CATEGORIES, MAX_CATEGORY_SCORE, MAX_TOTAL_SCORE, parseFriendPage, parseUser, parseUserPage, parseUserProfile, tagFormatError, TIERS, type Rating, type ScoreAverages, type Tier, type User, type UserPage, type UserProfile } from "../../lib/protocol";
 import { profileHref } from "../../lib/routes";
 import { forwardedCookie } from "../../lib/server-session";
 
@@ -88,10 +89,10 @@ async function lookUp(tag: string): Promise<Lookup> {
 }
 
 // The signed-in player's own friends; null if they couldn't be loaded.
-async function ownFriends(): Promise<UserPage | null> {
+async function ownFriends(): Promise<FriendPage | null> {
   try {
     const response = await backendGet(`/v1/friends?limit=${FRIENDS_SHOWN}`);
-    return response.ok ? parseUserPage(await response.json()) : null;
+    return response.ok ? parseFriendPage(await response.json()) : null;
   } catch {
     return null;
   }
@@ -133,7 +134,7 @@ function Friends({ friends, incoming, outgoing }: Pick<ProfileProps, "friends" |
               <li key={friend.id}>
                 <Link href={profileHref(friend.tag)} className="flex items-center gap-4 rounded-inset border border-line bg-inset/50 p-3 transition-colors duration-(--duration-fast) hover:border-line-strong focus-ring">
                   <Avatar name={displayName(friend)} url={friend.avatar_url} size={40} />
-                  <span className="min-w-0"><span className="block truncate text-sm font-bold">{displayName(friend)}</span><span className="block truncate text-xs text-ink-faint">{friend.tag}</span></span>
+                  <span className="min-w-0"><span className="block truncate text-sm font-bold">{displayName(friend)}</span><span className="block truncate text-xs text-ink-faint">{friend.tag}</span><FriendPresence userId={friend.id} initial={friend.online} /></span>
                 </Link>
               </li>
             ))}
@@ -214,7 +215,8 @@ function topLeague(ratings: Rating[]): Tier | null {
 
 const RANK_TONE = ["text-gold", "text-silver", "text-bronze"];
 
-type ProfileProps = { profile: UserProfile; me: User | null; friends: UserPage | null; incoming: UserPage | null; outgoing: UserPage | null; blocked: UserPage | null };
+type FriendPage = ReturnType<typeof parseFriendPage>;
+type ProfileProps = { profile: UserProfile; me: User | null; friends: FriendPage | null; incoming: UserPage | null; outgoing: UserPage | null; blocked: UserPage | null };
 
 function Profile({ profile, me, friends, incoming, outgoing, blocked }: ProfileProps) {
   const meId = me?.id ?? null;

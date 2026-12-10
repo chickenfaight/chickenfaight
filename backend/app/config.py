@@ -3,6 +3,7 @@ import binascii
 import os
 from dataclasses import dataclass
 from urllib.parse import urlparse
+from uuid import UUID
 
 from dotenv import load_dotenv
 
@@ -40,6 +41,16 @@ def with_psycopg_driver(database_url: str) -> str:
     return database_url
 
 
+def parse_admin_user_ids(value: str | None) -> frozenset[UUID]:
+    """Read the operator's comma-separated allowlist of account IDs."""
+    if not value or not value.strip():
+        return frozenset()
+    try:
+        return frozenset(UUID(part.strip()) for part in value.split(","))
+    except ValueError:
+        raise RuntimeError("ADMIN_USER_IDS must be a comma-separated list of account UUIDs") from None
+
+
 # Free on OpenRouter and supports response schemas (needed by the judge).
 DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 
@@ -73,6 +84,7 @@ class Settings:
     # Lets saved endpoints use plain http and private, loopback, and link-local addresses. Development
     # only: on a server it would let players reach the server's own network.
     byok_allow_private_networks: bool = False
+    admin_user_ids: frozenset[UUID] = frozenset()
 
     @property
     def inference_is_openrouter(self) -> bool:
@@ -84,6 +96,7 @@ class Settings:
         test_database_url = os.getenv("TEST_POSTGRES_URL")
 
         return cls(
+            admin_user_ids=parse_admin_user_ids(os.getenv("ADMIN_USER_IDS")),
             match_result_directory=os.getenv("MATCH_RESULT_DIRECTORY", "~/.local/share/chickenfaight/results"),
             byok_encryption_keys=encryption_keys(os.getenv("BYOK_ENCRYPTION_KEYS")),
             byok_allow_private_networks=os.getenv("BYOK_ALLOW_PRIVATE_NETWORKS", "false").lower() == "true",

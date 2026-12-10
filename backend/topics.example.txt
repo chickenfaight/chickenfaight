@@ -69,3 +69,438 @@ Hypothetical | Should humans try to talk to aliens if they arrive? | Humanity sh
 Hypothetical | Would you rather have fingers for toes or toes for fingers? | Fingers for toes is the better deal. | Toes for fingers is the better deal.
 Hypothetical | Is a straw one hole or two? | A straw has one hole. | A straw has two holes.
 Hypothetical | Does water make things wet, or is water itself wet? | Water is wet. | Water is not wet; it only makes things wet.
+
+# More everyday food fights.
+Food | Is a burrito better than a taco? | A burrito is better than a taco. | A taco is better than a burrito.
+Food | Should ice cream be eaten in a cone rather than a cup? | Ice cream belongs in a cone. | Ice cream belongs in a cup.
+Food | Is brunch overrated? | Brunch is overrated. | Brunch is the best meal of the week.
+Food | Is ranch dressing good on pizza? | Ranch makes pizza better. | Ranch has no place on pizza.
+Food | Are pancakes better than waffles? | Pancakes are better than waffles. | Waffles are better than pancakes.
+Food | Is a smoothie a meal? | A smoothie counts as a meal. | A smoothie is just a drink.
+Food | Is soup a good dinner on its own? | Soup is a complete dinner. | Soup is only a side dish.
+Food | Should fries be dipped in a milkshake? | Fries dipped in a milkshake are great. | Fries and milkshakes should stay apart.
+Food | Is thin crust pizza better than deep dish? | Thin crust pizza is better. | Deep dish pizza is better.
+Food | Is coffee better than tea? | Coffee is better than tea. | Tea is better than coffee.
+Food | Is pumpkin spice overrated? | Pumpkin spice is overrated. | Pumpkin spice deserves its popularity.
+Food | Should peanut butter be crunchy rather than smooth? | Crunchy peanut butter is better. | Smooth peanut butter is better.
+Food | Is a salad still a salad if it has no lettuce? | A salad without lettuce is still a salad. | A salad needs leafy greens.
+Food | Is a strawberry milkshake better than a chocolate one? | Strawberry beats chocolate. | Chocolate beats strawberry.
+Food | Should restaurants serve smaller portions? | Restaurants should serve smaller portions. | Large portions are part of the value.
+Food | Is it fine to eat dessert before dinner? | Dessert first is perfectly fine. | Dessert must come after dinner.
+Food | Is sushi worth the price? | Sushi is worth paying for. | Sushi is overpriced.
+Food | Are hot sauces better than mild ones? | Food is better with hot sauce. | Mild flavors let food shine.
+Food | Is mac and cheese a side dish or a main course? | Mac and cheese is a main course. | Mac and cheese is a side dish.
+Food | Is white chocolate real chocolate? | White chocolate is real chocolate. | White chocolate is not real chocolate.
+Food | Should tomatoes be kept in the fridge? | Tomatoes belong in the fridge. | Tomatoes belong on the counter.
+Food | Is popcorn a proper snack for dinner? | Popcorn can be dinner. | Popcorn is never dinner.
+Food | Is a donut better than a bagel? | A donut is better than a bagel. | A bagel is better than a donut.
+Food | Should restaurants list calories on menus? | Menus should list calories. | Calories on menus ruin the meal.
+Food | Is a pickle a good snack on its own? | A pickle is a great snack. | A pickle is only a garnish.
+Food | Is it rude to put salt on food before tasting it? | Salting before tasting is rude to the cook. | Salting first is a personal choice.
+Food | Are grilled cheese sandwiches better with tomato soup? | Grilled cheese needs tomato soup. | Grilled cheese is best on its own.
+Food | Should pizza be eaten with a fork and knife? | A fork and knife is fine for pizza. | Pizza must be eaten by hand.
+Food | Is fruit a valid dessert? | Fruit is a real dessert. | Fruit is not dessert.
+Food | Is boxed mac and cheese better than homemade? | Boxed mac and cheese is better. | Homemade mac and cheese is better.
+
+# Home and daily routines.
+Home | Should you do the dishes right after dinner? | Dishes should be done right after dinner. | Dishes can wait until morning.
+Home | Is a messy desk a sign of creativity? | A messy desk shows creativity. | A messy desk shows disorganization.
+Home | Should you fold your laundry right away? | Laundry should be folded right away. | Laundry can live in the basket.
+Home | Is it better to rent than to buy a home? | Renting is the better choice. | Buying a home is the better choice.
+Home | Should houseplants have names? | Houseplants deserve names. | Naming houseplants is silly.
+Home | Are open floor plans better than separate rooms? | Open floor plans are better. | Separate rooms are better.
+Home | Is a dishwasher better than washing by hand? | A dishwasher is better. | Washing by hand is better.
+Home | Should the toilet paper roll be changed by whoever uses the last sheet? | Whoever finishes it must replace it. | Replacing it is everyone's job eventually.
+Home | Is it acceptable to keep holiday lights up all year? | Holiday lights can stay up all year. | Holiday lights must come down after the season.
+Home | Should you make guests take off their shoes? | Hosts should ask guests to remove shoes. | Guests should keep their shoes on.
+Home | Is a carpet better than hardwood floors? | Carpet is better. | Hardwood floors are better.
+Home | Should bedrooms have a TV? | A TV belongs in the bedroom. | Bedrooms should be screen-free.
+Home | Is it fine to sleep with the window open in winter? | An open window in winter is great for sleep. | Windows must be closed in winter.
+Home | Should chores be split evenly no matter who has time? | Chores should be split evenly. | Chores should be split by available time.
+Home | Is a robot vacuum worth it? | A robot vacuum is worth it. | A robot vacuum is a gimmick.
+Home | Should you have a junk drawer? | Every home needs a junk drawer. | Junk drawers should be banned.
+Home | Is a nap in the afternoon a good habit? | Afternoon naps are a good habit. | Afternoon naps ruin your sleep.
+Home | Is it better to live in the city than the countryside? | City living is better. | Countryside living is better.
+Home | Should kids have to make their own lunches? | Kids should make their own lunches. | Parents should make kids' lunches.
+Home | Is it fine to reuse a bath towel for a week? | A towel can be reused for a week. | Towels should be washed after a few uses.
+
+# Animals.
+Animals | Are birds just modern dinosaurs? | Birds are modern dinosaurs. | Birds and dinosaurs are different enough to keep apart.
+Animals | Would a lion beat a tiger in a fight? | A lion would win. | A tiger would win.
+Animals | Are fish good pets? | Fish are good pets. | Fish are not real pets.
+Animals | Is a hot dog a good costume for a dog? | Dogs look great in hot dog costumes. | Dogs should not wear costumes.
+Animals | Are chickens smarter than people think? | Chickens are surprisingly smart. | Chickens are not very smart.
+Animals | Should zoos exist? | Zoos do more good than harm. | Zoos should be phased out.
+Animals | Are octopuses the smartest animals in the sea? | Octopuses are the smartest sea animals. | Dolphins are smarter than octopuses.
+Animals | Are geese the most dangerous birds in the park? | Geese are the most dangerous park birds. | Geese are misunderstood.
+Animals | Would a bear beat a gorilla? | A bear would win. | A gorilla would win.
+Animals | Should pets be allowed in restaurants? | Pets should be allowed in restaurants. | Pets should stay out of restaurants.
+Animals | Are cats secretly plotting against us? | Cats are plotting against us. | Cats are just living their lives.
+Animals | Is a hamster a good first pet? | A hamster is a good first pet. | A hamster is a poor first pet.
+Animals | Are crows smarter than dogs? | Crows are smarter than dogs. | Dogs are smarter than crows.
+Animals | Should cats be kept indoors? | Cats should be kept indoors. | Cats should be allowed outside.
+Animals | Are spiders more helpful than harmful? | Spiders are more helpful than harmful. | Spiders are more trouble than they are worth.
+Animals | Is a penguin a better mascot than an owl? | A penguin is the better mascot. | An owl is the better mascot.
+Animals | Would a shark beat a crocodile? | A shark would win. | A crocodile would win.
+Animals | Are goats the funniest farm animal? | Goats are the funniest farm animal. | Another farm animal is funnier than goats.
+
+# Language and words.
+Language | Is it data with a long A or a short A? | It's pronounced day-ta. | It's pronounced da-ta.
+Language | Should emojis be used in work messages? | Emojis are fine in work messages. | Emojis are unprofessional at work.
+Language | Is "literally" acceptable as an intensifier? | Using literally for emphasis is fine. | Literally should only mean literally.
+Language | Should everyone learn a second language? | Everyone should learn a second language. | A second language should be optional.
+Language | Is texting "k" rude? | Replying "k" is rude. | Replying "k" is just efficient.
+Language | Should spelling be simplified? | English spelling should be simplified. | English spelling should stay as it is.
+Language | Is slang ruining language? | Slang is ruining language. | Slang keeps language alive.
+Language | Should cursive still be taught? | Schools should still teach cursive. | Cursive is no longer needed.
+Language | Is "y'all" the best plural you? | Y'all is the best plural you. | Another plural you is better.
+Language | Are puns the highest form of humor? | Puns are the highest form of humor. | Puns are the lowest form of humor.
+Language | Should voice messages replace texts? | Voice messages are better than texts. | Texts are better than voice messages.
+Language | Is it better to read the book before the movie? | Always read the book first. | Watching the movie first is fine.
+Language | Should dictionaries add new words every year? | Dictionaries should add new words yearly. | Dictionaries should be slow to add words.
+Language | Are acronyms making writing worse? | Acronyms make writing worse. | Acronyms make writing efficient.
+
+# Technology.
+Tech | Should kids under 13 have smartphones? | Kids under 13 should have smartphones. | Kids under 13 should not have smartphones.
+Tech | Is a physical keyboard better than a touchscreen? | Physical keyboards are better. | Touchscreens are better.
+Tech | Should social media require age verification? | Social media should require age verification. | Age verification on social media does more harm than good.
+Tech | Is AI art real art? | AI art is real art. | AI art is not real art.
+Tech | Should self-driving cars be allowed on all roads? | Self-driving cars should be allowed everywhere. | Self-driving cars need strict limits.
+Tech | Are smartwatches worth it? | Smartwatches are worth it. | Smartwatches are unnecessary.
+Tech | Should every home have a smart speaker? | Smart speakers make homes better. | Smart speakers are not worth the privacy cost.
+Tech | Is it better to buy a laptop than a desktop? | A laptop is the better buy. | A desktop is the better buy.
+Tech | Should passwords be replaced entirely? | Passwords should be replaced. | Passwords should stay.
+Tech | Are video calls better than phone calls? | Video calls are better. | Phone calls are better.
+Tech | Should apps be allowed to send push notifications by default? | Push notifications should be on by default. | Push notifications should be off by default.
+Tech | Is cloud storage safer than local storage? | Cloud storage is safer. | Local storage is safer.
+Tech | Should robots do household chores? | Robots should do household chores. | People should keep doing chores themselves.
+Tech | Will VR replace in-person meetings? | VR will replace many in-person meetings. | VR will never replace meeting in person.
+Tech | Should old phones be repaired instead of replaced? | Old phones should be repaired. | Replacing old phones is the better choice.
+Tech | Is it worth paying for ad-free streaming? | Ad-free streaming is worth paying for. | Ads are an acceptable price for cheaper streaming.
+Tech | Should schools teach coding to every student? | Every student should learn to code. | Coding should be an elective.
+Tech | Is tech making people less patient? | Tech is making people less patient. | Tech isn't to blame for impatience.
+Tech | Should you turn your camera on in online meetings? | Cameras should be on in meetings. | Cameras should be optional.
+Tech | Are group chats more stressful than helpful? | Group chats are more stressful than helpful. | Group chats are more helpful than stressful.
+Tech | Should streaming services share passwords freely? | Password sharing should be allowed. | Password sharing should be restricted.
+Tech | Is a paper map better than a GPS app? | A paper map is better. | A GPS app is better.
+Tech | Should AI write emails for you? | AI should write routine emails. | Emails should be written by people.
+Tech | Are e-readers better than paper books? | E-readers are better. | Paper books are better.
+
+# Everyday life and etiquette.
+Life | Should you tip for takeout? | You should tip for takeout. | Tipping is not needed for takeout.
+Life | Is it rude to text during dinner? | Texting during dinner is rude. | Texting during dinner is fine.
+Life | Should you wave at every car that lets you merge? | Always wave when someone lets you in. | A wave isn't required.
+Life | Is it okay to leave a voicemail? | Voicemails are still fine to leave. | Voicemails should be retired.
+Life | Is it better to pay with cash or card? | Paying with cash is better. | Paying with card is better.
+Life | Should you bring a gift to a party? | Always bring a gift to a party. | Gifts aren't needed for every party.
+Life | Is it acceptable to cancel plans last minute? | Cancelling last minute is acceptable. | Cancelling last minute is rude.
+Life | Should you hold the door for someone far away? | Hold the door even if they're far away. | Only hold the door if they're close.
+Life | Is it okay to read someone's book over their shoulder? | Reading over a shoulder is harmless. | Reading over a shoulder is rude.
+Life | Should you split the bill evenly at group dinners? | Split the bill evenly. | Everyone should pay for what they ordered.
+Life | Is it better to have a few close friends than many friends? | A few close friends is better. | Many friends is better.
+Life | Should you go to bed and wake up at the same time every day? | A fixed sleep schedule is best. | Flexible sleep is fine.
+Life | Is it rude to wear headphones while talking to someone? | Wearing headphones in a conversation is rude. | Wearing headphones is fine if you can hear.
+Life | Should you call before visiting a friend? | Always call before visiting. | Surprise visits are fine.
+Life | Is it fine to wear the same outfit two days in a row? | Repeating an outfit is fine. | Wear something new each day.
+Life | Should you go to the gym in the morning? | Morning workouts are best. | Evening workouts are best.
+Life | Is a long commute worth a bigger home? | A bigger home is worth a long commute. | A short commute beats a bigger home.
+Life | Is it rude to ask how much someone earns? | Asking about salary is rude. | Talking about salary should be normal.
+Life | Should you return a shopping cart every time? | Always return the shopping cart. | Leaving the cart is sometimes fine.
+Life | Is it better to plan a vacation in detail or wing it? | Plan the vacation in detail. | Wing the vacation.
+Life | Should you set multiple alarms in the morning? | Multiple alarms are smart. | One alarm is enough.
+Life | Is it okay to bring your own snacks to the movies? | Bringing snacks to the movies is fine. | Buy snacks at the theater.
+Life | Should you make small talk with strangers? | Small talk with strangers is good. | Strangers should be left alone.
+Life | Is a to-do list better on paper or on a phone? | Paper to-do lists are better. | Phone to-do lists are better.
+Life | Should you always RSVP to an invitation? | Always RSVP. | RSVPs are optional for casual invites.
+Life | Is it okay to regift a present? | Regifting is fine. | Regifting is tacky.
+Life | Should you tell a friend they have food in their teeth? | Always tell them. | Let them find out themselves.
+Life | Is it better to arrive at the airport three hours early? | Arrive three hours early. | Arriving that early is a waste of time.
+Life | Should you use your phone at the gym? | Phones are fine at the gym. | Phones should be put away at the gym.
+Life | Is it rude to leave a party without saying goodbye? | Leaving without goodbye is rude. | A quiet exit is fine.
+Life | Should you take your shoes off on a plane? | Taking off shoes on a plane is fine. | Shoes must stay on during a flight.
+Life | Is it better to wake up early on weekends? | Waking up early on weekends is better. | Weekends are for sleeping in.
+Life | Should you make your own coffee instead of buying it? | Make your own coffee. | Buying coffee is worth it.
+Life | Is it okay to wear sunglasses indoors? | Sunglasses indoors are fine. | Sunglasses belong outside.
+Life | Should you keep receipts for everything? | Keep every receipt. | Most receipts can be thrown away.
+Life | Is it better to live alone than with roommates? | Living alone is better. | Living with roommates is better.
+
+# Pop culture and entertainment.
+Pop culture | Are sequels usually worse than the original? | Sequels are usually worse. | Sequels are often as good or better.
+Pop culture | Should movies be shorter? | Most movies should be shorter. | Long movies are worth it.
+Pop culture | Is binge-watching better than weekly episodes? | Binge-watching is better. | Weekly episodes are better.
+Pop culture | Are reboots a good thing? | Reboots are a good thing. | Reboots should stop.
+Pop culture | Is it better to watch movies at home than in theaters? | Watching at home is better. | Theaters are better.
+Pop culture | Are superhero movies overdone? | Superhero movies are overdone. | Superhero movies still deserve their place.
+Pop culture | Should award shows be shorter? | Award shows should be much shorter. | Award shows are fine as they are.
+Pop culture | Is animation just for kids? | Animation is mostly for kids. | Animation is for everyone.
+Pop culture | Is reality TV good entertainment? | Reality TV is good entertainment. | Reality TV is a waste of time.
+Pop culture | Should a series end while it's still popular? | Series should end while popular. | Series should run as long as fans want.
+Pop culture | Are musicals better on stage than on screen? | Musicals are better on stage. | Musicals are better on screen.
+Pop culture | Is a cliffhanger ending fair to the audience? | Cliffhangers are fair. | Cliffhangers are unfair.
+Pop culture | Is horror the best movie genre? | Horror is the best genre. | Another genre is better than horror.
+Pop culture | Should movie trailers show less of the plot? | Trailers should show less. | Trailers are fine as they are.
+Pop culture | Is a laugh track bad for comedy shows? | Laugh tracks hurt comedy. | Laugh tracks help comedy.
+Pop culture | Are documentaries better than fiction? | Documentaries are better than fiction. | Fiction is better than documentaries.
+Pop culture | Should fans have a say in how stories end? | Fans should have a say. | Creators should decide alone.
+Pop culture | Is the villain often the best character? | The villain is often the best character. | The hero is usually the best character.
+
+# Music.
+Music | Is vinyl better than streaming? | Vinyl is better than streaming. | Streaming is better than vinyl.
+Music | Should you listen to albums in order? | Albums should be heard in order. | Shuffle is fine.
+Music | Is live music better than recorded music? | Live music is better. | Recorded music is better.
+Music | Should songs be shorter? | Songs should be shorter. | Longer songs are better.
+Music | Is it okay to sing along at a concert? | Singing along is part of the fun. | Let the band do the singing.
+Music | Are lyrics more important than the melody? | Lyrics matter more. | The melody matters more.
+Music | Should everyone learn an instrument? | Everyone should learn an instrument. | Learning an instrument should be optional.
+Music | Is music better with headphones or speakers? | Headphones are better. | Speakers are better.
+Music | Are cover songs ever better than the original? | Covers can beat the original. | The original is always better.
+Music | Is background music good for studying? | Music helps studying. | Studying needs silence.
+Music | Should concerts ban phones? | Concerts should ban phones. | Phones at concerts are fine.
+Music | Is the music of the past better than today's? | Older music is better. | Today's music is just as good.
+Music | Is karaoke fun for everyone? | Karaoke is fun for everyone. | Karaoke is only fun for some people.
+Music | Should radio still exist? | Radio still matters. | Radio is obsolete.
+
+# Games and sports.
+Games | Are video games a sport? | Competitive video games are a sport. | Video games are not a sport.
+Games | Is single-player better than multiplayer? | Single-player games are better. | Multiplayer games are better.
+Games | Should games have difficulty settings? | Every game should have difficulty settings. | Games should have one intended difficulty.
+Games | Is cheating at board games ever okay? | A little cheating is part of the fun. | Cheating is never okay.
+Games | Are board games better than video games? | Board games are better. | Video games are better.
+Games | Is Monopoly a good board game? | Monopoly is a good game. | Monopoly is a bad game.
+Games | Should video games be considered art? | Video games are art. | Video games are entertainment, not art.
+Games | Is it okay to read the rules during a game? | Reading rules mid-game is fine. | Know the rules before you play.
+Games | Should games have microtransactions? | Microtransactions are acceptable. | Microtransactions ruin games.
+Games | Is a controller better than a keyboard and mouse? | A controller is better. | Keyboard and mouse is better.
+Games | Are mobile games real games? | Mobile games are real games. | Mobile games are not real games.
+Games | Should you let kids win at games? | Let kids win sometimes. | Kids should earn every win.
+Games | Is chess the greatest game ever made? | Chess is the greatest game. | Another game is greater than chess.
+Games | Are puzzle games better than action games? | Puzzle games are better. | Action games are better.
+Sports | Should college athletes be paid? | College athletes should be paid. | College athletes should not be paid.
+Sports | Is golf a sport? | Golf is a sport. | Golf is a game, not a sport.
+Sports | Should instant replay be used in every sport? | Every sport should use instant replay. | Instant replay slows games down.
+Sports | Is it better to play sports than watch them? | Playing is better than watching. | Watching is better than playing.
+Sports | Should ties be allowed in sports? | Ties should be allowed. | Every game needs a winner.
+Sports | Is running a fun sport? | Running is fun. | Running is a chore.
+Sports | Should kids play competitive sports? | Kids should play competitive sports. | Kids' sports should not keep score.
+Sports | Is basketball more exciting than soccer? | Basketball is more exciting. | Soccer is more exciting.
+Sports | Should the Olympics add more sports? | The Olympics should add more sports. | The Olympics has enough sports.
+Sports | Should stadiums be funded by taxpayers? | Taxpayers should help fund stadiums. | Stadiums should be privately funded.
+Sports | Is it fine to switch favorite teams? | Switching teams is fine. | Fans should stay loyal.
+Sports | Should sports have salary caps? | Sports should have salary caps. | Salary caps should be removed.
+Sports | Is skateboarding a real sport? | Skateboarding is a real sport. | Skateboarding is a hobby.
+Sports | Should robots compete in sports? | Robots should have their own leagues. | Sports should stay human.
+
+# School and work.
+School | Should homework be banned? | Homework should be banned. | Homework is necessary.
+School | Should school start later in the morning? | School should start later. | School start times are fine.
+School | Should students wear uniforms? | Students should wear uniforms. | Students should choose their clothes.
+School | Are grades the best way to measure learning? | Grades measure learning well. | Grades are a poor measure of learning.
+School | Should phones be banned in classrooms? | Phones should be banned in class. | Phones can help in class.
+School | Should college be free? | College should be free. | College should not be free.
+School | Is group work better than solo work? | Group work is better. | Solo work is better.
+School | Should schools have a four-day week? | Schools should have a four-day week. | Schools should keep a five-day week.
+School | Should students grade their teachers? | Students should grade teachers. | Students should not grade teachers.
+School | Is a gap year a good idea? | A gap year is a good idea. | Students should go straight to college.
+School | Should schools teach personal finance? | Personal finance should be required. | Personal finance belongs at home.
+School | Is online school as good as in person? | Online school is as good. | In-person school is better.
+School | Should exams be open book? | Exams should be open book. | Exams should be closed book.
+School | Should recess be longer? | Recess should be longer. | Recess is long enough.
+School | Is memorization still useful? | Memorization is still useful. | Memorization is outdated.
+School | Should students pick their own classes? | Students should pick their classes. | Schools should set the classes.
+School | Should standardized tests be dropped? | Standardized tests should be dropped. | Standardized tests should stay.
+Work | Should the work week be four days? | Four-day work weeks should be standard. | Five-day work weeks should stay.
+Work | Are open offices a good idea? | Open offices are good. | Open offices are bad.
+Work | Should salaries be public? | Salaries should be public. | Salaries should stay private.
+Work | Is it okay to check work email on vacation? | Checking email on vacation is fine. | Vacations should be email-free.
+Work | Should meetings have a time limit? | Meetings should be capped. | Meetings should take as long as needed.
+Work | Is job hopping good for your career? | Job hopping helps your career. | Staying put helps your career.
+Work | Should unpaid internships be allowed? | Unpaid internships should be allowed. | Internships should always be paid.
+Work | Is passion more important than pay? | Passion matters more. | Pay matters more.
+Work | Should naps be allowed at work? | Naps at work should be allowed. | Naps belong at home.
+Work | Are dress codes outdated? | Dress codes are outdated. | Dress codes still matter.
+Work | Should managers be elected by their teams? | Teams should elect managers. | Managers should be appointed.
+Work | Is it better to work for a big company or a startup? | A big company is better. | A startup is better.
+Work | Should employers allow pets at work? | Pets should be allowed at work. | Pets should stay home.
+Work | Is a side hustle a good idea for everyone? | Everyone should have a side hustle. | Side hustles aren't for everyone.
+
+# Science, nature and space.
+Science | Should humans colonize Mars? | Humans should colonize Mars. | Humans should focus on Earth.
+Science | Is space exploration worth the money? | Space exploration is worth it. | The money is better spent on Earth.
+Science | Should we bring back extinct animals? | We should bring back extinct animals. | Extinct animals should stay extinct.
+Science | Is nuclear power the best clean energy? | Nuclear is the best clean energy. | Renewables are better than nuclear.
+Science | Should we try to contact aliens? | We should try to contact aliens. | We should stay quiet.
+Science | Is Pluto a planet? | Pluto is a planet. | Pluto is not a planet.
+Science | Should daylight saving time be abolished? | Daylight saving time should end. | Daylight saving time should stay.
+Science | Are cats liquid? | Cats are liquid. | Cats are solid.
+Science | Is a tomato a fruit or a vegetable? | A tomato is a fruit. | A tomato is a vegetable.
+Science | Should we build cities underwater? | Underwater cities are worth building. | Underwater cities are a bad idea.
+Science | Should genetically modified food be welcomed? | GM food should be welcomed. | GM food deserves caution.
+Science | Is the ocean more interesting than space? | The ocean is more interesting. | Space is more interesting.
+Science | Should everyone learn basic science? | Everyone should learn basic science. | Basic science should be optional.
+Science | Is it worth trying to live forever? | Trying to live forever is worth it. | Living forever is a bad goal.
+Science | Should we put mirrors in space to cool Earth? | Space mirrors are worth trying. | Space mirrors are too risky.
+Science | Is a hot dog stand on the moon a good business? | A moon hot dog stand would thrive. | A moon hot dog stand would fail.
+Science | Should zoos clone endangered animals? | Zoos should clone endangered animals. | Cloning isn't the answer.
+Science | Is a volcano scarier than an earthquake? | Volcanoes are scarier. | Earthquakes are scarier.
+Nature | Is the beach better than the mountains? | The beach is better. | The mountains are better.
+Nature | Is winter better than summer? | Winter is better. | Summer is better.
+Nature | Is rain relaxing? | Rain is relaxing. | Rain is gloomy.
+Nature | Should cities plant more trees instead of building parking? | More trees, less parking. | Parking is still needed.
+Nature | Is camping fun? | Camping is fun. | Camping is uncomfortable.
+Nature | Is fall the best season? | Fall is the best season. | Another season is better.
+Nature | Should lawns be replaced with wildflowers? | Lawns should become wildflower meadows. | Lawns should stay.
+Nature | Is a sunrise better than a sunset? | Sunrises are better. | Sunsets are better.
+Nature | Should national parks limit visitors? | National parks should limit visitors. | Parks should be open to everyone.
+Nature | Is snow more fun than sand? | Snow is more fun. | Sand is more fun.
+
+# Travel.
+Travel | Is a window seat better than an aisle seat? | The window seat is better. | The aisle seat is better.
+Travel | Is it better to travel alone or with friends? | Traveling alone is better. | Traveling with friends is better.
+Travel | Are road trips better than flights? | Road trips are better. | Flights are better.
+Travel | Should you pack light? | Always pack light. | Pack for every situation.
+Travel | Is it better to stay in a hotel than a rental home? | Hotels are better. | Rental homes are better.
+Travel | Should tourists learn some of the local language? | Tourists should learn some local words. | It's fine to get by in your own language.
+Travel | Is it better to visit cities or nature on vacation? | Cities make better vacations. | Nature makes better vacations.
+Travel | Are trains the best way to travel? | Trains are the best way to travel. | Another way to travel is better.
+Travel | Should you visit famous landmarks or hidden spots? | Famous landmarks are worth it. | Hidden spots are better.
+Travel | Is a staycation as good as a vacation? | A staycation is as good. | Getting away is better.
+Travel | Should you plan meals on a trip? | Plan where to eat. | Find food as you go.
+Travel | Is a cruise a good vacation? | Cruises are great vacations. | Cruises are overrated.
+Travel | Should you take photos or just enjoy the moment? | Take lots of photos. | Put the camera away.
+Travel | Is jet lag worth a long trip? | Long trips are worth the jet lag. | Short trips are better.
+
+# Fashion and style.
+Style | Are sneakers acceptable at formal events? | Sneakers are fine at formal events. | Formal events need formal shoes.
+Style | Are shorts acceptable at work? | Shorts are fine at work. | Shorts don't belong at work.
+Style | Is it better to buy fewer, nicer clothes? | Buy fewer, nicer clothes. | Buy more affordable clothes.
+Style | Are tattoos acceptable at every job? | Tattoos are fine at every job. | Some jobs can ask to cover tattoos.
+Style | Is matching your outfit to your partner cute? | Matching outfits are cute. | Matching outfits are cringe.
+Style | Should you follow fashion trends? | Following trends is fun. | Trends are a waste.
+Style | Are hats indoors rude? | Hats indoors are rude. | Hats indoors are fine.
+Style | Is comfort more important than style? | Comfort matters more. | Style matters more.
+Style | Should school dress codes be relaxed? | Dress codes should be relaxed. | Dress codes should stay strict.
+Style | Are crocs fashionable? | Crocs are fashionable. | Crocs are not fashionable.
+Style | Is wearing all black boring? | All black is boring. | All black is timeless.
+Style | Should you iron your clothes? | Clothes should be ironed. | Ironing is unnecessary.
+
+# Public policy and society (kept civil and two-sided).
+Public policy | Should voting be mandatory? | Voting should be mandatory. | Voting should be a choice.
+Public policy | Should the voting age be lowered to 16? | The voting age should be 16. | The voting age should stay at 18.
+Public policy | Should cities ban cars from downtown? | Downtowns should be car-free. | Cars should be allowed downtown.
+Public policy | Should plastic bags be banned? | Plastic bags should be banned. | Plastic bags should be allowed.
+Public policy | Should there be a universal basic income? | A universal basic income is a good idea. | A universal basic income is a bad idea.
+Public policy | Should libraries stay open 24 hours? | Libraries should be open 24 hours. | Libraries need normal hours.
+Public policy | Should junk food be taxed? | Junk food should be taxed. | Junk food should not be taxed.
+Public policy | Should there be a maximum work week by law? | The law should cap the work week. | Work hours should be up to people.
+Public policy | Should public parks have free Wi-Fi? | Parks should have free Wi-Fi. | Parks should be places to unplug.
+Public policy | Should cities build more bike lanes? | Cities need more bike lanes. | Cities have enough bike lanes.
+Public policy | Should fireworks be banned for private use? | Private fireworks should be banned. | Private fireworks should be allowed.
+Public policy | Should tipping be replaced by higher wages? | Tipping should be replaced by higher wages. | Tipping should stay.
+Public policy | Should every city have free public bathrooms? | Cities should provide free bathrooms. | Bathrooms should be provided by businesses.
+Public policy | Should there be a national nap time? | A national nap time is a great idea. | Naps should stay personal.
+Public policy | Should museums be free? | Museums should be free. | Museums should charge admission.
+Public policy | Should all new buildings have solar panels? | New buildings should have solar panels. | Solar panels should be optional.
+Public policy | Should speed limits be lowered in cities? | City speed limits should be lower. | City speed limits are fine.
+Public policy | Should the penny be discontinued? | The penny should be discontinued. | The penny should stay.
+Public policy | Should there be a tax on sugary drinks? | Sugary drinks should be taxed. | Sugary drinks should not be taxed.
+Public policy | Should community service be required to graduate? | Graduation should require community service. | Community service should be voluntary.
+Society | Is it better to be kind than honest? | Kindness matters more. | Honesty matters more.
+Society | Does money buy happiness? | Money buys happiness. | Money does not buy happiness.
+Society | Is social media good for friendships? | Social media helps friendships. | Social media hurts friendships.
+Society | Are people nicer in small towns? | People are nicer in small towns. | People are just as nice in cities.
+Society | Should everyone have a hobby? | Everyone should have a hobby. | Hobbies aren't for everyone.
+Society | Is it better to be a leader or a follower? | Being a leader is better. | Being a follower is underrated.
+Society | Is competition healthy? | Competition is healthy. | Competition does more harm than good.
+Society | Are influencers a real job? | Influencing is a real job. | Influencing is not a real job.
+Society | Is it better to save or to spend? | Saving is better. | Spending on experiences is better.
+Society | Should people retire early? | Early retirement is a good goal. | Working longer is better.
+Society | Is boredom good for you? | Boredom is good for you. | Boredom is a waste of time.
+Society | Are manners more important than ever? | Manners matter more than ever. | Manners matter less than they used to.
+Society | Is it better to be a generalist or a specialist? | Generalists do better. | Specialists do better.
+Society | Should adults still trick-or-treat? | Adults can trick-or-treat. | Trick-or-treating is for kids.
+
+# Philosophy and big questions.
+Philosophy | Is it better to know the future? | Knowing the future would be better. | Not knowing the future is better.
+Philosophy | Are people born good? | People are born good. | People learn to be good.
+Philosophy | Is luck more important than skill? | Luck matters more. | Skill matters more.
+Philosophy | Is a hot dog a taco? | A hot dog is a taco. | A hot dog is not a taco.
+Philosophy | Is it ever okay to lie? | Lying is sometimes okay. | Lying is never okay.
+Philosophy | Is the glass half full or half empty? | The glass is half full. | The glass is half empty.
+Philosophy | Should you follow your heart or your head? | Follow your heart. | Follow your head.
+Philosophy | Is time travel to the past a good idea? | Visiting the past would be worth it. | The past should be left alone.
+Philosophy | Is a ship still the same ship if every part is replaced? | It's the same ship. | It's a new ship.
+Philosophy | Is it better to be feared or loved? | Being loved is better. | Being feared is better.
+Philosophy | Are memories more valuable than possessions? | Memories are more valuable. | Possessions are more valuable.
+Philosophy | Is ignorance bliss? | Ignorance is bliss. | Knowledge is better.
+Philosophy | Is perfection worth chasing? | Perfection is worth chasing. | Good enough is better.
+Philosophy | Is free will real? | Free will is real. | Free will is an illusion.
+Philosophy | Would immortality be a blessing? | Immortality would be a blessing. | Immortality would be a curse.
+Philosophy | Is a promise to yourself as binding as one to others? | Promises to yourself are just as binding. | Promises to others matter more.
+
+# More hypotheticals.
+Hypothetical | Would you rather be able to talk to animals or speak every language? | Talking to animals is better. | Speaking every language is better.
+Hypothetical | Would you rather live without music or without movies? | Living without movies is easier. | Living without music is easier.
+Hypothetical | Would you rather be always ten minutes late or twenty minutes early? | Ten minutes late is better. | Twenty minutes early is better.
+Hypothetical | Would it be better to live in the past or the future? | The past would be better. | The future would be better.
+Hypothetical | Would you rather have a rewind button or a pause button for life? | A rewind button is better. | A pause button is better.
+Hypothetical | Would you rather explore space or the deep ocean? | Space is the better adventure. | The deep ocean is the better adventure.
+Hypothetical | Would you rather be the funniest or the smartest person in the room? | Being the funniest is better. | Being the smartest is better.
+Hypothetical | Would you rather never sleep or never eat? | Never sleeping is better. | Never eating is better.
+Hypothetical | Would you rather have a pet dragon or a pet unicorn? | A pet dragon is better. | A pet unicorn is better.
+Hypothetical | Should you take a guaranteed million or a coin flip for ten million? | Take the guaranteed million. | Flip the coin.
+Hypothetical | Would you rather live on a houseboat or in a treehouse? | A houseboat is better. | A treehouse is better.
+Hypothetical | Would you rather teleport or read minds? | Teleporting is better. | Reading minds is better.
+Hypothetical | Would you rather be famous or rich? | Being famous is better. | Being rich is better.
+Hypothetical | Would you rather fight a giant chicken or ten small ones? | One giant chicken is easier. | Ten small chickens are easier.
+Hypothetical | Would you rather live without the internet or without air conditioning? | Living without the internet is easier. | Living without air conditioning is easier.
+Hypothetical | If animals could talk, would cats be the rudest? | Cats would be the rudest. | Another animal would be ruder.
+Hypothetical | Would you rather only eat breakfast foods or only dinner foods forever? | Breakfast foods forever. | Dinner foods forever.
+Hypothetical | Would you rather have super strength or super speed? | Super strength is better. | Super speed is better.
+Hypothetical | Would robots make better teachers than humans? | Robots would make better teachers. | Humans make better teachers.
+Hypothetical | Would you rather be a wizard or a superhero? | A wizard is better. | A superhero is better.
+Hypothetical | Would you rather know how you die or when you die? | Knowing how is better. | Knowing when is better.
+Hypothetical | Should we put a city on the moon before Mars? | Build on the moon first. | Go straight to Mars.
+Hypothetical | Would a world without money work? | A world without money could work. | A world without money would fail.
+Hypothetical | Would you rather have unlimited free travel or unlimited free food? | Unlimited travel is better. | Unlimited food is better.
+
+# Holidays and celebrations.
+Holidays | Is New Year's Eve overrated? | New Year's Eve is overrated. | New Year's Eve is worth celebrating.
+Holidays | Should birthdays have surprise parties? | Surprise parties are great. | Surprise parties are stressful.
+Holidays | Is Thanksgiving food overrated? | Thanksgiving food is overrated. | Thanksgiving food is the best.
+Holidays | Should you open presents on Christmas Eve? | Open presents on Christmas Eve. | Wait until Christmas morning.
+Holidays | Is Valentine's Day worth celebrating? | Valentine's Day is worth it. | Valentine's Day is overrated.
+Holidays | Should costumes be required at Halloween parties? | Costumes should be required. | Costumes should be optional.
+Holidays | Is a real tree better than a fake one? | A real tree is better. | A fake tree is better.
+Holidays | Should New Year's resolutions be made? | Resolutions are worth making. | Resolutions are pointless.
+Holidays | Is it okay to skip family holidays? | Skipping family holidays is fine. | Family holidays are a must.
+Holidays | Is homemade candy better than store-bought on Halloween? | Homemade is better. | Store-bought is better.
+
+# Art, books and creativity.
+Arts | Is modern art real art? | Modern art is real art. | Modern art is overrated.
+Arts | Are graphic novels real literature? | Graphic novels are real literature. | Graphic novels are not literature.
+Arts | Should books have audio versions read by their authors? | Authors should read their audiobooks. | Professional narrators are better.
+Arts | Is poetry still relevant? | Poetry is still relevant. | Poetry is outdated.
+Arts | Should graffiti be considered art? | Graffiti is art. | Graffiti is vandalism.
+Arts | Is it okay to judge a book by its cover? | Judging a book by its cover is fine. | Covers don't tell you anything.
+Arts | Should classic books be required reading? | Classics should be required. | Students should choose what they read.
+Arts | Are audiobooks real reading? | Audiobooks count as reading. | Audiobooks don't count as reading.
+Arts | Is photography as much an art as painting? | Photography is as much an art. | Painting is more of an art.
+Arts | Should art be judged by effort or result? | Effort matters most. | Only the result matters.
+Arts | Is fan fiction real writing? | Fan fiction is real writing. | Fan fiction is not real writing.
+Arts | Are museums better in person or online? | In person is better. | Online is better.
+Arts | Should you finish a book you're not enjoying? | Always finish the book. | Stop reading if you're not enjoying it.
+Arts | Is a short story better than a novel? | Short stories are better. | Novels are better.
+
+# Health and habits.
+Health | Is it better to work out at home or at a gym? | Home workouts are better. | Gym workouts are better.
+Health | Should everyone walk 10,000 steps a day? | 10,000 steps a day is a good goal. | 10,000 steps is an arbitrary number.
+Health | Is skipping breakfast healthy? | Skipping breakfast is fine. | Skipping breakfast is unhealthy.
+Health | Should screens be off an hour before bed? | Screens should be off an hour before bed. | Screens before bed are fine.
+Health | Is coffee good for you? | Coffee is good for you. | Coffee is bad for you.
+Health | Are standing desks worth it? | Standing desks are worth it. | Standing desks are overrated.
+Health | Is it better to eat three meals or many small ones? | Three meals is better. | Many small meals is better.
+Health | Should you track your sleep? | Tracking sleep helps. | Tracking sleep causes stress.
+Health | Is stretching before exercise necessary? | Stretching first is necessary. | Stretching first is optional.
+Health | Is a cold shower good for you? | Cold showers are good for you. | Cold showers are pointless suffering.
+Health | Should schools serve only healthy food? | Schools should serve only healthy food. | Schools should offer some treats.
+Health | Is a long walk better than a short run? | A long walk is better. | A short run is better.

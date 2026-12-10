@@ -99,6 +99,72 @@ class ArenaEngineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["scorecard"], self.engine.verdict.scorecard.model_dump())
             self.assertNotIn("PRIVATE", str(result))
 
+    async def test_first_prompt_updates_the_pending_deadline_and_rejoin_state(self):
+        for remaining in (120, 30):
+            with self.subTest(remaining=remaining):
+                self.setUp()
+                player, opponent = self.players
+                self.engine.prompt_deadline = original = datetime.now(timezone.utc) + timedelta(seconds=remaining)
+                first, other = Socket(), Socket()
+                self.engine.connections.update({player: first, opponent: other})
+                self.engine.joined.update(self.players)
+                reader = asyncio.create_task(self.engine.receive_messages(player, first, ConnectionActivity()))
+                waiting = asyncio.create_task(self.engine.generate_turn(opponent, "opening"))
+                try:
+                    await asyncio.sleep(0)
+                    timeout = self.engine.prompt_timeouts[opponent]
+                    original_timeout = timeout.when()
+                    await first.messages.put({"type": "SUBMIT_PROMPT", "payload": {"prompt": " "}})
+                    error = await asyncio.wait_for(first.sent.get(), 1)
+                    self.assertEqual(error["type"], "ERROR")
+                    self.assertEqual(self.engine.prompt_deadline, original)
+                    self.assertTrue(other.sent.empty())
+
+                    before = datetime.now(timezone.utc)
+                    await first.messages.put({"type": "SUBMIT_PROMPT", "payload": {"prompt": "Private draft"}})
+                    ready = await asyncio.wait_for(other.sent.get(), 1)
+                    deadline = self.engine.prompt_deadline
+                    self.assertEqual(ready, {
+                        "type": "PLAYER_READY", "payload": {"side": self.engine.sides[player], "deadline": deadline.isoformat()},
+                    })
+                    if remaining > 60:
+                        self.assertGreaterEqual(deadline, before + timedelta(seconds=60))
+                        self.assertLessEqual(deadline, datetime.now(timezone.utc) + timedelta(seconds=60))
+                        self.assertLess(timeout.when(), original_timeout)
+                    else:
+                        self.assertEqual(deadline, original)
+                        self.assertEqual(timeout.when(), original_timeout)
+
+                    rejoined = Socket()
+                    self.engine.connections[opponent] = rejoined
+                    self.engine.joined.discard(opponent)
+                    await self.engine.acknowledge_join(opponent, rejoined)
+                    state = rejoined.sent.get_nowait()["payload"]
+                    self.assertEqual(state["deadline"], deadline.isoformat())
+                    self.assertEqual(state["ready"], [self.engine.sides[player]])
+                finally:
+                    reader.cancel()
+                    waiting.cancel()
+                    await asyncio.gather(reader, waiting, return_exceptions=True)
+
+    async def test_shortened_deadline_stops_an_opening_wait(self):
+        player, opponent = self.players
+        self.engine.OPPONENT_READY_WINDOW_SECONDS = 0
+        socket = Socket()
+        self.engine.connections[player] = socket
+        self.engine.joined.add(player)
+        reader = asyncio.create_task(self.engine.receive_messages(player, socket, ConnectionActivity()))
+        waiting = asyncio.create_task(self.engine.generate_turn(opponent, "opening"))
+        try:
+            await asyncio.sleep(0)
+            await socket.messages.put({"type": "SUBMIT_PROMPT", "payload": {"prompt": "Accepted"}})
+            with self.assertRaises(PromptDeadlineExpired):
+                await asyncio.wait_for(waiting, 1)
+        finally:
+            reader.cancel()
+            waiting.cancel()
+            await asyncio.gather(reader, waiting, return_exceptions=True)
+
     async def test_expired_prompt_does_not_start_inference(self):
         self.engine.prompt_deadline = datetime.now(timezone.utc) - timedelta(seconds=1)
         with self.assertRaises(PromptDeadlineExpired):

@@ -185,6 +185,11 @@ export default function QueueProvider({ children }: { children: ReactNode }) {
             publish({ ...initial, phase: "idle", error: message });
             return "device";
           }
+          if (code === "IN_LOBBY") {
+            // A custom lobby stays open while its members browse the rest of the site.
+            publish({ ...initial, phase: "idle", error: "You’re in a custom lobby. Leave it on the Custom lobby page to join the queue." });
+            return null;
+          }
           if (code === "NOT_FOUND" || code === "TAG_REQUIRED" || code === "CHALLENGE_ALREADY_COMPLETED") {
             const message = code === "NOT_FOUND" ? "That arena is no longer available. Choose an arena from the refreshed list."
               : code === "TAG_REQUIRED" ? "Create your tag to join the queue." : "You’ve already completed today’s challenge.";

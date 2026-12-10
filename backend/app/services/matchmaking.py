@@ -4,6 +4,7 @@ import random
 import time
 from uuid import UUID, uuid4
 from collections import deque, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -17,7 +18,6 @@ from app.schemas.schemas import QueueMode, QueueStatus
 from app.services.arena import BYOM_ARENA, BYOM_ARENA_ID
 from app.services.async_challenges import AsyncChallengeService
 from app.services.bilc_connections import BilcConnections
-from app.services.bilc_rules import SizeClass, class_distance
 from app.services.challenge import today
 from app.services.exceptions import AlreadyMatchedError, AlreadyQueuedError, AsyncNotAvailableError
 
@@ -31,8 +31,10 @@ CLOUD_QUEUE_ID = UUID("00000000-0000-4000-8000-0000000c10d0")
 CLOUD_KEY: QueueKey = (CLOUD_QUEUE_ID, None)
 DAILY_QUEUE_ID = UUID("00000000-0000-4000-8000-00000000da11")
 
-# How long a BYOM player waits for their own size class before neighboring classes are allowed.
-BYOM_WIDEN_AFTER = 30.0
+# Like the cloud queue: players within this much Elo pair at once, anyone once either has waited
+# this long. Model size plays no part.
+ELO_WINDOW = 50
+WIDEN_AFTER = 15.0
 
 # Asynchronous challenges (PROTOCOL.md): a Cloud or Quick Queue player may post one after waiting
 # ASYNC_OFFER_AFTER seconds, and one left alone in those queues for ASYNC_GUEST_AFTER answers one.
@@ -46,9 +48,9 @@ ASYNC_SWEEP_EVERY = 30.0
 class ByomEntry:
     user_id: UUID
     device_id: UUID | None  # a BILC device, or
-    size_class: SizeClass
+    elo: int  # on the BYOM ladder
     joined_at: float  # time.monotonic()
-    endpoint_id: UUID | None = None  # a saved endpoint (BYOK), which is always ready and counts as large
+    endpoint_id: UUID | None = None  # a saved endpoint (BYOK), which is always ready
     device_model: str | None = None  # which of the device's offered models plays (`HELLO.models`)
 
 
@@ -61,20 +63,17 @@ class QueueEntry:
     model_id: UUID | None = None  # the model the player picked; None for Quick Queue
 
 
-def pair_byom(entries: list[ByomEntry], now: float, widen_after: float = BYOM_WIDEN_AFTER) -> list[tuple[ByomEntry, ByomEntry]]:
-    """Pair BYOM players, longest-waiting first: within a size class, or with a neighboring class
-    once either of the two has waited `widen_after` seconds. `entries` is in join order."""
+def pair_byom(entries: list[ByomEntry], now: float) -> list[tuple[ByomEntry, ByomEntry]]:
+    """Pair BYOM players by Elo, longest-waiting first: within `ELO_WINDOW` at once, or anyone once
+    either of the two has waited `WIDEN_AFTER` seconds. `entries` is in join order."""
     waiting = list(entries)
     pairs = []
     while waiting:
         first = waiting.pop(0)
-        partner = next((other for other in waiting if other.size_class == first.size_class), None)
-        if partner is None:
-            partner = next((
-                other for other in waiting
-                if class_distance(first.size_class, other.size_class) == 1
-                and now - min(first.joined_at, other.joined_at) >= widen_after
-            ), None)
+        partner = next((
+            other for other in waiting
+            if abs(first.elo - other.elo) < ELO_WINDOW or now - min(first.joined_at, other.joined_at) > WIDEN_AFTER
+        ), None)
         if partner is not None:
             waiting.remove(partner)
             pairs.append((first, partner))
@@ -84,7 +83,7 @@ def pair_byom(entries: list[ByomEntry], now: float, widen_after: float = BYOM_WI
 class Matchmaker:
     def __init__(self, bilc: BilcConnections | None = None):
         self.bilc = bilc if bilc is not None else BilcConnections()
-        # BYOM players wait here instead of `queues`: they pair by device size class (`pair_byom`).
+        # BYOM players wait here instead of `queues`: they pair by BYOM-ladder Elo (`pair_byom`).
         self.byom_queue: list[ByomEntry] = []
         # Every cloud player waits in CLOUD_KEY, or (DAILY_QUEUE_ID, day) for today's challenge, so any two
         # can meet whatever models they picked; each keeps their own.
@@ -95,6 +94,8 @@ class Matchmaker:
         self.engines: dict[UUID, GameEngine] = {}       # dict[match_id, engine]
         self.tasks: dict[UUID, asyncio.Task[None]] = {} # dict[match_id, async task]
         self.last_sweep = 0.0
+        # Told (lobby_id, match_id) when a custom lobby's match ends (`LobbyService.match_ended`).
+        self.on_lobby_match_end: Callable[[UUID, UUID], None] | None = None
 
     async def run(self):
         while True:
@@ -296,6 +297,11 @@ class Matchmaker:
 
             self.engines.pop(game.match_id, None)
             self.tasks.pop(game.match_id, None)
+            if getattr(game, "lobby_id", None) is not None and self.on_lobby_match_end is not None:
+                try:
+                    self.on_lobby_match_end(game.lobby_id, game.match_id)
+                except Exception:
+                    logger.exception("Match %s: couldn't return its lobby to waiting", game.match_id)
 
     async def close(self) -> None:
         """Await match cancellation before disposing the database."""
@@ -332,12 +338,12 @@ class Matchmaker:
             self.queued_users[user_id] = QueueEntry(key, "daily" if challenge_day else "model", joined_at,
                                                     model_display_name, model_id)
 
-    def register_byom(self, user_id: UUID, device_id: UUID | None, size_class: SizeClass,
+    def register_byom(self, user_id: UUID, device_id: UUID | None, elo: int,
                       endpoint_id: UUID | None = None, device_model: str | None = None) -> None:
         """Queue for the BYOM arena with one of the user's devices (the route checked it's idle) or
         saved endpoints."""
         self.check_free(user_id)
-        self.byom_queue.append(ByomEntry(user_id, device_id, size_class, time.monotonic(), endpoint_id, device_model))
+        self.byom_queue.append(ByomEntry(user_id, device_id, elo, time.monotonic(), endpoint_id, device_model))
         self.queued_users[user_id] = QueueEntry(BYOM_KEY, "byom", time.time(), BYOM_ARENA.display_name)
 
     def check_free(self, user_id: UUID) -> None:

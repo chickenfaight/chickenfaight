@@ -4,8 +4,7 @@ import re
 from typing import Any, Literal
 
 SizeClass = Literal["small", "medium", "large"]
-# Ordered smallest first; matchmaking widens to the neighbors in this order.
-SIZE_CLASSES: tuple[SizeClass, ...] = ("small", "medium", "large")
+# Shown with each device model; matchmaking ignores it and pairs by Elo.
 
 SMALL_BELOW = 8e9      # under 8B parameters
 LARGE_ABOVE = 30e9     # over 30B parameters
@@ -32,10 +31,6 @@ def size_class(model: dict[str, Any] | None) -> SizeClass:
     if count is None or count > LARGE_ABOVE:
         return "large"
     return "small" if count < SMALL_BELOW else "medium"
-
-
-def class_distance(a: SizeClass, b: SizeClass) -> int:
-    return abs(SIZE_CLASSES.index(a) - SIZE_CLASSES.index(b))
 
 
 def parse_version(version: str) -> tuple[int, int, int] | None:

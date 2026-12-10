@@ -86,6 +86,7 @@ export default function MatchDetail({ matchId }: { matchId: string }) {
         <h1 id="match-title" className="headline text-5xl">{HEADING[match.outcome]}</h1>
         <span className={`stat rounded-control border px-3 py-1 text-base ${OUTCOME_COLOR[match.outcome]}`}>{OUTCOME_LABEL[match.outcome]}</span>
         {change !== null && <span className={`stat text-2xl ${eloChangeColor(change)}`}>{formatEloChange(change)}</span>}
+        {match.custom && <span className="text-sm text-ink-muted">Custom debate · unranked</span>}
       </div>
       <p className="mt-3 wrap-anywhere text-lg font-semibold">{match.topic ?? "Topic removed"}</p>
       <div className="well mt-6 px-5 py-5"><FaceOff you={player(match, match.you)} opponent={player(match, otherSide(match.you))} label="Who debated" /></div>

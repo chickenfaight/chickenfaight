@@ -39,7 +39,7 @@ class UserRepository:
             .join(Match, Match.id == MatchParticipant.match_id)
             .join(MatchCategoryScore, MatchCategoryScore.match_id == Match.id)
             .where(MatchParticipant.user_id == user_id, Match.status == MatchStatus.COMPLETED,
-                   Match.end_reason == "judged")
+                   Match.end_reason == "judged", Match.custom.is_(False))
             .subquery()
         )
         statement = (

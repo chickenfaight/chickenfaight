@@ -85,6 +85,7 @@ class MatchHistoryService:
             winner_side=match.winner_side,
             end_reason=match.end_reason,
             challenge_day=match.challenge_day,
+            custom=match.custom,
             you=you.side,
             outcome=outcome_for(match, you),
             # Only the caller's own: an opponent's BYOM model is theirs to keep quiet about.

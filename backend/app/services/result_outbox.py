@@ -22,6 +22,8 @@ def encode(report: MatchReport) -> str:
     payload = asdict(report)
     if not report.rated_surrender:
         del payload['rated_surrender']
+    if not report.custom:
+        del payload['custom']
     payload['result'] = {key: report.result[key] for key in
                          ('status', 'winner', 'end_reason', 'reason', 'arguments', 'turns') if key in report.result}
     if 'arguments' in report.result:
@@ -33,6 +35,8 @@ def encode(report: MatchReport) -> str:
         payload['result']['scorecard'] = scorecard.model_dump(mode='json')
     payload['sides'] = {str(key): value for key, value in report.sides.items()}
     payload['model_names'] = {str(key): value for key, value in report.model_names.items()}
+    for key in ('bilc_models', 'endpoint_ids'):
+        payload[key] = {str(user_id): str(model_id) for user_id, model_id in getattr(report, key).items()}
     return json.dumps(payload, default=lambda value: list(value) if isinstance(value, frozenset) else str(value))
 
 
@@ -42,6 +46,8 @@ def decode(raw: str) -> MatchReport:
         value[key] = UUID(value[key]) if value[key] else None
     value['sides'] = {UUID(key): side for key, side in value['sides'].items()}
     value['model_names'] = {UUID(key): name for key, name in value['model_names'].items()}
+    for key in ('bilc_models', 'endpoint_ids'):  # absent in results journaled before they existed
+        value[key] = {UUID(user_id): UUID(model_id) for user_id, model_id in value.get(key, {}).items()}
     value['ended_at'] = datetime.fromisoformat(value['ended_at'])
     value['challenge_day'] = date.fromisoformat(value['challenge_day']) if value['challenge_day'] else None
     value['truncated'] = frozenset(value['truncated'])

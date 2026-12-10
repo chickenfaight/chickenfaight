@@ -19,6 +19,8 @@ from app.models import InferenceAdapter, Ladder, Model, Provider, Rating, User
 from app.models.ladder_rating import BYOM_LADDER_SLUG, CLOUD_LADDER_SLUG
 from sqlalchemy import select
 from app.services.bilc_connections import BilcConnections
+from app.services.lobbies import LobbyService
+from app.services.social import SocialHub
 from app.services.bilc_releases import BilcReleases
 from app.services.matchmaking import Matchmaker
 from database_safety import require_test_database
@@ -112,6 +114,8 @@ async def client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
     app.state.bilc_connections = BilcConnections(record_hello=AsyncMock())
     app.state.bilc_releases = BilcReleases(fetch=AsyncMock(return_value=None))  # never calls GitHub
     app.state.matchmaker = Matchmaker(bilc=app.state.bilc_connections)
+    app.state.social = SocialHub()
+    app.state.lobbies = LobbyService(app.state.social)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         yield http
     app.dependency_overrides.clear()

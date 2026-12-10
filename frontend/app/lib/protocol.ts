@@ -180,12 +180,18 @@ export function parseChicken(data: unknown): Chicken {
 
 // A player's BYOM model on their profile: never a URL or machine detail. `id` is the device model's or
 // endpoint's, for its owner's Customize and Remove.
-export type ProfileModel = { id: string; kind: "device" | "endpoint"; name: string; model: string; chicken: Chicken; device_name: string | null };
+// `wins` and `losses`: its record in decided matches since matches began recording it.
+export type ProfileModel = { id: string; kind: "device" | "endpoint"; name: string; model: string; chicken: Chicken; device_name: string | null; wins: number; losses: number };
+
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+}
 
 function parseProfileModels(data: unknown): ProfileModel[] {
   if (!Array.isArray(data)) return [];
   return data.flatMap((item) => isObject(item) && typeof item.id === "string" && (item.kind === "device" || item.kind === "endpoint") && typeof item.name === "string" && typeof item.model === "string"
-    ? [{ id: item.id, kind: item.kind, name: item.name, model: item.model, chicken: parseChicken(item.chicken), device_name: typeof item.device_name === "string" ? item.device_name : null }]
+    ? [{ id: item.id, kind: item.kind, name: item.name, model: item.model, chicken: parseChicken(item.chicken), device_name: typeof item.device_name === "string" ? item.device_name : null,
+        wins: count(item.wins), losses: count(item.losses) }]
     : []);
 }
 
@@ -322,7 +328,9 @@ function parseScoreAverages(data: unknown): ScoreAverages | null {
 // A player's public profile and Elo on this ladder, before and after sides are assigned.
 export type ArenaParticipant = { user_id: string; user: UserPublic | null; elo: number | null; league: Tier | null; title: string | null; frame: string | null };
 // `chicken`: the playing BYOM model's chicken; null for a cloud model, drawn as a robot chicken.
-export type ArenaPlayer = ArenaParticipant & { side: Side; chicken: Chicken | null };
+// `model`: the model playing for them (never a URL or key); null if the server couldn't load it.
+export type ArenaModel = { kind: "cloud" | "device" | "endpoint"; name: string; model: string };
+export type ArenaPlayer = ArenaParticipant & { side: Side; chicken: Chicken | null; model: ArenaModel | null };
 // A debate has two rounds: opening statements, then responses ("rebuttal" on the wire).
 export type Round = "opening" | "rebuttal";
 export const ROUNDS: readonly Round[] = ["opening", "rebuttal"];
@@ -343,13 +351,16 @@ export type ArenaResult = {
   turns: ArenaTurn[];
   participants: ArenaRatingChange[];
 };
+// `you` is null for a spectator (a custom lobby member watching); `custom`: an unranked lobby match.
+// `ready`: sides whose prompt is already in; `judge`: a custom lobby host's own judge model, else null.
 // `async`: "host" while posting an asynchronous challenge, "guest" when answering one (PROTOCOL.md, "Asynchronous challenges").
 export type AsyncRole = "host" | "guest";
-export type MatchState = { model_display_name: string; topic: ArenaTopic; you: Side; deadline: string | null; challenge: MatchChallenge | null; participants: ArenaPlayer[]; async: AsyncRole | null };
-export type SideSelectionState = { match_id: string; model_display_name: string; topic: ArenaTopic; deadline: string };
+export type MatchState = { model_display_name: string; topic: ArenaTopic; you: Side | null; spectating: boolean; custom: boolean; deadline: string | null; challenge: MatchChallenge | null; participants: ArenaPlayer[]; ready: Side[]; judge: { name: string; model: string } | null; async: AsyncRole | null };
+export type SideSelectionState = { match_id: string; model_display_name: string; topic: ArenaTopic; deadline: string; spectating: boolean; custom: boolean };
 export type MatchMessage =
   | { type: "SIDE_SELECTION_OPEN"; payload: SideSelectionState }
   | { type: "MATCH_INTRO" | "MATCH_STATE"; payload: MatchState }
+  | { type: "PLAYER_READY"; payload: { side: Side; deadline?: string } }
   | { type: "TURN_PROGRESS"; payload: { side: Side; phase: Round; chars: number; done: boolean } }
   | { type: "ROUND_REVEAL"; payload: { phase: Round; turns: Record<Side, string>; deadline: string } }
   | { type: "JUDGING"; payload: Record<string, unknown> }
@@ -387,10 +398,16 @@ function parseArenaParticipant(entry: Record<string, unknown> & { user_id: strin
     league: tierOrNull(entry.league), title: typeof entry.title === "string" ? entry.title : null, frame: typeof entry.frame === "string" ? entry.frame : null };
 }
 
+function parseArenaModel(value: unknown): ArenaModel | null {
+  if (!record(value) || !["cloud", "device", "endpoint"].includes(String(value.kind)) || typeof value.name !== "string" || typeof value.model !== "string") return null;
+  return { kind: value.kind as ArenaModel["kind"], name: value.name, model: value.model };
+}
+
 function parseArenaPlayers(value: unknown): ArenaPlayer[] {
   return parseList(value, (entry) => {
     if (!side(entry.side)) throw new Error("Invalid participant");
-    return { ...parseArenaParticipant(entry), side: entry.side, chicken: entry.chicken == null ? null : parseChicken(entry.chicken) };
+    return { ...parseArenaParticipant(entry), side: entry.side, chicken: entry.chicken == null ? null : parseChicken(entry.chicken),
+      model: parseArenaModel(entry.model) };
   });
 }
 
@@ -413,14 +430,23 @@ export function parseMatchMessage(raw: string): MatchMessage {
       if (typeof p.match_id === "string" && typeof p.model_display_name === "string" && p.model_display_name.trim()
         && arenaTopic(p.topic) && deadline(p.deadline)) {
         return { type: data.type, payload: { match_id: p.match_id, model_display_name: p.model_display_name,
-          topic: p.topic, deadline: p.deadline } };
+          topic: p.topic, deadline: p.deadline, spectating: p.spectating === true, custom: p.custom === true } };
       }
       break;
     case "MATCH_INTRO": case "MATCH_STATE":
-      if (typeof p.model_display_name === "string" && p.model_display_name.trim() && arenaTopic(p.topic) && side(p.you)
+      if (typeof p.model_display_name === "string" && p.model_display_name.trim() && arenaTopic(p.topic)
+        && (side(p.you) || (p.you === null && p.spectating === true))
         && (p.deadline === null || (data.type === "MATCH_STATE" && deadline(p.deadline)))) {
-        return { type: data.type, payload: { model_display_name: p.model_display_name, topic: p.topic, you: p.you, deadline: p.deadline, challenge: parseChallenge(p.challenge), participants: parseArenaPlayers(p.participants),
+        return { type: data.type, payload: { model_display_name: p.model_display_name, topic: p.topic, you: p.you, spectating: p.spectating === true,
+          custom: p.custom === true, deadline: p.deadline, challenge: parseChallenge(p.challenge), participants: parseArenaPlayers(p.participants),
+          ready: Array.isArray(p.ready) ? p.ready.filter(side) : [],
+          judge: record(p.judge) && typeof p.judge.name === "string" && typeof p.judge.model === "string" ? { name: p.judge.name, model: p.judge.model } : null,
           async: p.async === "host" || p.async === "guest" ? p.async : null } };
+      }
+      break;
+    case "PLAYER_READY":
+      if (side(p.side) && (p.deadline === undefined || deadline(p.deadline))) {
+        return { type: data.type, payload: { side: p.side, ...(p.deadline && { deadline: p.deadline }) } };
       }
       break;
     case "TURN_PROGRESS":
@@ -554,7 +580,7 @@ export type MatchOutcome = "win" | "loss" | "void";
 export type MatchParticipant = { side: Side; user: UserPublic | null; elo_before: number | null; elo_after: number | null };
 export type MatchSummary = {
   id: string; topic: string | null; status: "completed" | "forfeited" | "voided"; winner_side: Side | null; end_reason: string;
-  challenge_day: string | null; you: Side; outcome: MatchOutcome; model: string | null; participants: MatchParticipant[]; ended_at: string;
+  challenge_day: string | null; custom: boolean; you: Side; outcome: MatchOutcome; model: string | null; participants: MatchParticipant[]; ended_at: string;
 };
 export type MatchTurn = { id: string; index: number; side: Side; phase: string; content: string; truncated: boolean };
 export type MatchDetail = MatchSummary & { pro_position: string | null; con_position: string | null; verdict_reasoning: string | null; scorecard: Scorecard | null; turns: MatchTurn[] };
@@ -582,7 +608,7 @@ function parseMatchSummary(data: unknown): MatchSummary {
   }
   return {
     id: data.id, topic: data.topic, status: data.status as MatchSummary["status"], winner_side: data.winner_side, end_reason: data.end_reason,
-    challenge_day: data.challenge_day, you: data.you, outcome: data.outcome as MatchOutcome, model: data.model,
+    challenge_day: data.challenge_day, custom: data.custom === true, you: data.you, outcome: data.outcome as MatchOutcome, model: data.model,
     participants: data.participants.map(parseMatchParticipant), ended_at: data.ended_at,
   };
 }
@@ -678,4 +704,123 @@ export function parseEndpointCheck(data: unknown): EndpointCheck {
   if (!isObject(data) || typeof data.ok !== "boolean" || !optionalString(data.code) || typeof data.detail !== "string"
     || !(data.latency_ms === null || typeof data.latency_ms === "number")) throw new Error("Invalid endpoint check");
   return { ok: data.ok, code: data.code, detail: data.detail, latency_ms: data.latency_ms };
+}
+
+// Friends with presence, and custom lobbies (PROTOCOL.md, "Custom lobbies" and "WebSocket — social").
+export type Friend = UserPublic & { online: boolean };
+export function parseFriendPage(data: unknown): { items: Friend[]; next_offset: number | null } {
+  if (!isObject(data) || !Array.isArray(data.items) || !optionalNumber(data.next_offset)) throw new Error("Invalid friend page");
+  return { items: data.items.map(item => ({ ...parseUserPublic(item), online: isObject(item) && item.online === true })), next_offset: data.next_offset };
+}
+
+export type ListedTopic = ArenaTopic & { id: string; category: string };
+export function parseTopicPage(data: unknown): { items: ListedTopic[]; next_offset: number | null } {
+  if (!isObject(data) || !Array.isArray(data.items) || !optionalNumber(data.next_offset)) throw new Error("Invalid topic page");
+  return { items: data.items.map(item => {
+    if (!isObject(item) || typeof item.id !== "string" || typeof item.category !== "string" || !arenaTopic(item)) throw new Error("Invalid topic");
+    const { id, category } = item as unknown as { id: string; category: string };
+    return { id, category, topic: item.topic, pro_position: item.pro_position, con_position: item.con_position };
+  }), next_offset: data.next_offset };
+}
+
+export type LobbyModel = { kind: "cloud" | "device" | "endpoint"; id: string; name: string; chicken: Chicken | null };
+export type LobbySeat = { user_id: string | null; model: LobbyModel | null };
+export type LobbyTopic = { kind: "random" | "listed" | "custom"; topic_id: string | null; topic: (ArenaTopic & { category: string }) | null };
+export type LobbyMessage = { id: string; sender: UserPublic; text: string; sent_at: string };
+export type Lobby = {
+  id: string; host_id: string; members: { user: UserPublic; joined_at: string }[]; seats: [LobbySeat, LobbySeat];
+  topic: LobbyTopic; invited: UserPublic[]; messages: LobbyMessage[]; match_id: string | null; created_at: string;
+  judge: LobbyModel | null; // the host's saved endpoint judging, else the site's judge
+};
+export type LobbyInvite = { lobby_id: string; host: UserPublic; members: number; expires_at: string };
+
+export function parseLobbyMessage(data: unknown): LobbyMessage {
+  if (!isObject(data) || typeof data.id !== "string" || typeof data.text !== "string" || typeof data.sent_at !== "string") throw new Error("Invalid message");
+  return { id: data.id, sender: parseUserPublic(data.sender), text: data.text, sent_at: data.sent_at };
+}
+
+function parseLobbyModel(data: unknown): LobbyModel | null {
+  if (data === null) return null;
+  if (!isObject(data) || !["cloud", "device", "endpoint"].includes(String(data.kind)) || typeof data.id !== "string" || typeof data.name !== "string") throw new Error("Invalid lobby model");
+  return { kind: data.kind as LobbyModel["kind"], id: data.id, name: data.name, chicken: data.chicken == null ? null : parseChicken(data.chicken) };
+}
+
+export function parseLobby(data: unknown): Lobby {
+  if (!isObject(data) || typeof data.id !== "string" || typeof data.host_id !== "string" || !Array.isArray(data.members)
+    || !Array.isArray(data.seats) || data.seats.length !== 2 || !isObject(data.topic) || !Array.isArray(data.invited)
+    || !Array.isArray(data.messages) || !optionalString(data.match_id) || typeof data.created_at !== "string") throw new Error("Invalid lobby");
+  const topic = data.topic;
+  if (!["random", "listed", "custom"].includes(String(topic.kind)) || !optionalString(topic.topic_id)
+    || !(topic.topic === null || (arenaTopic(topic.topic) && typeof (topic.topic as unknown as Record<string, unknown>).category === "string"))) throw new Error("Invalid lobby topic");
+  const seats = data.seats.map(seat => {
+    if (!isObject(seat) || !optionalString(seat.user_id)) throw new Error("Invalid seat");
+    return { user_id: seat.user_id, model: parseLobbyModel(seat.model) };
+  });
+  return {
+    id: data.id, host_id: data.host_id,
+    members: data.members.map(member => {
+      if (!isObject(member) || typeof member.joined_at !== "string") throw new Error("Invalid member");
+      return { user: parseUserPublic(member.user), joined_at: member.joined_at };
+    }),
+    seats: [seats[0], seats[1]],
+    topic: { kind: topic.kind as LobbyTopic["kind"], topic_id: topic.topic_id, topic: topic.topic as LobbyTopic["topic"] },
+    invited: data.invited.map(parseUserPublic), messages: data.messages.map(parseLobbyMessage),
+    match_id: data.match_id, created_at: data.created_at, judge: data.judge === undefined ? null : parseLobbyModel(data.judge),
+  };
+}
+
+export function parseLobbyInvite(data: unknown): LobbyInvite {
+  if (!isObject(data) || typeof data.lobby_id !== "string" || typeof data.members !== "number" || typeof data.expires_at !== "string") throw new Error("Invalid invite");
+  return { lobby_id: data.lobby_id, host: parseUserPublic(data.host), members: data.members, expires_at: data.expires_at };
+}
+
+export type SocialMessage =
+  | { type: "SOCIAL_READY"; payload: { online_friends: string[]; lobby: Lobby | null; invites: LobbyInvite[] } }
+  | { type: "FRIEND_PRESENCE"; payload: { user_id: string; online: boolean } }
+  | { type: "LOBBY_INVITE"; payload: LobbyInvite }
+  | { type: "LOBBY_INVITE_CLOSED"; payload: { lobby_id: string } }
+  | { type: "LOBBY_UPDATE"; payload: Lobby }
+  | { type: "LOBBY_CHAT"; payload: { lobby_id: string; message: LobbyMessage } }
+  | { type: "LOBBY_MATCH"; payload: { lobby_id: string; match_id: string; players: string[] } }
+  | { type: "LOBBY_REMOVED"; payload: { lobby_id: string; reason: "kicked" | "left" | "offline" } }
+  | { type: "HEARTBEAT"; payload: Record<string, unknown> }
+  | { type: "ERROR"; payload: { code: string; message: string } };
+
+export function parseSocialMessage(raw: string): SocialMessage {
+  const data: unknown = JSON.parse(raw);
+  if (!isObject(data) || !isObject(data.payload)) throw new Error("Invalid social message");
+  const p = data.payload;
+  switch (data.type) {
+    case "SOCIAL_READY":
+      if (Array.isArray(p.online_friends) && Array.isArray(p.invites)) {
+        return { type: data.type, payload: { online_friends: p.online_friends.filter((id): id is string => typeof id === "string"),
+          lobby: p.lobby == null ? null : parseLobby(p.lobby), invites: p.invites.map(parseLobbyInvite) } };
+      }
+      break;
+    case "FRIEND_PRESENCE":
+      if (typeof p.user_id === "string" && typeof p.online === "boolean") return { type: data.type, payload: { user_id: p.user_id, online: p.online } };
+      break;
+    case "LOBBY_INVITE": return { type: data.type, payload: parseLobbyInvite(p) };
+    case "LOBBY_INVITE_CLOSED":
+      if (typeof p.lobby_id === "string") return { type: data.type, payload: { lobby_id: p.lobby_id } };
+      break;
+    case "LOBBY_UPDATE": return { type: data.type, payload: parseLobby(p) };
+    case "LOBBY_CHAT":
+      if (typeof p.lobby_id === "string") return { type: data.type, payload: { lobby_id: p.lobby_id, message: parseLobbyMessage(p.message) } };
+      break;
+    case "LOBBY_MATCH":
+      if (typeof p.lobby_id === "string" && typeof p.match_id === "string" && Array.isArray(p.players) && p.players.every(id => typeof id === "string")) {
+        return { type: data.type, payload: { lobby_id: p.lobby_id, match_id: p.match_id, players: p.players as string[] } };
+      }
+      break;
+    case "LOBBY_REMOVED":
+      if (typeof p.lobby_id === "string" && ["kicked", "left", "offline"].includes(String(p.reason))) {
+        return { type: data.type, payload: { lobby_id: p.lobby_id, reason: p.reason as "kicked" | "left" | "offline" } };
+      }
+      break;
+    case "HEARTBEAT": return { type: data.type, payload: p };
+    case "ERROR":
+      if (typeof p.code === "string" && typeof p.message === "string") return { type: data.type, payload: { code: p.code, message: p.message } };
+  }
+  throw new Error("Invalid social message");
 }

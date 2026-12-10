@@ -5,6 +5,8 @@ import FriendRequestsProvider from "./components/providers/friend-requests-provi
 import NotificationsProvider from "./components/providers/notifications-provider";
 import QueueProvider from "./components/providers/queue-provider";
 import SessionProvider from "./components/providers/session-provider";
+import SocialProvider from "./components/providers/social-provider";
+import LobbyInvites from "./components/lobby-invites";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -42,8 +44,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <FriendRequestsProvider>
             <NotificationsProvider>
               <QueueProvider>
-                <NavigationFocus />
-                {children}
+                <SocialProvider>
+                  <NavigationFocus />
+                  {children}
+                  <LobbyInvites />
+                </SocialProvider>
               </QueueProvider>
             </NotificationsProvider>
           </FriendRequestsProvider>

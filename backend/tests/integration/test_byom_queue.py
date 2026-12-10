@@ -71,7 +71,7 @@ async def test_queue_with_an_idle_device(client, log_in, make_user):
     info = response.json()["queue"]
     assert (info["mode"], info["model_id"]) == ("byom", str(BYOM_ARENA_ID))
     [entry] = app.state.matchmaker.byom_queue
-    assert (str(entry.device_id), entry.size_class) == (device_id, "medium")
+    assert (str(entry.device_id), entry.elo) == (device_id, 1000)
     devices = (await client.get("/v1/bilc/devices")).json()
     assert (devices[0]["status"], devices[0]["size_class"]) == ("idle", "medium")
 

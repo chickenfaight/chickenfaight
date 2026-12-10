@@ -290,3 +290,61 @@ class AsyncInPlayError(TagError):
     code = "ASYNC_IN_PLAY"
     status_code = 409
     detail = "Someone is answering your challenge right now. Its result will arrive as a notification."
+
+
+class LobbyError(TagError):
+    """A custom lobby action was refused (PROTOCOL.md, "Custom lobbies"); an instance may carry a
+    more specific detail."""
+
+    def __init__(self, detail: str | None = None):
+        if detail is not None:
+            self.detail = detail
+        super().__init__()
+
+
+class LobbyNotFoundError(LobbyError):
+    code = "NOT_FOUND"
+    status_code = 404
+    detail = "That lobby doesn't exist or you aren't in it."
+
+
+class LobbyForbiddenError(LobbyError):
+    code = "FORBIDDEN"
+    status_code = 403
+    detail = "Only the lobby's host can do that."
+
+
+class InLobbyError(LobbyError):
+    code = "IN_LOBBY"
+    status_code = 409
+    detail = "Leave your lobby first."
+
+
+class LobbyFullError(LobbyError):
+    code = "LOBBY_FULL"
+    status_code = 409
+    detail = "That lobby is full."
+
+
+class LobbyNotReadyError(LobbyError):
+    code = "LOBBY_NOT_READY"
+    status_code = 409
+    detail = "The lobby isn't ready to start."
+
+
+class FriendOfflineError(LobbyError):
+    code = "FRIEND_OFFLINE"
+    status_code = 409
+    detail = "You can only invite friends who are online."
+
+
+class MessageInvalidError(LobbyError):
+    code = "MESSAGE_INVALID"
+    status_code = 422
+    detail = "Messages are 1–300 characters of plain text."
+
+
+class TopicInvalidError(LobbyError):
+    code = "TOPIC_INVALID"
+    status_code = 422
+    detail = "That topic isn't allowed."
