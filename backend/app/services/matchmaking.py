@@ -154,8 +154,9 @@ class Matchmaker:
         """The one player waiting for a Debate in the Cloud and Quick Queues, if they're alone and have
         waited ASYNC_GUEST_AFTER: nobody live could pair with them, so they may answer a challenge."""
         waiting = [(user_id, joined_at) for user_id, joined_at, _ in self.queues.get(CLOUD_KEY, [])]
+        # Only Quick Queue players known to want another game are left out: anyone else could pair live.
         waiting += [item for item in self.randomqueue
-                    if (queued := self.queued_users.get(item[0])) is not None and queued.game == DEFAULT_GAME]
+                    if (queued := self.queued_users.get(item[0])) is None or queued.game == DEFAULT_GAME]
         if len(waiting) != 1 or time.time() - waiting[0][1] < ASYNC_GUEST_AFTER:
             return None
         return waiting[0][0]
