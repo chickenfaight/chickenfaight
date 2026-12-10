@@ -6,6 +6,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
+import httpx2
 import pytest
 
 from app.config import settings
@@ -89,11 +90,60 @@ async def test_redirects_are_not_followed(server, private_allowed):
     assert result.ok is False and len(server["auth"]) == 1
 
 
-async def test_oversized_responses_are_cut_off(server, private_allowed, monkeypatch):
-    monkeypatch.setattr(endpoint_client, "MAX_RESPONSE_BYTES", 1000)
-    server["body"] = b'data: {"choices":[{"index":0,"delta":{"content":"' + b"x" * 5000 + b'"},"finish_reason":null}]}\n\n'
-    result = await check_endpoint(EndpointConfig("Local", server["url"], "m", None))
-    assert result.ok is False
+@pytest.fixture
+def mock_endpoint_response(monkeypatch):
+    class Body(httpx2.AsyncByteStream):
+        closed = False
+        read = False
+
+        async def __aiter__(self):
+            self.read = True
+            yield SSE[:20]
+            yield SSE[20:]
+
+        async def aclose(self):
+            self.closed = True
+
+    def set_response(status=200, encoding=None):
+        body = Body()
+        headers = {"Content-Type": "text/event-stream"}
+        if encoding is not None:
+            headers["Content-Encoding"] = encoding
+
+        async def reply(transport, request):
+            assert request.headers["Accept-Encoding"] == "identity"
+            return httpx2.Response(status, headers=headers, stream=body)
+
+        monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", reply)
+        return body
+
+    return set_response
+
+
+@pytest.mark.parametrize("encoding", [None, "Identity"])
+async def test_plain_responses_are_accepted_at_the_limit(mock_endpoint_response, monkeypatch, encoding):
+    body = mock_endpoint_response(encoding=encoding)
+    monkeypatch.setattr(endpoint_client, "MAX_RESPONSE_BYTES", len(SSE))
+    result = await check_endpoint(EndpointConfig("Test", "https://example.com/v1", "m", None))
+    assert (result.ok, result.code) == (True, None)
+    assert body.read and body.closed
+
+
+@pytest.mark.parametrize("status", [200, 500])
+async def test_oversized_responses_are_cut_off(mock_endpoint_response, monkeypatch, status):
+    body = mock_endpoint_response(status=status)
+    monkeypatch.setattr(endpoint_client, "MAX_RESPONSE_BYTES", len(SSE) - 1)
+    result = await check_endpoint(EndpointConfig("Test", "https://example.com/v1", "m", None))
+    assert (result.ok, result.code) == (False, "ENDPOINT_BAD_RESPONSE")
+    assert body.read and body.closed
+
+
+@pytest.mark.parametrize("status", [200, 500])
+async def test_unsupported_encoding_closes_response_without_reading_body(mock_endpoint_response, status):
+    body = mock_endpoint_response(status=status, encoding="unsupported")
+    result = await check_endpoint(EndpointConfig("Test", "https://example.com/v1", "m", None))
+    assert (result.ok, result.code) == (False, "ENDPOINT_BAD_RESPONSE")
+    assert body.closed and not body.read
 
 
 def test_keys_are_sealed_to_their_row(monkeypatch):

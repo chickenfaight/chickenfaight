@@ -4,7 +4,7 @@ through a client that:
 - resolves the host itself and connects only to public addresses, checked on every new connection (so
   DNS rebinding and redirects can't reach the server's network); TLS still verifies the real hostname;
 - never follows redirects and ignores proxy settings from the environment;
-- caps how many bytes a response may send, so an endpoint can't exhaust memory.
+- accepts uncompressed responses and caps body bytes before parsing.
 
 `BYOK_ALLOW_PRIVATE_NETWORKS` lifts the address check for local development only."""
 
@@ -22,7 +22,7 @@ import openai
 from app.config import settings
 from app.inference.model_client import OpenAIModelClient
 
-# A turn is at most 200 tokens; 1 MiB leaves room for any streaming format's overhead.
+# A 1 MiB body allows room for protocol overhead on short turns and judge responses.
 MAX_RESPONSE_BYTES = 1024 * 1024
 CHECK_TIMEOUT = 20
 CHECK_MESSAGES = [{"role": "user", "content": "Reply with the single word: ready"}]
@@ -32,8 +32,8 @@ class BlockedAddressError(httpcore2.ConnectError):
     """The endpoint's host resolves to an address the server must not connect to."""
 
 
-class ResponseTooLargeError(httpx2.ReadError):
-    pass
+class EndpointResponseError(openai.OpenAIError):
+    """A response rejected by the saved endpoint transport."""
 
 
 def is_public_address(address: str) -> bool:
@@ -88,7 +88,7 @@ class LimitedStream(httpx2.AsyncByteStream):
         async for chunk in self.stream:
             received += len(chunk)
             if received > self.limit:
-                raise ResponseTooLargeError("The endpoint sent too much data")
+                raise EndpointResponseError("The endpoint sent too much data")
             yield chunk
 
     async def aclose(self) -> None:
@@ -96,7 +96,7 @@ class LimitedStream(httpx2.AsyncByteStream):
 
 
 class SafeTransport(httpx2.AsyncBaseTransport):
-    def __init__(self, allow_private: bool, max_response_bytes: int = MAX_RESPONSE_BYTES):
+    def __init__(self, allow_private: bool, max_response_bytes: int):
         self.inner = httpx2.AsyncHTTPTransport(trust_env=False)
         # httpx2 has no option for the network backend, so its pool is rebuilt with ours;
         # tests/test_endpoint_client.py fails if an upgrade changes this.
@@ -110,7 +110,12 @@ class SafeTransport(httpx2.AsyncBaseTransport):
         self.max_response_bytes = max_response_bytes
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        request.headers["Accept-Encoding"] = "identity"
         response = await self.inner.handle_async_request(request)
+        encodings = response.headers.get_list("Content-Encoding", split_commas=True)
+        if any(encoding.strip().lower() != "identity" for encoding in encodings):
+            await response.aclose()
+            raise EndpointResponseError("The endpoint did not send an uncompressed response")
         response.stream = LimitedStream(response.stream, self.max_response_bytes)
         return response
 
@@ -120,7 +125,7 @@ class SafeTransport(httpx2.AsyncBaseTransport):
 
 def safe_http_client() -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
-        transport=SafeTransport(settings.byok_allow_private_networks),
+        transport=SafeTransport(settings.byok_allow_private_networks, max_response_bytes=MAX_RESPONSE_BYTES),
         follow_redirects=False,
         trust_env=False,
         timeout=httpx2.Timeout(30, connect=10),
@@ -168,6 +173,8 @@ def describe_failure(exc: BaseException) -> CheckResult:
     """A fixed message per failure. Never the endpoint's own response, which is untrusted."""
     if _caused_by(exc, BlockedAddressError):
         return CheckResult(False, "ENDPOINT_BLOCKED", "That address is private or local, so the server can't use it. Use a public HTTPS URL.")
+    if _caused_by(exc, EndpointResponseError):
+        return CheckResult(False, "ENDPOINT_BAD_RESPONSE", "The endpoint response was too large or used an unsupported content encoding.")
     if isinstance(exc, (openai.AuthenticationError, openai.PermissionDeniedError)):
         return CheckResult(False, "ENDPOINT_UNAUTHORIZED", "The endpoint rejected the API key.")
     if isinstance(exc, openai.NotFoundError):
